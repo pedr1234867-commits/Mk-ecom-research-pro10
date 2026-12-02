@@ -1,12 +1,11 @@
 /**
- * Curated seed catalog — committed with the app so a cold serverless start can paint the
- * full catalog instantly (206 Amazon + 125 Shopify) without waiting on live scraping.
+ * Curated seed catalog — ships with the app so a cold serverless start paints the full
+ * catalog instantly (206 Amazon + 125 Shopify) instead of waiting on a live scrape.
  *
- * The JSON is imported statically (import attributes) so Vercel's file tracer bundles it
- * into the serverless function. A filesystem read would be invisible to the tracer and the
- * function would crash with "Cannot find module" in production.
+ * Plain ESM import (no fs, no JSON import attributes) so Vercel's file tracer always
+ * bundles it into the function.
  */
-import products from './seed-products.json' with { type: 'json' };
+import products from './seed-products.js';
 
 export const SEED_PRODUCTS = Array.isArray(products) ? products : [];
 export const SEED_COUNTS = {
