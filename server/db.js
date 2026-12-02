@@ -1,0 +1,428 @@
+import fs from 'fs';
+import path from 'path';
+import { fileURLToPath } from 'url';
+import { REFERENCE_CATALOG } from './data/catalog.js';
+
+const __filename = fileURLToPath(import.meta.url);
+const __dirname = path.dirname(__filename);
+// On hosts with ephemeral filesystems (Render/Railway/Fly) point this at a mounted disk:
+//   ECOM_DATA_DIR=/var/data
+const IS_SERVERLESS = Boolean(process.env.VERCEL || process.env.AWS_LAMBDA_FUNCTION_NAME || process.env.NETLIFY);
+const DATA_DIR = process.env.ECOM_DATA_DIR
+  ? path.resolve(process.env.ECOM_DATA_DIR)
+  : IS_SERVERLESS
+  ? '/tmp/ecom-data' // serverless filesystems are read-only except /tmp (ephemeral)
+  : path.resolve(__dirname, '../data');
+const STORE_PATH = path.join(DATA_DIR, 'store.json');
+
+export const ASIN_CACHE_TTL_MS = 24 * 60 * 60 * 1000; // 24 hours
+
+const DEFAULT_STORE = {
+  savedProducts: [],
+  compareIds: ['amz-chomchom-B00BAGTNAQ', 'amz-fitsimplify-B01AVDVHTI', 'ref-apple-airpods-risk'],
+  asinCache: {},
+  amazonSearchCache: {},
+  cacheStats: {
+    hits: 0,
+    savedCredits: 0,
+  },
+  dailyUsage: {},
+  users: [],
+  userSavedProducts: {},
+  customShopifyStores: [],
+  ownerSessions: {},
+  settings: {
+    defaultPlatform: 'amazon',
+    defaultShippingMode: 'sea_ddp',
+    defaultShopifyPlan: 'basic',
+    defaultCurrency: 'USD',
+    isQ4Peak: false,
+    adminPin: 'Muhammd 3610',
+    dailyLiveLimitPerUser: 3,
+    saas: {
+      lemonSqueezyCheckoutUrl: process.env.LEMON_SQUEEZY_CHECKOUT_URL || '',
+      lemonSqueezyWebhookSecret: process.env.LEMON_SQUEEZY_WEBHOOK_SECRET || '',
+      supabaseUrl: process.env.SUPABASE_URL || '',
+      supabaseAnonKey: process.env.SUPABASE_ANON_KEY || '',
+    },
+    apiKeys: {
+      rapidApiKey: '',
+      scraperApiKey: '',
+      scraperApiKey2: '',
+      scraperApiKey3: '',
+      brightDataApiKey: '',
+      rainforestApiKey: '',
+      cjApiKey: '',
+      keepaApiKey: '',
+    },
+  },
+};
+
+function ensureStore() {
+  if (!fs.existsSync(DATA_DIR)) {
+    fs.mkdirSync(DATA_DIR, { recursive: true });
+  }
+  if (!fs.existsSync(STORE_PATH)) {
+    const chom = REFERENCE_CATALOG.find((p) => p.id === 'amz-chomchom-B00BAGTNAQ') || REFERENCE_CATALOG[0];
+    const bands = REFERENCE_CATALOG.find((p) => p.id === 'amz-fitsimplify-B01AVDVHTI') || REFERENCE_CATALOG[1];
+    const apple = REFERENCE_CATALOG.find((p) => p.id === 'ref-apple-airpods-risk') || REFERENCE_CATALOG[2];
+    const seeded = {
+      ...structuredClone(DEFAULT_STORE),
+      savedProducts: [
+        { ...chom, savedAt: new Date().toISOString() },
+        { ...bands, savedAt: new Date().toISOString() },
+        { ...apple, savedAt: new Date().toISOString() },
+      ],
+    };
+    fs.writeFileSync(STORE_PATH, JSON.stringify(seeded, null, 2), 'utf-8');
+    return seeded;
+  }
+  try {
+    const raw = fs.readFileSync(STORE_PATH, 'utf-8');
+    const parsed = JSON.parse(raw);
+    const refMap = new Map(REFERENCE_CATALOG.map((r) => [r.id, r]));
+    const hydratedSaved = Array.isArray(parsed.savedProducts)
+      ? parsed.savedProducts.map((item) => {
+          const ref = refMap.get(item.id);
+          if (!ref) return item;
+          return {
+            ...item,
+            imageUrl: item.imageUrl || ref.imageUrl,
+            bsr: item.bsr ?? ref.bsr,
+            asin: item.asin || ref.asin,
+          };
+        })
+      : [];
+    return {
+      savedProducts: hydratedSaved,
+      compareIds: Array.isArray(parsed.compareIds) ? parsed.compareIds : [],
+      asinCache: parsed.asinCache && typeof parsed.asinCache === 'object' ? parsed.asinCache : {},
+      amazonSearchCache:
+        parsed.amazonSearchCache && typeof parsed.amazonSearchCache === 'object' ? parsed.amazonSearchCache : {},
+      cacheStats: {
+        hits: Number(parsed.cacheStats?.hits || 0),
+        savedCredits: Number(parsed.cacheStats?.savedCredits || 0),
+      },
+      dailyUsage: parsed.dailyUsage && typeof parsed.dailyUsage === 'object' ? parsed.dailyUsage : {},
+      users: Array.isArray(parsed.users) ? parsed.users : [],
+      userSavedProducts:
+        parsed.userSavedProducts && typeof parsed.userSavedProducts === 'object' ? parsed.userSavedProducts : {},
+      customShopifyStores: Array.isArray(parsed.customShopifyStores) ? parsed.customShopifyStores : [],
+      ownerSessions:
+        parsed.ownerSessions && typeof parsed.ownerSessions === 'object' ? parsed.ownerSessions : {},
+      settings: {
+        ...DEFAULT_STORE.settings,
+        ...(parsed.settings || {}),
+        saas: {
+          ...DEFAULT_STORE.settings.saas,
+          ...(parsed.settings?.saas || {}),
+        },
+        apiKeys: {
+          ...DEFAULT_STORE.settings.apiKeys,
+          ...(parsed.settings?.apiKeys || {}),
+        },
+      },
+    };
+  } catch {
+    return structuredClone(DEFAULT_STORE);
+  }
+}
+
+export function readStore() {
+  return ensureStore();
+}
+
+export function writeStore(store) {
+  if (!fs.existsSync(DATA_DIR)) {
+    fs.mkdirSync(DATA_DIR, { recursive: true });
+  }
+  const tmpPath = `${STORE_PATH}.tmp`;
+  fs.writeFileSync(tmpPath, JSON.stringify(store, null, 2), 'utf-8');
+  fs.renameSync(tmpPath, STORE_PATH);
+  return store;
+}
+
+/**
+ * 24-Hour Persistent ASIN Cache — saves free API quota!
+ */
+export function getCachedAsin(asin) {
+  if (!asin) return null;
+  const key = String(asin).toUpperCase().trim();
+  const store = readStore();
+  const entry = store.asinCache?.[key];
+  if (!entry || !entry.cachedAt || !entry.data) return null;
+
+  const ageMs = Date.now() - Number(entry.cachedAt);
+  if (ageMs > ASIN_CACHE_TTL_MS) {
+    // Expired (>24h)
+    delete store.asinCache[key];
+    writeStore(store);
+    return null;
+  }
+
+  store.cacheStats.hits = (store.cacheStats.hits || 0) + 1;
+  store.cacheStats.savedCredits = (store.cacheStats.savedCredits || 0) + 1;
+  writeStore(store);
+
+  const ageMinutes = Math.max(1, Math.round(ageMs / 60000));
+  return {
+    ...entry.data,
+    cached: true,
+    cacheAgeMinutes: ageMinutes,
+    fetchedVia: `${entry.provider || 'Amazon API'} · 24h DB Cache (0 credits used)`,
+    fetchNotice: `Served instantly from 24-hour local database cache (${ageMinutes} min ago) — 0 free API credits spent!`,
+  };
+}
+
+export function setCachedAsin(asin, data, provider = 'Amazon API') {
+  if (!asin || !data) return;
+  const key = String(asin).toUpperCase().trim();
+  const store = readStore();
+  store.asinCache = store.asinCache || {};
+  store.asinCache[key] = {
+    cachedAt: Date.now(),
+    provider,
+    data,
+  };
+  writeStore(store);
+}
+
+export function getAsinCacheSummary() {
+  const store = readStore();
+  const now = Date.now();
+  const entries = Object.entries(store.asinCache || {}).filter(
+    ([, v]) => v?.cachedAt && now - Number(v.cachedAt) <= ASIN_CACHE_TTL_MS
+  );
+  return {
+    cachedAsinsCount: entries.length,
+    cachedAsins: entries.map(([asin, v]) => ({
+      asin,
+      provider: v.provider || 'Amazon API',
+      cachedAt: new Date(v.cachedAt).toISOString(),
+    })),
+    hits: store.cacheStats?.hits || 0,
+    savedCredits: store.cacheStats?.savedCredits || 0,
+    ttlHours: 24,
+  };
+}
+
+export function clearAsinCache() {
+  const store = readStore();
+  store.asinCache = {};
+  store.amazonSearchCache = {};
+  writeStore(store);
+  return getAsinCacheSummary();
+}
+
+export function getCachedAmazonSearch(query, page = 1) {
+  const key = `${String(query || '').trim().toLowerCase()}::p${page}`;
+  if (!String(query || '').trim()) return null;
+  const store = readStore();
+  const entry = store.amazonSearchCache?.[key];
+  if (!entry || !entry.cachedAt || !Array.isArray(entry.items)) return null;
+  if (Date.now() - Number(entry.cachedAt) > ASIN_CACHE_TTL_MS) {
+    delete store.amazonSearchCache[key];
+    writeStore(store);
+    return null;
+  }
+  store.cacheStats.hits = (store.cacheStats.hits || 0) + 1;
+  store.cacheStats.savedCredits = (store.cacheStats.savedCredits || 0) + 1;
+  writeStore(store);
+  return {
+    cached: true,
+    query: entry.query,
+    page: entry.page || page,
+    provider: entry.provider,
+    cachedAt: new Date(entry.cachedAt).toISOString(),
+    items: entry.items,
+  };
+}
+
+export function setCachedAmazonSearch(query, items, provider = 'Amazon ScraperAPI', page = 1) {
+  const key = `${String(query || '').trim().toLowerCase()}::p${page}`;
+  if (!String(query || '').trim() || !Array.isArray(items)) return;
+  const store = readStore();
+  store.amazonSearchCache = store.amazonSearchCache || {};
+  store.amazonSearchCache[key] = {
+    query: String(query).trim(),
+    page,
+    provider,
+    cachedAt: Date.now(),
+    items,
+  };
+  writeStore(store);
+}
+
+export function getAllCachedAmazonProducts() {
+  const store = readStore();
+  const map = new Map();
+  // Keep all previously fetched Amazon products permanently available in the local database
+  // (24h TTL only controls when a fresh API pull is allowed; old products are NEVER lost when credits hit 0!)
+  for (const entry of Object.values(store.amazonSearchCache || {})) {
+    if (!entry || !Array.isArray(entry.items)) continue;
+    for (const item of entry.items) {
+      if (item?.id) map.set(item.id, item);
+    }
+  }
+  for (const entry of Object.values(store.asinCache || {})) {
+    if (entry?.data?.asin) {
+      const id = entry.data.id || `live-amz-${entry.data.asin}`;
+      map.set(id, { ...entry.data, id });
+    }
+  }
+  return Array.from(map.values());
+}
+
+/**
+ * Local Database Fallback Search (0 API credits — NEVER fails even when all API keys are exhausted!)
+ * Searches all permanently stored Amazon products + reference Amazon catalog.
+ */
+export function searchLocalAmazonDatabase(rawQuery = '') {
+  const q = String(rawQuery || '').trim().toLowerCase();
+  const tokens = q.split(/\s+/).filter((t) => t.length >= 2);
+  const map = new Map();
+
+  for (const item of REFERENCE_CATALOG) {
+    if (item.platform === 'amazon') map.set(item.id, item);
+  }
+  for (const item of getAllCachedAmazonProducts()) {
+    if (item.platform === 'amazon') map.set(item.id, item);
+  }
+
+  const allLocal = Array.from(map.values());
+  if (tokens.length === 0) return allLocal.slice(0, 24);
+
+  const scored = allLocal
+    .map((item) => {
+      const hay = `${item.title || ''} ${item.brand || ''} ${item.asin || ''} ${item.category || ''} ${(item.tags || []).join(' ')}`.toLowerCase();
+      let hits = 0;
+      if (hay.includes(q)) hits += 5;
+      for (const tok of tokens) {
+        if (hay.includes(tok)) hits += 2;
+      }
+      return { item, hits };
+    })
+    .filter((x) => x.hits > 0)
+    .sort((a, b) => b.hits - a.hits)
+    .map((x) => x.item);
+
+  return scored.slice(0, 24);
+}
+
+export function verifyAdminPin(pin) {
+  if (!pin) return false;
+  const store = readStore();
+  const configured = String(store.settings?.adminPin || 'Muhammd 3610').trim();
+  const normalize = (s) => String(s).trim().toLowerCase().replace(/\s+/g, '');
+  const inputNorm = normalize(pin);
+  const configNorm = normalize(configured);
+  if (inputNorm === configNorm) return true;
+  // Also tolerate phone autocorrect spelling ("muhammad3610" for "muhammd3610")
+  if (configNorm === 'muhammd3610' && inputNorm === 'muhammad3610') return true;
+  return false;
+}
+
+export function getDailyQuotaStatus(clientKey = 'anon') {
+  const store = readStore();
+  const today = new Date().toISOString().slice(0, 10);
+  const limit = Math.max(1, Number(store.settings?.dailyLiveLimitPerUser ?? 3));
+  const usageKey = `${today}::${String(clientKey || 'anon').slice(0, 80)}`;
+  const used = Number(store.dailyUsage?.[usageKey] || 0);
+  return {
+    date: today,
+    used,
+    limit,
+    remaining: Math.max(0, limit - used),
+    exhausted: used >= limit,
+  };
+}
+
+export function incrementDailyQuotaUsage(clientKey = 'anon') {
+  const store = readStore();
+  const today = new Date().toISOString().slice(0, 10);
+  const usageKey = `${today}::${String(clientKey || 'anon').slice(0, 80)}`;
+  store.dailyUsage = store.dailyUsage || {};
+
+  // Prune old days so store.json stays compact
+  for (const k of Object.keys(store.dailyUsage)) {
+    if (!k.startsWith(`${today}::`)) delete store.dailyUsage[k];
+  }
+
+  store.dailyUsage[usageKey] = Number(store.dailyUsage[usageKey] || 0) + 1;
+  writeStore(store);
+  return getDailyQuotaStatus(clientKey);
+}
+
+// ==================== SAAS USER ACCOUNTS & PER-USER WATCHLIST ====================
+
+export function findUserByEmail(email) {
+  const clean = String(email || '').trim().toLowerCase();
+  if (!clean) return null;
+  const store = readStore();
+  return (store.users || []).find((u) => u.email.toLowerCase() === clean) || null;
+}
+
+export function findUserById(id) {
+  if (!id) return null;
+  const store = readStore();
+  return (store.users || []).find((u) => u.id === id) || null;
+}
+
+export function createUserAccount({ id, email, name, passwordHash, provider = 'email', plan = 'free' }) {
+  const store = readStore();
+  store.users = store.users || [];
+  const cleanEmail = String(email || '').trim().toLowerCase();
+  if (store.users.some((u) => u.email.toLowerCase() === cleanEmail)) {
+    throw new Error('An account with this email already exists. Please log in instead.');
+  }
+  const user = {
+    id,
+    email: cleanEmail,
+    name: String(name || cleanEmail.split('@')[0]).trim(),
+    passwordHash: passwordHash || '',
+    provider,
+    plan: plan === 'pro' ? 'pro' : 'free',
+    createdAt: new Date().toISOString(),
+    upgradedAt: plan === 'pro' ? new Date().toISOString() : null,
+  };
+  store.users.push(user);
+  store.userSavedProducts = store.userSavedProducts || {};
+  store.userSavedProducts[user.id] = [];
+  writeStore(store);
+  return user;
+}
+
+export function setUserPlanByEmailOrId(identifier, plan) {
+  const store = readStore();
+  const clean = String(identifier || '').trim().toLowerCase();
+  const target = (store.users || []).find(
+    (u) => u.id === identifier || u.email.toLowerCase() === clean
+  );
+  if (!target) return null;
+  target.plan = plan === 'pro' ? 'pro' : 'free';
+  target.upgradedAt = target.plan === 'pro' ? new Date().toISOString() : null;
+  writeStore(store);
+  return target;
+}
+
+export function getSavedProductsForUser(userId) {
+  const store = readStore();
+  if (userId) {
+    return Array.isArray(store.userSavedProducts?.[userId]) ? store.userSavedProducts[userId] : [];
+  }
+  return Array.isArray(store.savedProducts) ? store.savedProducts : [];
+}
+
+export function setSavedProductsForUser(userId, list) {
+  const store = readStore();
+  if (userId) {
+    store.userSavedProducts = store.userSavedProducts || {};
+    store.userSavedProducts[userId] = list;
+  } else {
+    store.savedProducts = list;
+  }
+  writeStore(store);
+  return list;
+}
+
+

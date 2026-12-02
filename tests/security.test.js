@@ -1,0 +1,163 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'fs';
+import path from 'path';
+import { createApp } from '../server/index.js';
+import { verifyOwnerPassword, ownerPasswordConfigured } from '../server/security.js';
+import { createRateLimiter } from '../server/rateLimit.js';
+
+process.env.OWNER_PASSWORD = process.env.OWNER_PASSWORD || 'Muhammd 3610';
+
+async function withServer(fn) {
+  const app = createApp();
+  const server = app.listen(0, '127.0.0.1');
+  await new Promise((resolve) => server.once('listening', resolve));
+  const base = `http://127.0.0.1:${server.address().port}`;
+  try {
+    return await fn(base, server);
+  } finally {
+    await new Promise((resolve) => server.close(resolve));
+  }
+}
+
+test('SECURITY 1: Owner/VIP password is verified SERVER-SIDE against the OWNER_PASSWORD env var', () => {
+  assert.equal(ownerPasswordConfigured(), true);
+  assert.equal(verifyOwnerPassword('Muhammd 3610', null), true);
+  assert.equal(verifyOwnerPassword('  muhammd   3610 ', null), true);
+  assert.equal(verifyOwnerPassword('Muhammad 3610', null), true, 'autocorrect-tolerant');
+  assert.equal(verifyOwnerPassword('wrong-password', null), false);
+  assert.equal(verifyOwnerPassword('', null), false);
+});
+
+test('SECURITY 2: No secrets are bundled into the frontend build', () => {
+  const distDir = path.resolve(process.cwd(), 'dist/assets');
+  const ownerPassword = process.env.OWNER_PASSWORD;
+  if (!fs.existsSync(distDir)) {
+    assert.ok(true, 'dist not built — skipping bundle scan');
+    return;
+  }
+  const bundles = fs.readdirSync(distDir).filter((f) => f.endsWith('.js'));
+  for (const file of bundles) {
+    const code = fs.readFileSync(path.join(distDir, file), 'utf-8');
+    assert.equal(code.includes(ownerPassword), false, `Owner password leaked into ${file}`);
+    assert.equal(/SCRAPERAPI_KEY_[123]/.test(code), false, `ScraperAPI env name leaked into ${file}`);
+  }
+});
+
+test('SECURITY 3: Public visitors only receive 5 cards per platform (strict server-side paywall)', async () => {
+  await withServer(async (base) => {
+    const res = await fetch(`${base}/api/catalog?platform=all&includeLive=false`, {
+      headers: { 'x-client-id': 'public-paywall-test' },
+    });
+    const data = await res.json();
+    const amazon = data.items.filter((i) => i.platform === 'amazon').length;
+    const shopify = data.items.filter((i) => i.platform === 'shopify').length;
+    assert.ok(amazon <= 5, `amazon cards leaked: ${amazon}`);
+    assert.ok(shopify <= 5, `shopify cards leaked: ${shopify}`);
+    assert.equal(data.freeCardsLimit, 5);
+    assert.equal(data.freePlanLocked, true);
+    assert.ok(data.lockedCount > 0, 'lockedCount must report hidden products');
+    assert.ok(data.total > data.items.length, 'full catalog is not sent to public users');
+  });
+});
+
+test('SECURITY 4: VIP unlock (server-verified password) reveals the full catalog to that device only', async () => {
+  await withServer(async (base) => {
+    const cid = 'vip-device-test';
+    const wrong = await fetch(`${base}/api/vip/verify`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'x-client-id': cid },
+      body: JSON.stringify({ password: 'not-the-password' }),
+    });
+    assert.equal(wrong.status, 401);
+
+    const right = await fetch(`${base}/api/vip/verify`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'x-client-id': cid },
+      body: JSON.stringify({ password: process.env.OWNER_PASSWORD }),
+    });
+    const rightData = await right.json();
+    assert.equal(rightData.verified, true);
+    assert.equal(rightData.vipMode, true);
+
+    const me = await fetch(`${base}/api/auth/me`, { headers: { 'x-client-id': cid } }).then((r) => r.json());
+    assert.equal(me.isAdmin, true);
+    assert.equal(me.effectivePlan, 'pro');
+
+    const full = await fetch(`${base}/api/catalog?platform=all&includeLive=false`, {
+      headers: { 'x-client-id': cid },
+    }).then((r) => r.json());
+    assert.equal(full.freePlanLocked, false);
+    assert.equal(full.lockedCount, 0);
+    assert.ok(full.items.length > 10, 'VIP device must receive the full database');
+
+    // A different device stays locked
+    const other = await fetch(`${base}/api/catalog?platform=all&includeLive=false`, {
+      headers: { 'x-client-id': 'other-public-device' },
+    }).then((r) => r.json());
+    assert.equal(other.freePlanLocked, true);
+  });
+});
+
+test('SECURITY 5: Rate limiter blocks brute-force / credit-draining bursts with HTTP 429', async () => {
+  await withServer(async (base) => {
+    const statuses = [];
+    for (let i = 0; i < 15; i++) {
+      const res = await fetch(`${base}/api/vip/verify`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'x-client-id': 'brute-force-device' },
+        body: JSON.stringify({ password: `guess-${i}` }),
+      });
+      statuses.push(res.status);
+      if (res.status === 429) break;
+    }
+    assert.ok(statuses.includes(429), `expected a 429 in ${statuses.join(',')}`);
+  });
+
+  // Unit-level check of the limiter itself
+  const limiter = createRateLimiter({ windowMs: 60_000, max: 2, name: 'unit' });
+  const makeRes = () => {
+    const res = {
+      statusCode: 200,
+      headers: {},
+      body: null,
+      setHeader(k, v) {
+        this.headers[k] = v;
+      },
+      status(code) {
+        this.statusCode = code;
+        return this;
+      },
+      json(payload) {
+        this.body = payload;
+        return this;
+      },
+    };
+    return res;
+  };
+  const req = { headers: {}, ip: '10.9.9.9' };
+  const results = [];
+  for (let i = 0; i < 4; i++) {
+    const res = makeRes();
+    limiter(req, res, () => results.push('next'));
+    results.push(res.statusCode);
+  }
+  assert.deepEqual(results, ['next', 200, 'next', 200, 429, 429]);
+});
+
+test('SECURITY 6: Admin-only routes reject public visitors (Sync Categories Live is owner-only)', async () => {
+  await withServer(async (base) => {
+    const publicRes = await fetch(`${base}/api/amazon/sync-categories`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'x-client-id': 'random-public-user' },
+      body: JSON.stringify({}),
+    });
+    assert.equal(publicRes.status, 403);
+
+    const meta = await fetch(`${base}/api/meta`).then((r) => r.json());
+    assert.equal(meta.security.serverKeysOnly, true);
+    assert.equal(meta.security.freeCardsLimit, 5);
+    assert.equal(JSON.stringify(meta).includes(process.env.OWNER_PASSWORD), false, 'password must never be in /api/meta');
+    assert.equal(JSON.stringify(meta.settings).toLowerCase().includes('scraperapi_key'), false, 'raw key names must not be exposed');
+  });
+});

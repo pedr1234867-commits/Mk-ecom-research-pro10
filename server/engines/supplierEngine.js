@@ -1,0 +1,1061 @@
+import {
+  getCachedAsin,
+  setCachedAsin,
+  getCachedAmazonSearch,
+  setCachedAmazonSearch,
+  searchLocalAmazonDatabase,
+} from '../db.js';
+
+/**
+ * Build an ordered, deduplicated ScraperAPI key rotation list:
+ * 1. User's own BYOK key (if provided via Settings / browser localStorage)
+ * 2. Primary ScraperAPI Key (#1)
+ * 3. Backup ScraperAPI Key (#2)
+ * 4. Backup ScraperAPI Key (#3)
+ */
+export function getOrderedScraperKeys(apiKeys = {}) {
+  const candidates = [
+    { key: apiKeys.byokScraperApiKey, label: 'BYOK ScraperAPI' },
+    { key: apiKeys.scraperApiKey, label: 'ScraperAPI Key #1' },
+    { key: apiKeys.scraperApiKey2, label: 'ScraperAPI Key #2' },
+    { key: apiKeys.scraperApiKey3, label: 'ScraperAPI Key #3' },
+  ];
+  const seen = new Set();
+  const ordered = [];
+  for (const c of candidates) {
+    const k = String(c.key || '').trim();
+    if (k && !seen.has(k)) {
+      seen.add(k);
+      ordered.push({ key: k, label: c.label });
+    }
+  }
+  return ordered;
+}
+
+/**
+ * Live Product Extractor, Reliable Supplier Cost Engine & FX Rates Service
+ *
+ * - Shopify Public Store & Product JSON API (<store>/products.json) -> 100% FREE, NO API KEY, VERIFIED live data
+ * - Amazon ASIN / URL Extractor -> 24-Hour Persistent DB Cache + Free-Tier API Waterfall:
+ *   RapidAPI (Real-Time Amazon Data) -> Amazon ScraperAPI -> Bright Data -> Rainforest API -> Honest fallback
+ * - Supplier Cost Engine -> Live CJ Dropshipping API when configured + direct Alibaba/1688/CJ links
+ * - Live FX Rates -> open.er-api.com (free, no key) with 6-hour cache.
+ */
+
+let fxCache = {
+  fetchedAt: 0,
+  status: 'estimated',
+  source: 'Fallback baseline rates',
+  rates: { USD: 1, PKR: 278.5, GBP: 0.79, EUR: 0.92, AED: 3.67, CNY: 7.24, CAD: 1.38 },
+};
+
+export async function getLiveExchangeRates() {
+  const sixHours = 6 * 60 * 60 * 1000;
+  if (Date.now() - fxCache.fetchedAt < sixHours && fxCache.status === 'verified') {
+    return fxCache;
+  }
+  try {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 5000);
+    const res = await fetch('https://open.er-api.com/v6/latest/USD', {
+      signal: controller.signal,
+      headers: { 'User-Agent': 'EcomResearchPro/1.0' },
+    });
+    clearTimeout(timer);
+    if (res.ok) {
+      const data = await res.json();
+      if (data && data.rates) {
+        fxCache = {
+          fetchedAt: Date.now(),
+          updatedAt: data.time_last_update_utc || new Date().toISOString(),
+          status: 'verified',
+          source: 'open.er-api.com (Live FX)',
+          rates: {
+            USD: 1,
+            PKR: Number((data.rates.PKR || 278.5).toFixed(2)),
+            GBP: Number((data.rates.GBP || 0.79).toFixed(4)),
+            EUR: Number((data.rates.EUR || 0.92).toFixed(4)),
+            AED: Number((data.rates.AED || 3.67).toFixed(4)),
+            CNY: Number((data.rates.CNY || 7.24).toFixed(4)),
+            CAD: Number((data.rates.CAD || 1.38).toFixed(4)),
+          },
+        };
+      }
+    }
+  } catch {
+    // Keep fallback rates transparently marked as 'estimated'
+  }
+  return fxCache;
+}
+
+/**
+ * Transparent category-based factory cost benchmark ratios (EXW China/Asia)
+ * ONLY used when user explicitly requests an estimate — NEVER presented as verified!
+ */
+export const SUPPLIER_BENCHMARK_RATIOS = {
+  home_kitchen: { lowRatio: 0.18, midRatio: 0.24, highRatio: 0.32, typicalMoq: 200, note: 'Alibaba/1688 Home & Kitchen EXW benchmark (18–32% of retail)' },
+  electronics: { lowRatio: 0.26, midRatio: 0.35, highRatio: 0.45, typicalMoq: 100, note: 'Consumer Electronics OEM/ODM benchmark (26–45% of retail)' },
+  electronics_accessories: { lowRatio: 0.14, midRatio: 0.21, highRatio: 0.30, typicalMoq: 300, note: 'Electronics Accessories EXW benchmark (14–30% of retail)' },
+  beauty_health: { lowRatio: 0.12, midRatio: 0.18, highRatio: 0.26, typicalMoq: 500, note: 'Private-label Beauty/Personal Care benchmark (12–26% of retail)' },
+  apparel: { lowRatio: 0.18, midRatio: 0.25, highRatio: 0.35, typicalMoq: 150, note: 'Cut-and-sew Apparel factory benchmark (18–35% of retail)' },
+  footwear: { lowRatio: 0.22, midRatio: 0.30, highRatio: 0.40, typicalMoq: 100, note: 'Footwear OEM benchmark (22–40% of retail)' },
+  toys_games: { lowRatio: 0.16, midRatio: 0.23, highRatio: 0.31, typicalMoq: 300, note: 'Toys & Games EXW benchmark (16–31% of retail)' },
+  sports_outdoors: { lowRatio: 0.20, midRatio: 0.26, highRatio: 0.34, typicalMoq: 200, note: 'Sports & Outdoors EXW benchmark (20–34% of retail)' },
+  pet_supplies: { lowRatio: 0.16, midRatio: 0.22, highRatio: 0.30, typicalMoq: 250, note: 'Pet Supplies EXW benchmark (16–30% of retail)' },
+  general: { lowRatio: 0.20, midRatio: 0.26, highRatio: 0.34, typicalMoq: 200, note: 'General consumer goods EXW benchmark (20–34% of retail)' },
+};
+
+export function inferCategoryFromText(text = '') {
+  const t = text.toLowerCase();
+  if (/airpod|headphone|earbud|speaker|camera|smartwatch|laptop|tablet|keyboard|mouse|drone|projector/.test(t)) return 'electronics';
+  if (/cable|charger|case|magsafe|adapter|screen protector|stand|mount|hub/.test(t)) return 'electronics_accessories';
+  if (/shoe|sneaker|boot|sandal|jordan|air force|dunk|crocs|birkenstock|slipper/.test(t)) return 'footwear';
+  if (/shirt|hoodie|jacket|legging|dress|pants|apparel|socks|hat|cap/.test(t)) return 'apparel';
+  if (/serum|cream|shampoo|cleanser|skincare|beauty|makeup|oil|perfume|brush|massager|hair|dyson|olaplex|cerave/.test(t)) return 'beauty_health';
+  if (/kitchen|spatula|tumbler|bottle|mug|blender|organizer|pillow|lamp|vacuum|coffee|pan|knife|stanley|yeti/.test(t)) return 'home_kitchen';
+  if (/dog|cat|pet|leash|collar|litter|grooming/.test(t)) return 'pet_supplies';
+  if (/yoga|dumbbell|resistance band|camping|hiking|golf|bike|fitness|gym/.test(t)) return 'sports_outdoors';
+  if (/toy|lego|puzzle|game|doll|plush|nerf/.test(t)) return 'toys_games';
+  return 'general';
+}
+
+export function extractAsin(input = '') {
+  const trimmed = input.trim();
+  if (/^[A-Z0-9]{10}$/.test(trimmed) && /[A-Z]/.test(trimmed)) {
+    return trimmed;
+  }
+  const match = trimmed.match(/(?:\/dp\/|\/gp\/product\/|\/product\/|asin=)([A-Z0-9]{10})/i);
+  return match ? match[1].toUpperCase() : null;
+}
+
+/**
+ * Lookup Supplier Cost via configured Supplier APIs (CJ Dropshipping / RapidAPI)
+ * Returns verified live quotes when API keys are configured; otherwise returns
+ * an explicit status explaining no live supplier API key is set + optional benchmark range.
+ */
+export async function lookupSupplierCost({ query, category = 'general', sellingPrice = null, apiKeys = {} }) {
+  const results = [];
+
+  // 1. Live CJ Dropshipping API if user supplied a token
+  if (apiKeys.cjApiKey && query) {
+    try {
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 7000);
+      const res = await fetch(
+        `https://developers.cjdropshipping.com/api2.0/v1/product/list?productNameEn=${encodeURIComponent(query)}&pageSize=5`,
+        {
+          headers: { 'CJ-Access-Token': apiKeys.cjApiKey },
+          signal: controller.signal,
+        }
+      );
+      clearTimeout(timer);
+      if (res.ok) {
+        const json = await res.json();
+        const list = json?.data?.list || [];
+        for (const item of list.slice(0, 5)) {
+          const price = Number(item.sellPrice);
+          if (!Number.isNaN(price) && price > 0) {
+            results.push({
+              supplierName: 'CJ Dropshipping (Live API)',
+              title: item.productNameEn,
+              unitCost: price,
+              moq: 1,
+              weightLb: item.productWeight ? Number((Number(item.productWeight) / 453.592).toFixed(2)) : null,
+              status: 'verified',
+              source: 'CJ Dropshipping Live API',
+              url: `https://cjdropshipping.com/product-p-${item.pid}.html`,
+            });
+          }
+        }
+      }
+    } catch {
+      // Fall through cleanly
+    }
+  }
+
+  // 2. Build transparent Alibaba / 1688 / CJ search links for instant human verification
+  const encoded = encodeURIComponent(query || '');
+  const verificationLinks = [
+    { name: 'Alibaba Suppliers', url: `https://www.alibaba.com/trade/search?SearchText=${encoded}` },
+    { name: 'CJ Dropshipping', url: `https://cjdropshipping.com/search/${encoded}.html` },
+    { name: 'AliExpress Wholesale', url: `https://www.aliexpress.com/wholesale?SearchText=${encoded}` },
+    { name: '1688 Factory Direct', url: `https://s.1688.com/selloffer/offer_search.htm?keywords=${encoded}` },
+  ];
+
+  // 3. Optional Benchmark Range (strictly labeled ESTIMATED — never applied silently without user awareness)
+  const bench = SUPPLIER_BENCHMARK_RATIOS[category] || SUPPLIER_BENCHMARK_RATIOS.general;
+  const benchmarkEstimate =
+    sellingPrice && sellingPrice > 0
+      ? {
+          lowUsd: Number((sellingPrice * bench.lowRatio).toFixed(2)),
+          midUsd: Number((sellingPrice * bench.midRatio).toFixed(2)),
+          highUsd: Number((sellingPrice * bench.highRatio).toFixed(2)),
+          typicalMoq: bench.typicalMoq,
+          status: 'estimated',
+          source: bench.note,
+        }
+      : null;
+
+  return {
+    liveQuotes: results,
+    hasLiveApiQuotes: results.length > 0,
+    benchmarkEstimate,
+    verificationLinks,
+    notice:
+      results.length > 0
+        ? `Found ${results.length} live supplier quote(s) via connected API.`
+        : 'No live supplier API connected. Use the direct Alibaba/CJ links to verify real factory quotes, or apply the clearly-marked ESTIMATED benchmark range below.',
+  };
+}
+
+function parseWeightStringToLb(rawWeight) {
+  if (!rawWeight) return null;
+  const m = String(rawWeight).match(/([\d.]+)\s*(pounds?|lbs?|ounces?|oz|grams?|g|kg)\b/i);
+  if (!m) return null;
+  const n = Number(m[1]);
+  if (!Number.isFinite(n) || n <= 0) return null;
+  const u = m[2].toLowerCase();
+  if (u.startsWith('oz') || u.startsWith('ounce')) return Number((n / 16).toFixed(3));
+  if (u === 'g' || u.startsWith('gram')) return Number((n / 453.592).toFixed(3));
+  if (u === 'kg') return Number((n * 2.20462).toFixed(3));
+  return Number(n.toFixed(3));
+}
+
+function parsePriceNumber(val) {
+  if (val === null || val === undefined || val === '') return null;
+  if (typeof val === 'number') return Number.isFinite(val) && val > 0 ? val : null;
+  const cleaned = String(val).replace(/[^0-9.]/g, '');
+  const num = Number(cleaned);
+  return Number.isFinite(num) && num > 0 ? num : null;
+}
+
+/**
+ * 100% FREE Shopify Full-Store Catalog Importer via public /products.json (NO API key needed!)
+ * Accepts any Shopify store domain (e.g. "https://tentree.com" or "fellowproducts.com").
+ */
+export async function fetchShopifyStoreCatalog(rawStoreInput, limit = 24) {
+  let raw = String(rawStoreInput || '').trim();
+  if (!raw) throw new Error('Please enter a Shopify store URL (e.g. https://storename.com).');
+  if (!/^https?:\/\//i.test(raw)) raw = `https://${raw}`;
+
+  let parsed;
+  try {
+    parsed = new URL(raw);
+  } catch {
+    throw new Error('Invalid store URL format. Example: https://fellowproducts.com');
+  }
+
+  const origin = parsed.origin;
+  const domain = parsed.hostname;
+  const clampedLimit = Math.min(50, Math.max(5, Number(limit) || 24));
+  const bestSellingUrl = `${origin}/collections/all/products.json?sort_by=best-selling&limit=${clampedLimit}`;
+  const fallbackJsonUrl = `${origin}/products.json?limit=${clampedLimit}`;
+
+  let jsonUrl = bestSellingUrl;
+  let data = null;
+
+  for (const candidateUrl of [bestSellingUrl, fallbackJsonUrl]) {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 8000);
+    try {
+      const res = await fetch(candidateUrl, {
+        signal: controller.signal,
+        headers: {
+          'User-Agent': 'EcomResearchPro/1.0',
+          Accept: 'application/json',
+        },
+      });
+      clearTimeout(timer);
+      const ct = res.headers.get('content-type') || '';
+      if (res.ok && ct.includes('application/json')) {
+        const parsedJson = await res.json();
+        if (Array.isArray(parsedJson?.products) && parsedJson.products.length > 0) {
+          jsonUrl = candidateUrl;
+          data = parsedJson;
+          break;
+        }
+      }
+    } catch {
+      clearTimeout(timer);
+    }
+  }
+
+  if (!data) {
+    throw new Error(`${domain} did not return valid JSON on /products.json — this site may not be a public Shopify store.`);
+  }
+
+  const rawList = Array.isArray(data?.products) ? data.products : [];
+  if (rawList.length === 0) {
+    throw new Error(`${domain}/products.json returned 0 products.`);
+  }
+
+  const valid = rawList.filter((p) => {
+    const v = p.variants?.[0];
+    const price = v ? Number(v.price) : 0;
+    const hasImg = Boolean(p.images?.[0]?.src);
+    const isJunk = /gift\s*card|wrapping\s*paper|sample|test|warranty|protection\s*plan|shipping\s*protection/i.test(
+      p.title || ''
+    );
+    return price >= 1 && price <= 2500 && hasImg && !isJunk;
+  });
+
+  if (valid.length === 0) {
+    throw new Error(`${domain} had no valid priced products with images in /products.json.`);
+  }
+
+  const cleanSlug = domain.replace(/^www\./i, '').replace(/[^a-z0-9]/gi, '');
+  const storeLabel = valid[0]?.vendor || domain.replace(/^www\./i, '').split('.')[0];
+
+  const items = valid.slice(0, 20).map((p) => {
+    const v = p.variants[0];
+    const price = Number(v.price);
+    const plainDesc = String(p.body_html || '')
+      .replace(/<[^>]+>/g, ' ')
+      .replace(/\s+/g, ' ')
+      .trim()
+      .slice(0, 260);
+
+    // Check ALL variants for verified Shopify grams, else parse real spec from title/desc
+    let weightMetric = {
+      value: null,
+      status: 'missing',
+      source: 'Store did not publish product weight in /products.json',
+    };
+    for (const variant of p.variants || []) {
+      const g = Number(variant?.grams || 0);
+      if (g > 0) {
+        weightMetric = {
+          value: Number((g / 453.592).toFixed(3)),
+          status: 'verified',
+          source: `Live Shopify /products.json (${g}g)`,
+        };
+        break;
+      }
+    }
+    if (weightMetric.value === null) {
+      const parsedLb = parseWeightStringToLb(`${p.title || ''} ${plainDesc}`);
+      if (parsedLb !== null) {
+        weightMetric = {
+          value: Number((parsedLb * 1.12).toFixed(3)),
+          status: 'estimated',
+          source: 'Parsed from official store spec (+12% packaging)',
+        };
+      }
+    }
+
+    let imageUrl = p.images[0].src;
+    if (imageUrl && imageUrl.includes('cdn.shopify.com') && !imageUrl.includes('width=')) {
+      imageUrl += (imageUrl.includes('?') ? '&' : '?') + 'width=540';
+    }
+
+    return {
+      id: `custom-shop-${cleanSlug}-${p.id}`,
+      isReferenceSample: false,
+      isLiveStoreFeed: true,
+      fetchedVia: `Free Shopify /products.json (${domain})`,
+      platform: 'shopify',
+      asin: '',
+      sku: v.sku || '',
+      title: p.title,
+      brand: p.vendor || storeLabel,
+      category: inferCategoryFromText(`${p.title} ${p.product_type || ''} ${p.tags || ''}`),
+      description: plainDesc,
+      supplierName: '',
+      url: `${origin}/products/${p.handle}`,
+      imageUrl,
+      variantsCount: p.variants?.length || 1,
+      sellingPrice: {
+        value: price,
+        status: 'verified',
+        source: `Free Shopify /products.json (${domain})`,
+      },
+      supplierCost: {
+        value: null,
+        status: 'missing',
+        source: 'Private wholesale cost — add your real supplier quote on the card',
+      },
+      weightLb: weightMetric,
+      shippingMode: 'sea_ddp',
+      customsDutyRate: 0.03,
+      shopifyPlan: 'basic',
+      shopifyCpa: { value: 0, status: 'estimated', source: 'Set your expected Meta/TikTok ad CPA' },
+      tags: ['Imported Store', storeLabel],
+    };
+  });
+
+  return {
+    domain,
+    label: storeLabel,
+    jsonUrl,
+    addedAt: new Date().toISOString(),
+    products: items,
+  };
+}
+
+function cleanAmazonBrand(rawBrand = '') {
+  return String(rawBrand || '')
+    .replace(/^Visit\s+the\s+/i, '')
+    .replace(/\s+Store$/i, '')
+    .replace(/^Brand:\s*/i, '')
+    .trim();
+}
+
+/**
+ * Live Amazon US Keyword Search with 4-Step Automatic Failover Chain:
+ * 1. 24-Hour Database Cache (0 credits)
+ * 2. ScraperAPI Multi-Key Auto-Rotation (BYOK -> Key #1 -> Key #2 -> Key #3)
+ * 3. RapidAPI Real-Time Amazon Data (100 free req/mo)
+ * 4. Permanent Local Database Fallback Search (0 credits — NEVER crashes!)
+ */
+export async function searchLiveAmazonProducts(rawQuery, apiKeys = {}, page = 1) {
+  const query = String(rawQuery || '').trim();
+  const pageNum = Math.max(1, Math.min(10, Number(page) || 1));
+  if (!query) throw new Error('Please enter a search keyword (e.g. "kitchen gadgets", "pet toys").');
+
+  // Step 1: Check 24-hour local database search cache FIRST (0 API credits spent!)
+  const cached = getCachedAmazonSearch(query, pageNum);
+  if (cached) {
+    return {
+      ...cached,
+      fallbackMode: null,
+      failoverNote: null,
+    };
+  }
+
+  const failoverNotes = [];
+
+  // Step 2: Amazon ScraperAPI Multi-Key Auto-Rotation (BYOK -> Key #1 -> Key #2 -> Key #3)
+  const scraperKeys = getOrderedScraperKeys(apiKeys);
+  for (const { key, label } of scraperKeys) {
+    try {
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 22000);
+      const res = await fetch(
+        `https://api.scraperapi.com/structured/amazon/search?api_key=${encodeURIComponent(
+          key
+        )}&query=${encodeURIComponent(query)}&country_code=us&tld=com&page=${pageNum}`,
+        { signal: controller.signal }
+      );
+      clearTimeout(timer);
+      if (!res.ok) {
+        failoverNotes.push(`${label} HTTP ${res.status} (auto-switched)`);
+        continue;
+      }
+      const json = await res.json();
+      const rawList = Array.isArray(json?.results) ? json.results : [];
+      const items = rawList
+        .filter((r) => r && r.asin && r.name && parsePriceNumber(r.price ?? r.price_string) !== null)
+        .slice(0, 24)
+        .map((r) => {
+          const priceVal = parsePriceNumber(r.price ?? r.price_string);
+          const weightGuess = parseWeightStringToLb(r.name);
+          return {
+            id: `live-amz-${r.asin}`,
+            isReferenceSample: false,
+            isLiveStoreFeed: true,
+            fetchedVia: `${label} Live ("${query}" p.${pageNum})`,
+            platform: 'amazon',
+            asin: r.asin,
+            url: r.url || `https://www.amazon.com/dp/${r.asin}`,
+            title: r.name,
+            brand: cleanAmazonBrand(r.brand || r.name.split(/\s+/)[0] || ''),
+            category: inferCategoryFromText(`${r.name} ${query}`),
+            imageUrl: r.image || '',
+            rating: r.stars ? Number(r.stars) : null,
+            ratingsTotal: r.total_reviews ? Number(r.total_reviews) : null,
+            sellingPrice: {
+              value: priceVal,
+              status: 'verified',
+              source: `${label} Live US Search`,
+            },
+            weightLb:
+              weightGuess !== null
+                ? { value: Number((weightGuess * 1.15).toFixed(3)), status: 'estimated', source: 'Parsed from Amazon title spec (+15% box)' }
+                : { value: null, status: 'missing', source: 'Click Calculate Profit to fetch full ASIN specs or enter weight' },
+            supplierCost: {
+              value: null,
+              status: 'missing',
+              source: 'Private sourcing cost — add real Alibaba/1688/distributor quote on card',
+            },
+            shippingMode: 'sea_ddp',
+            customsDutyRate: 0.035,
+            adTacosRate: 0.12,
+            shopifyPlan: 'basic',
+            tags: ['Amazon Live Search', query],
+          };
+        });
+
+      if (items.length > 0) {
+        setCachedAmazonSearch(query, items, label, pageNum);
+      }
+      return {
+        cached: false,
+        query,
+        page: pageNum,
+        provider: label,
+        fallbackMode: failoverNotes.length > 0 ? 'key_rotation' : null,
+        failoverNote: failoverNotes.length > 0 ? `Auto-switched to ${label} (${failoverNotes.join('; ')})` : null,
+        cachedAt: new Date().toISOString(),
+        items,
+      };
+    } catch (err) {
+      failoverNotes.push(`${label} failed (${err?.name === 'AbortError' ? 'timeout' : 'network'})`);
+    }
+  }
+
+  // Step 3: RapidAPI Real-Time Amazon Data Fallback (100 req/mo free, NO credit card)
+  if (apiKeys.rapidApiKey) {
+    try {
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 16000);
+      const res = await fetch(
+        `https://real-time-amazon-data.p.rapidapi.com/search?query=${encodeURIComponent(query)}&page=${pageNum}&country=US`,
+        {
+          signal: controller.signal,
+          headers: {
+            'x-rapidapi-key': apiKeys.rapidApiKey,
+            'x-rapidapi-host': 'real-time-amazon-data.p.rapidapi.com',
+          },
+        }
+      );
+      clearTimeout(timer);
+      if (res.ok) {
+        const json = await res.json();
+        const rawList = Array.isArray(json?.data?.products) ? json.data.products : [];
+        const items = rawList
+          .filter((r) => r && r.asin && r.product_title && parsePriceNumber(r.product_price) !== null)
+          .slice(0, 24)
+          .map((r) => {
+            const priceVal = parsePriceNumber(r.product_price);
+            const weightGuess = parseWeightStringToLb(r.product_title);
+            return {
+              id: `live-amz-${r.asin}`,
+              isReferenceSample: false,
+              isLiveStoreFeed: true,
+              fetchedVia: `RapidAPI Live Amazon ("${query}" p.${pageNum})`,
+              platform: 'amazon',
+              asin: r.asin,
+              url: r.product_url || `https://www.amazon.com/dp/${r.asin}`,
+              title: r.product_title,
+              brand: cleanAmazonBrand(r.product_title.split(/\s+/)[0] || ''),
+              category: inferCategoryFromText(`${r.product_title} ${query}`),
+              imageUrl: r.product_photo || '',
+              rating: parsePriceNumber(r.product_star_rating),
+              ratingsTotal: r.product_num_ratings ? Number(r.product_num_ratings) : null,
+              sellingPrice: {
+                value: priceVal,
+                status: 'verified',
+                source: 'RapidAPI Real-Time Amazon Data',
+              },
+              weightLb:
+                weightGuess !== null
+                  ? { value: Number((weightGuess * 1.15).toFixed(3)), status: 'estimated', source: 'Parsed from Amazon title spec (+15% box)' }
+                  : { value: null, status: 'missing', source: 'Click Calculate Profit to fetch full ASIN specs or enter weight' },
+              supplierCost: {
+                value: null,
+                status: 'missing',
+                source: 'Private sourcing cost — add real Alibaba/1688/distributor quote on card',
+              },
+              shippingMode: 'sea_ddp',
+              customsDutyRate: 0.035,
+              adTacosRate: 0.12,
+              shopifyPlan: 'basic',
+              tags: ['Amazon Live Search', query],
+            };
+          });
+
+        if (items.length > 0) {
+          setCachedAmazonSearch(query, items, 'RapidAPI Real-Time Amazon Data', pageNum);
+        }
+        return {
+          cached: false,
+          query,
+          page: pageNum,
+          provider: 'RapidAPI Real-Time Amazon Data',
+          fallbackMode: failoverNotes.length > 0 ? 'rapidapi_fallback' : null,
+          failoverNote:
+            failoverNotes.length > 0
+              ? `ScraperAPI unavailable (${failoverNotes.join('; ')}) — automatically switched to RapidAPI!`
+              : null,
+          cachedAt: new Date().toISOString(),
+          items,
+        };
+      }
+      failoverNotes.push(`RapidAPI HTTP ${res.status}`);
+    } catch {
+      failoverNotes.push('RapidAPI request failed');
+    }
+  }
+
+  // Step 4: Permanent Local Database Fallback Search (0 credits — NEVER crashes!)
+  const localMatches = searchLocalAmazonDatabase(query);
+  return {
+    cached: true,
+    query,
+    page: pageNum,
+    provider: 'Local Database Fallback (0 credits)',
+    fallbackMode: 'local_database',
+    failoverNote:
+      failoverNotes.length > 0
+        ? `Live API credits exhausted or unavailable (${failoverNotes.join('; ')}) — switched to Local Database Search (${localMatches.length} saved products, 0 credits). Add a backup ScraperAPI key or BYOK key in Settings anytime.`
+        : `No live Amazon API key configured — searched Local Database (${localMatches.length} saved products, 0 credits). Add a free ScraperAPI / RapidAPI key or BYOK key in Settings for fresh live pulls.`,
+    cachedAt: new Date().toISOString(),
+    items: localMatches,
+  };
+}
+
+/**
+ * Live Product Fetcher for Shopify URLs & Amazon URLs/ASINs
+ * Uses 24-Hour Persistent DB Cache + Free-Tier Amazon API Waterfall (no credit card required!).
+ * Strictly separates VERIFIED fetched fields from MISSING fields.
+ */
+export async function fetchLiveProductFromUrl(rawInput, apiKeys = {}) {
+  const input = String(rawInput || '').trim();
+  if (!input) {
+    throw new Error('Please enter a Shopify product/store URL, Amazon URL, or ASIN.');
+  }
+
+  const asin = extractAsin(input);
+
+  // ==================== CASE A: AMAZON ASIN / URL ====================
+  if (asin || /amazon\./i.test(input)) {
+    const productUrl = asin ? `https://www.amazon.com/dp/${asin}` : input;
+
+    // A0: Check 24-Hour Persistent Database Cache FIRST (0 free API credits spent!)
+    if (asin) {
+      const cached = getCachedAsin(asin);
+      if (cached) {
+        return cached;
+      }
+    }
+
+    // A1: RapidAPI — Real-Time Amazon Data (100 free requests/month, NO credit card!)
+    if (apiKeys.rapidApiKey && asin) {
+      try {
+        const controller = new AbortController();
+        const timer = setTimeout(() => controller.abort(), 12000);
+        const res = await fetch(
+          `https://real-time-amazon-data.p.rapidapi.com/product-details?asin=${encodeURIComponent(asin)}&country=US`,
+          {
+            signal: controller.signal,
+            headers: {
+              'x-rapidapi-key': apiKeys.rapidApiKey,
+              'x-rapidapi-host': 'real-time-amazon-data.p.rapidapi.com',
+            },
+          }
+        );
+        clearTimeout(timer);
+        if (res.ok) {
+          const json = await res.json();
+          const p = json?.data;
+          if (p && p.product_title) {
+            const priceVal = parsePriceNumber(p.product_price || p.product_original_price);
+            const ratingVal = parsePriceNumber(p.product_star_rating);
+            const ratingsTotal = p.product_num_ratings ? Number(p.product_num_ratings) : null;
+            const info = p.product_information || {};
+            const weightLbVal = parseWeightStringToLb(info['Item Weight'] || info['Package Weight'] || info['Product Dimensions']);
+            let bsrVal = null;
+            if (info['Best Sellers Rank']) {
+              const m = String(info['Best Sellers Rank']).match(/#([\d,]+)/);
+              if (m) bsrVal = Number(m[1].replace(/,/g, ''));
+            }
+            const result = {
+              fetchedVia: 'RapidAPI Real-Time Amazon Data (Free Tier · Cached 24h)',
+              platform: 'amazon',
+              asin,
+              bsr: bsrVal,
+              url: productUrl,
+              title: p.product_title,
+              brand: info['Brand'] || info['Manufacturer'] || '',
+              category: inferCategoryFromText(`${p.product_title} ${p.category_path?.map((c) => c.name).join(' ') || ''}`),
+              imageUrl: p.product_photo || '',
+              rating: ratingVal,
+              ratingsTotal,
+              sellingPrice:
+                priceVal !== null
+                  ? { value: priceVal, status: 'verified', source: 'RapidAPI Real-Time Amazon Data' }
+                  : { value: null, status: 'missing', source: 'Price not returned by RapidAPI' },
+              weightLb:
+                weightLbVal !== null
+                  ? { value: weightLbVal, status: 'verified', source: 'RapidAPI Amazon Specs' }
+                  : { value: null, status: 'missing', source: 'Weight not listed on Amazon page' },
+              supplierCost: {
+                value: null,
+                status: 'missing',
+                source: 'Enter real Alibaba/1688/distributor quote',
+              },
+              fetchNotice: 'Live Amazon data fetched via RapidAPI Free Tier and cached locally for 24 hours (0 credits for repeat lookups).',
+            };
+            setCachedAsin(asin, result, 'RapidAPI Real-Time Amazon Data');
+            return result;
+          }
+        }
+      } catch {
+        // Fall through cleanly
+      }
+    }
+
+    // A2: Amazon ScraperAPI Multi-Key Auto-Rotation (BYOK -> Key #1 -> Key #2 -> Key #3)
+    const asinScraperKeys = asin ? getOrderedScraperKeys(apiKeys) : [];
+    for (const { key, label } of asinScraperKeys) {
+      try {
+        const controller = new AbortController();
+        const timer = setTimeout(() => controller.abort(), 22000);
+        const res = await fetch(
+          `https://api.scraperapi.com/structured/amazon/product?api_key=${encodeURIComponent(
+            key
+          )}&asin=${encodeURIComponent(asin)}&country_code=us&tld=com`,
+          { signal: controller.signal }
+        );
+        clearTimeout(timer);
+        if (res.ok) {
+          const p = await res.json();
+          if (p && p.name) {
+            const priceVal = parsePriceNumber(p.pricing || p.list_price);
+            const weightLbVal =
+              parseWeightStringToLb(
+                p.product_information?.item_weight || p.product_information?.package_dimensions
+              ) || parseWeightStringToLb(p.name);
+            let bsrVal = null;
+            if (Array.isArray(p.product_information?.best_sellers_rank)) {
+              const firstRank = String(p.product_information.best_sellers_rank[0] || '');
+              const m = firstRank.match(/#?([\d,]+)/);
+              if (m) bsrVal = Number(m[1].replace(/,/g, ''));
+            }
+            const cleanedBrand = cleanAmazonBrand(p.brand || p.product_information?.manufacturer || '');
+            const bestImage =
+              (Array.isArray(p.high_res_images) && p.high_res_images[0]) ||
+              (Array.isArray(p.images) && p.images[0]) ||
+              '';
+            const result = {
+              id: `live-amz-${asin}`,
+              fetchedVia: `${label} (Live US · Cached 24h)`,
+              platform: 'amazon',
+              asin,
+              bsr: bsrVal,
+              url: productUrl,
+              title: p.name,
+              brand: cleanedBrand,
+              description: Array.isArray(p.feature_bullets) ? p.feature_bullets.slice(0, 2).join(' ') : '',
+              category: inferCategoryFromText(`${p.name} ${p.product_category || ''}`),
+              imageUrl: bestImage,
+              rating: p.average_rating ? Number(p.average_rating) : null,
+              ratingsTotal: Number(p.total_reviews || p.total_ratings || 0) || null,
+              sellingPrice:
+                priceVal !== null
+                  ? { value: priceVal, status: 'verified', source: `${label} (Live US)` }
+                  : { value: null, status: 'missing', source: 'Amazon buybox price hidden for this ASIN — enter current price' },
+              weightLb:
+                weightLbVal !== null
+                  ? { value: weightLbVal, status: 'verified', source: `${label} (${p.product_information?.item_weight || 'Specs'})` }
+                  : { value: null, status: 'missing', source: 'Weight not listed on Amazon page' },
+              supplierCost: {
+                value: null,
+                status: 'missing',
+                source: 'Enter real Alibaba/1688/distributor quote',
+              },
+              fetchNotice: `Live Amazon data fetched via ${label} and cached locally for 24 hours (0 credits for repeat lookups).`,
+            };
+            setCachedAsin(asin, result, label);
+            return result;
+          }
+        }
+      } catch {
+        // Automatically rotate to next backup key or fallback provider
+      }
+    }
+
+    // A3: Bright Data Web Scraper API (5,000 free records/month, NO credit card!)
+    if (apiKeys.brightDataApiKey && asin) {
+      try {
+        const controller = new AbortController();
+        const timer = setTimeout(() => controller.abort(), 15000);
+        const res = await fetch(
+          'https://api.brightdata.com/datasets/v3/scrape?dataset_id=gd_l7q7dkf244hwjntr0&format=json',
+          {
+            method: 'POST',
+            signal: controller.signal,
+            headers: {
+              Authorization: `Bearer ${apiKeys.brightDataApiKey}`,
+              'Content-Type': 'application/json',
+            },
+            body: JSON.stringify([{ url: productUrl }]),
+          }
+        );
+        clearTimeout(timer);
+        if (res.ok) {
+          const arr = await res.json();
+          const p = Array.isArray(arr) ? arr[0] : arr;
+          if (p && p.title) {
+            const priceVal = parsePriceNumber(p.final_price ?? p.initial_price);
+            const weightLbVal = parseWeightStringToLb(p.item_weight);
+            const bsrVal = p.root_bs_rank ? Number(p.root_bs_rank) : null;
+            const result = {
+              fetchedVia: 'Bright Data Amazon API (5,000 Free/mo · Cached 24h)',
+              platform: 'amazon',
+              asin,
+              bsr: bsrVal,
+              url: productUrl,
+              title: p.title,
+              brand: p.brand || '',
+              category: inferCategoryFromText(`${p.title} ${(p.categories || []).join(' ')}`),
+              imageUrl: p.image_url || '',
+              rating: p.rating ? Number(p.rating) : null,
+              ratingsTotal: p.reviews_count ? Number(p.reviews_count) : null,
+              sellingPrice:
+                priceVal !== null
+                  ? { value: priceVal, status: 'verified', source: 'Bright Data Live Amazon API' }
+                  : { value: null, status: 'missing', source: 'Price not returned by Bright Data' },
+              weightLb:
+                weightLbVal !== null
+                  ? { value: weightLbVal, status: 'verified', source: 'Bright Data Amazon Specs' }
+                  : { value: null, status: 'missing', source: 'Weight not listed on Amazon page' },
+              supplierCost: {
+                value: null,
+                status: 'missing',
+                source: 'Enter real Alibaba/1688/distributor quote',
+              },
+              fetchNotice: 'Live Amazon data fetched via Bright Data Free Tier (5,000/mo) and cached for 24 hours.',
+            };
+            setCachedAsin(asin, result, 'Bright Data');
+            return result;
+          }
+        }
+      } catch {
+        // Fall through cleanly
+      }
+    }
+
+    // A4: If Rainforest API Key is configured -> fetch VERIFIED live Amazon data!
+    if (apiKeys.rainforestApiKey && asin) {
+      try {
+        const controller = new AbortController();
+        const timer = setTimeout(() => controller.abort(), 12000);
+        const apiUrl = `https://api.rainforestapi.com/request?api_key=${encodeURIComponent(
+          apiKeys.rainforestApiKey
+        )}&type=product&amazon_domain=amazon.com&asin=${encodeURIComponent(asin)}`;
+        const res = await fetch(apiUrl, { signal: controller.signal });
+        clearTimeout(timer);
+        if (res.ok) {
+          const data = await res.json();
+          const p = data?.product;
+          if (p) {
+            const priceVal = p.buybox_winner?.price?.value ?? p.price?.value ?? null;
+            const weightLbVal = parseWeightStringToLb(p.weight);
+            const bsrVal = p.bestsellers_rank?.[0]?.rank ? Number(p.bestsellers_rank[0].rank) : null;
+            const category = inferCategoryFromText(`${p.title || ''} ${p.categories_flat || ''}`);
+            const result = {
+              fetchedVia: 'Rainforest Live Amazon API (Cached 24h)',
+              platform: 'amazon',
+              asin,
+              bsr: bsrVal,
+              url: productUrl,
+              title: p.title || `Amazon Product (${asin})`,
+              brand: p.brand || '',
+              category,
+              imageUrl: p.main_image?.link || '',
+              rating: p.rating ?? null,
+              ratingsTotal: p.ratings_total ?? null,
+              sellingPrice:
+                priceVal !== null
+                  ? { value: Number(priceVal), status: 'verified', source: 'Rainforest Live Amazon API' }
+                  : { value: null, status: 'missing', source: 'Buybox price not returned by Amazon API' },
+              weightLb:
+                weightLbVal !== null
+                  ? { value: weightLbVal, status: 'verified', source: 'Rainforest Live Amazon API' }
+                  : { value: null, status: 'missing', source: 'Weight not listed on Amazon page' },
+              supplierCost: {
+                value: null,
+                status: 'missing',
+                source: 'Supplier quote not yet fetched — search Alibaba/CJ or enter verified quote',
+              },
+              fetchNotice: 'Live product data retrieved via Rainforest Amazon API and cached for 24 hours.',
+            };
+            setCachedAsin(asin, result, 'Rainforest API');
+            return result;
+          }
+        }
+      } catch {
+        // Fall through cleanly to metadata attempt
+      }
+    }
+
+    // A2: Attempt lightweight safe public HTML metadata fetch (Amazon often rate-limits bots -> NEVER invent missing fields!)
+    let scrapedTitle = null;
+    let scrapedPrice = null;
+    try {
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 5000);
+      const res = await fetch(productUrl, {
+        signal: controller.signal,
+        headers: {
+          'User-Agent': 'Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Mobile Safari/537.36',
+          'Accept-Language': 'en-US,en;q=0.9',
+        },
+      });
+      clearTimeout(timer);
+      if (res.ok) {
+        const html = await res.text();
+        if (!/Enter the characters you see below|Robot Check/i.test(html)) {
+          const titleMatch = html.match(/<span[^>]*id="productTitle"[^>]*>([\s\S]*?)<\/span>/i) || html.match(/<title>([^<]+)<\/title>/i);
+          if (titleMatch) {
+            const cleaned = titleMatch[1].replace(/<[^>]+>/g, '').replace(/^Amazon\.com\s*:\s*/i, '').trim();
+            if (cleaned && cleaned.length > 4 && !/amazon\.com/i.test(cleaned)) {
+              scrapedTitle = cleaned;
+            }
+          }
+          const priceMatch = html.match(/"priceAmount"\s*:\s*([\d.]+)/) || html.match(/class="a-offscreen">\$([\d,]+\.\d{2})<\/span>/);
+          if (priceMatch) {
+            const pVal = Number(priceMatch[1].replace(/,/g, ''));
+            if (!Number.isNaN(pVal) && pVal > 0) scrapedPrice = pVal;
+          }
+        }
+      }
+    } catch {
+      // Blocked or timeout — handled honestly below
+    }
+
+    const title = scrapedTitle || `Amazon Product (${asin || 'URL'})`;
+    const category = inferCategoryFromText(title);
+
+    return {
+      fetchedVia: scrapedTitle ? 'Amazon Public Page Parse' : 'Amazon ASIN Detected (Bot Protection Active)',
+      platform: 'amazon',
+      asin: asin || '',
+      url: productUrl,
+      title,
+      brand: '',
+      category,
+      imageUrl: '',
+      sellingPrice:
+        scrapedPrice !== null
+          ? { value: scrapedPrice, status: 'verified', source: 'Fetched from live Amazon page' }
+          : { value: null, status: 'missing', source: 'Amazon blocked automated price fetch — add Rainforest API key in Settings or enter price manually' },
+      weightLb: { value: null, status: 'missing', source: 'Weight not retrieved — enter packaging weight (lb) or connect Rainforest API' },
+      supplierCost: { value: null, status: 'missing', source: 'Supplier cost not yet verified — enter quote or run Supplier Lookup' },
+      fetchNotice: scrapedTitle
+        ? 'Retrieved available live metadata from Amazon. Missing fields are explicitly marked MISSING (never invented).'
+        : 'Amazon anti-bot protection blocked automated scraping. No prices were invented — enter the listing details manually or add a Rainforest API key in Settings for 1-click verified Amazon imports.',
+    };
+  }
+
+  // ==================== CASE B: SHOPIFY PRODUCT URL ====================
+  let normalizedUrl = input;
+  if (!/^https?:\/\//i.test(normalizedUrl)) {
+    normalizedUrl = `https://${normalizedUrl}`;
+  }
+
+  let parsedUrl;
+  try {
+    parsedUrl = new URL(normalizedUrl);
+  } catch {
+    throw new Error('Invalid URL or ASIN format. Enter a valid Shopify URL, Amazon URL, or 10-character ASIN.');
+  }
+
+  // Shopify exposes /products/<handle>.json on virtually every Shopify storefront!
+  const cleanPath = parsedUrl.pathname.replace(/\/$/, '').replace(/\.json$/i, '');
+  const shopifyJsonUrl = `${parsedUrl.origin}${cleanPath}.json`;
+
+  try {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 8000);
+    const res = await fetch(shopifyJsonUrl, {
+      signal: controller.signal,
+      headers: {
+        'User-Agent': 'EcomResearchPro/1.0',
+        Accept: 'application/json',
+      },
+    });
+    clearTimeout(timer);
+
+    if (res.ok) {
+      const contentType = res.headers.get('content-type') || '';
+      if (contentType.includes('application/json')) {
+        const json = await res.json();
+        const p = json?.product;
+        if (p && p.title) {
+          const firstVariant = Array.isArray(p.variants) && p.variants.length > 0 ? p.variants[0] : null;
+          const priceNum = firstVariant?.price ? Number(firstVariant.price) : null;
+          const grams = firstVariant?.grams ? Number(firstVariant.grams) : null;
+          const weightLbVal = grams && grams > 0 ? Number((grams / 453.592).toFixed(3)) : null;
+          const plainDesc = String(p.body_html || '').replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 400);
+          const category = inferCategoryFromText(`${p.title} ${p.product_type || ''} ${p.tags || ''}`);
+
+          return {
+            fetchedVia: 'Live Shopify Storefront JSON API',
+            platform: 'shopify',
+            asin: '',
+            url: `${parsedUrl.origin}${cleanPath}`,
+            title: p.title,
+            brand: p.vendor || '',
+            description: plainDesc,
+            category,
+            imageUrl: p.image?.src || p.images?.[0]?.src || '',
+            sku: firstVariant?.sku || '',
+            variantsCount: p.variants?.length || 1,
+            sellingPrice:
+              priceNum !== null && !Number.isNaN(priceNum)
+                ? { value: priceNum, status: 'verified', source: `Live Shopify API (${parsedUrl.hostname})` }
+                : { value: null, status: 'missing', source: 'Variant price not found in Shopify JSON' },
+            weightLb:
+              weightLbVal !== null
+                ? { value: weightLbVal, status: 'verified', source: `Live Shopify API (${grams}g)` }
+                : { value: null, status: 'missing', source: 'Store did not publish product weight in Shopify JSON' },
+            supplierCost: {
+              value: null,
+              status: 'missing',
+              source: 'Wholesale supplier cost is private — run Supplier Lookup or enter verified supplier quote',
+            },
+            fetchNotice: `Verified live product retrieved directly from ${parsedUrl.hostname} Shopify JSON API!`,
+          };
+        }
+      }
+    }
+  } catch {
+    // Fall through to generic OpenGraph metadata check
+  }
+
+  // Fallback: Generic OpenGraph / JSON-LD metadata parse for non-Shopify URLs
+  try {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 7000);
+    const res = await fetch(normalizedUrl, {
+      signal: controller.signal,
+      headers: { 'User-Agent': 'Mozilla/5.0 EcomResearchPro/1.0' },
+    });
+    clearTimeout(timer);
+    if (res.ok) {
+      const html = await res.text();
+      const ogTitle =
+        html.match(/<meta[^>]+property="og:title"[^>]+content="([^"]+)"/i)?.[1] ||
+        html.match(/<title>([^<]+)<\/title>/i)?.[1] ||
+        parsedUrl.hostname;
+      const ogPrice =
+        html.match(/<meta[^>]+property="product:price:amount"[^>]+content="([\d.]+)"/i)?.[1] ||
+        html.match(/"price"\s*:\s*"?([\d.]+)"?/i)?.[1] ||
+        null;
+      const ogImage = html.match(/<meta[^>]+property="og:image"[^>]+content="([^"]+)"/i)?.[1] || '';
+
+      return {
+        fetchedVia: 'Live Storefront OpenGraph Metadata',
+        platform: 'shopify',
+        asin: '',
+        url: normalizedUrl,
+        title: ogTitle.trim(),
+        brand: '',
+        category: inferCategoryFromText(ogTitle),
+        imageUrl: ogImage,
+        sellingPrice: ogPrice
+          ? { value: Number(ogPrice), status: 'verified', source: `Fetched from ${parsedUrl.hostname} metadata` }
+          : { value: null, status: 'missing', source: 'Price metadata not exposed on page' },
+        weightLb: { value: null, status: 'missing', source: 'Weight not listed in page metadata' },
+        supplierCost: { value: null, status: 'missing', source: 'Enter verified supplier quote or use Supplier Lookup' },
+        fetchNotice: 'Parsed public OpenGraph metadata. Unexposed fields are clearly marked MISSING.',
+      };
+    }
+  } catch {
+    // Handled cleanly
+  }
+
+  throw new Error(`Could not fetch product data from ${parsedUrl.hostname}. Check the URL or enter product details manually.`);
+}

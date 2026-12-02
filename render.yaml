@@ -1,0 +1,38 @@
+services:
+  - type: web
+    name: ecom-research-pro
+    runtime: node
+    plan: starter
+    region: oregon
+    buildCommand: npm ci && npm run build
+    startCommand: node server/index.js
+    healthCheckPath: /api/health
+    autoDeploy: true
+    disk:
+      name: ecom-data
+      mountPath: /var/data
+      sizeGB: 1
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: ECOM_DATA_DIR
+        value: /var/data
+      # ---------- SECRETS (Render will ask you to paste these) ----------
+      - key: OWNER_PASSWORD
+        sync: false
+      - key: FREE_CARDS_LIMIT
+        value: "5"
+      - key: ALLOW_IP_OWNER_SESSIONS
+        value: "false"
+      - key: SCRAPERAPI_KEY_1
+        sync: false
+      - key: SCRAPERAPI_KEY_2
+        sync: false
+      - key: SCRAPERAPI_KEY_3
+        sync: false
+      - key: RAPIDAPI_KEY
+        sync: false
+      - key: LEMON_SQUEEZY_CHECKOUT_URL
+        sync: false
+      - key: LEMON_SQUEEZY_WEBHOOK_SECRET
+        sync: false

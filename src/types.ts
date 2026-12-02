@@ -1,0 +1,332 @@
+export type ProvenanceStatus = 'verified' | 'estimated' | 'missing';
+
+export interface TrackedMetric {
+  value: number | null;
+  status: ProvenanceStatus;
+  source: string;
+  missingDependencies?: string[];
+  sizeTier?: string;
+  billableWeightLb?: number | null;
+  cubicFeet?: number | null;
+  lowPriceDiscountApplied?: boolean;
+}
+
+export interface ChannelSummary {
+  referralFee?: TrackedMetric;
+  fbaFulfillmentFee?: TrackedMetric;
+  storageFee?: TrackedMetric;
+  adSpend?: TrackedMetric;
+  paymentFee?: TrackedMetric;
+  outboundShipping?: TrackedMetric;
+  adCpa?: TrackedMetric;
+  totalFees: TrackedMetric;
+  netProfit: TrackedMetric;
+  marginPct: TrackedMetric;
+  roiPct: TrackedMetric;
+  breakEvenPrice: TrackedMetric;
+  breakEvenUnits: TrackedMetric;
+}
+
+export interface SensitivityRow {
+  scenario: string;
+  price: number;
+  netProfit: number;
+  marginPct: number | null;
+  roiPct: number | null;
+}
+
+export interface FinancialsResult {
+  platform: 'amazon' | 'shopify';
+  category: string;
+  categoryLabel: string;
+  shopifyPlan: string;
+  shippingMode: string;
+  inputs: {
+    sellingPrice: TrackedMetric;
+    supplierCost: TrackedMetric;
+    weightLb: TrackedMetric;
+    inboundShipping: TrackedMetric;
+    customsDuty: TrackedMetric;
+    landedUnitCost: TrackedMetric;
+  };
+  amazon: ChannelSummary;
+  shopify: ChannelSummary;
+  active: ChannelSummary;
+  sensitivity: SensitivityRow[];
+  dataIntegrity: {
+    counts: { verified: number; estimated: number; missing: number };
+    total: number;
+    scorePct: number;
+    fields: Array<TrackedMetric & { key: string; label: string }>;
+  };
+}
+
+export interface BsrDemandResult {
+  bsr: TrackedMetric;
+  dailyUnits: TrackedMetric;
+  monthlyUnits: TrackedMetric;
+  yearlyUnits: TrackedMetric;
+  monthlyRevenue: TrackedMetric;
+  yearlyRevenue: TrackedMetric;
+  monthlyProfit: TrackedMetric;
+  yearlyProfit: TrackedMetric;
+  demandTier: string;
+  curveNote: string;
+}
+
+export interface KeepaHistoryResult {
+  status: ProvenanceStatus;
+  connected: boolean;
+  source: string;
+  points: Array<{ date: string; priceUsd: number }>;
+  stats: {
+    avg90PriceUsd: number | null;
+    min90PriceUsd: number | null;
+    max90PriceUsd: number | null;
+    currentBsr: number | null;
+  } | null;
+  externalLinks: Array<{ name: string; url: string }>;
+}
+
+export interface AuthenticitySignal {
+  severity: 'CRITICAL' | 'HIGH' | 'MODERATE' | 'INFO';
+  code: string;
+  message: string;
+}
+
+export interface MatchedBrand {
+  brand: string;
+  matchedKeyword: string;
+  tier: string;
+  amazonGated: boolean;
+  requiresLOA: boolean;
+  enforcementNotes: string;
+  shopifyRisk: string;
+}
+
+export interface AuthenticityResult {
+  riskScore: number;
+  level: 'LOW' | 'MODERATE' | 'HIGH' | 'CRITICAL';
+  isCounterfeitLikely: boolean;
+  isCompatibleAccessory: boolean;
+  matchedBrands: MatchedBrand[];
+  signals: AuthenticitySignal[];
+  amazonGatingStatus: string;
+  shopifyPolicyStatus: string;
+  checklist: string[];
+}
+
+export interface ProductReview {
+  verdict: string;
+  verdictTone: 'emerald' | 'amber' | 'rose' | 'slate';
+  shortReview: {
+    summary: string;
+    highlights: string[];
+  };
+  fullAnalysis: {
+    financialBullets: string[];
+    channelRecommendation: string;
+    authenticitySummary: {
+      level: string;
+      score: number;
+      amazonGatingStatus: string;
+      shopifyPolicyStatus: string;
+      topSignals: AuthenticitySignal[];
+    };
+    dataAuditNote: string;
+    sensitivity: SensitivityRow[];
+    nextSteps: string[];
+  };
+}
+
+export interface WinningAnalysis {
+  winningScore: number;
+  scoreLabel: string;
+  scoreTone: 'emerald' | 'sky' | 'amber' | 'rose';
+  breakdown: {
+    demandPts: number;
+    profitPts: number;
+    safetyPts: number;
+    competitionPts: number;
+  };
+  saturation: {
+    level: 'LOW' | 'MEDIUM' | 'HIGH';
+    score: number;
+    color: 'emerald' | 'amber' | 'rose';
+    label: string;
+    tip: string;
+  };
+}
+
+export interface DailyWinningPick {
+  date: string;
+  refreshesIn: string;
+  product: EnrichedProduct;
+}
+
+export interface TrendingStoreSummary {
+  domain: string;
+  label: string;
+  category: string;
+  categoryLabel: string;
+  isCustom: boolean;
+  productsCount: number;
+  avgPrice: number | null;
+  minPrice: number | null;
+  maxPrice: number | null;
+  thumbnails: string[];
+  topProductTitle: string;
+}
+
+export interface EnrichedProduct {
+  id: string;
+  isReferenceSample?: boolean;
+  isLiveStoreFeed?: boolean;
+  fetchedVia?: string;
+  fetchNotice?: string;
+  platform: 'amazon' | 'shopify';
+  asin?: string;
+  sku?: string;
+  bsr?: number | null;
+  url?: string;
+  imageUrl?: string;
+  title: string;
+  brand?: string;
+  category: string;
+  description?: string;
+  supplierName?: string;
+  sellingPrice: TrackedMetric;
+  supplierCost: TrackedMetric;
+  weightLb: TrackedMetric;
+  dimensionsIn?: { length: number; width: number; height: number } | null;
+  inboundShipping?: TrackedMetric | null;
+  shopifyOutboundShipping?: TrackedMetric | null;
+  shopifyCpa?: TrackedMetric | null;
+  shippingMode?: string;
+  customsDutyRate?: number;
+  adTacosRate?: number;
+  shopifyPlan?: string;
+  useThirdPartyGateway?: boolean;
+  isQ4Peak?: boolean;
+  moq?: number;
+  fixedLaunchCost?: number;
+  monthlyEstSales?: number | null;
+  rating?: number | null;
+  ratingsTotal?: number | null;
+  variantsCount?: number;
+  sellerSummary?: string;
+  tags?: string[];
+  notes?: string;
+  savedAt?: string;
+  isSaved?: boolean;
+  isCompared?: boolean;
+  financials: FinancialsResult;
+  authenticity: AuthenticityResult;
+  review: ProductReview;
+  bsrDemand?: BsrDemandResult;
+  winning?: WinningAnalysis;
+}
+
+export interface SupplierLookupResult {
+  liveQuotes: Array<{
+    supplierName: string;
+    title: string;
+    unitCost: number;
+    moq: number;
+    weightLb: number | null;
+    status: ProvenanceStatus;
+    source: string;
+    url: string;
+  }>;
+  hasLiveApiQuotes: boolean;
+  benchmarkEstimate: {
+    lowUsd: number;
+    midUsd: number;
+    highUsd: number;
+    typicalMoq: number;
+    status: 'estimated';
+    source: string;
+  } | null;
+  verificationLinks: Array<{ name: string; url: string }>;
+  notice: string;
+}
+
+export interface AuthUser {
+  id: string;
+  email: string;
+  name: string;
+  provider: string;
+  plan: 'free' | 'pro';
+  createdAt: string;
+  upgradedAt?: string | null;
+}
+
+export interface SecurityInfo {
+  ownerPasswordConfigured?: boolean;
+  freeCardsLimit?: number;
+  rateLimit?: { apiPerMinute: number; liveFetchPerMinute: number; secretAttemptsPerMinute: number };
+  serverKeysOnly?: boolean;
+}
+
+export interface MetaResponse {
+  security?: SecurityInfo;
+  categories: Array<{ key: string; label: string; referralRateDisplay: string }>;
+  shopifyPlans: Array<{ key: string; label: string; ratePct: number; fixed: number }>;
+  shippingModes: Array<{ key: string; label: string; perKgUsd: number; transitDays: string }>;
+  liveStores?: Array<{ domain: string; label: string; category: string }>;
+  fx: {
+    status: ProvenanceStatus;
+    source: string;
+    updatedAt?: string;
+    rates: Record<string, number>;
+  };
+  dailyQuota?: {
+    date: string;
+    used: number;
+    limit: number;
+    remaining: number;
+    exhausted: boolean;
+  };
+  cacheStats?: {
+    cachedAsinsCount: number;
+    cachedAsins: Array<{ asin: string; provider: string; cachedAt: string }>;
+    hits: number;
+    savedCredits: number;
+    ttlHours: number;
+  };
+  customShopifyStores?: Array<{
+    domain: string;
+    label: string;
+    productsCount: number;
+    addedAt: string;
+  }>;
+  settings: {
+    defaultPlatform: 'amazon' | 'shopify';
+    defaultShippingMode: string;
+    defaultShopifyPlan: string;
+    defaultCurrency: string;
+    isQ4Peak: boolean;
+    dailyLiveLimitPerUser?: number;
+    hasCustomAdminPin?: boolean;
+    saas?: {
+      lemonSqueezyCheckoutUrl: string;
+      hasLemonSqueezyWebhook: boolean;
+      supabaseUrl: string;
+      supabaseAnonKey: string;
+      hasGoogleAuth: boolean;
+      proPriceMonthly: number;
+      freeTopPerCategory: number;
+    };
+    apiKeys: {
+      hasRapidApi: boolean;
+      hasScraperApi: boolean;
+      hasScraperApi2?: boolean;
+      hasScraperApi3?: boolean;
+      scraperKeyCount?: number;
+      hasBrightData: boolean;
+      hasRainforest: boolean;
+      hasCj: boolean;
+      hasKeepa: boolean;
+    };
+  };
+}

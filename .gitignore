@@ -1,0 +1,31 @@
+# dependencies
+node_modules/
+.pnp
+.pnp.js
+
+# build output
+dist/
+dist-ssr/
+build/
+android/app/build/
+android/.gradle/
+
+# secrets — NEVER commit
+.env
+.env.local
+.env.*.local
+*.pem
+*.key
+
+# runtime data (products cache, users, owner sessions)
+data/
+*.log
+
+# editor / OS
+.DS_Store
+.vscode/
+.idea/
+*.swp
+
+# vercel
+.vercel

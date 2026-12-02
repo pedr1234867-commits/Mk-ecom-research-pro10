@@ -1,0 +1,35 @@
+{
+  "name": "ecom-research-pro",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Amazon & Shopify Product Research, Profit/ROI/Break-Even Calculator, and Counterfeit Risk Detection App (Web + PWA + Android APK via Capacitor)",
+  "scripts": {
+    "dev:server": "node server/index.js",
+    "dev:client": "vite --host 0.0.0.0 --port 5173",
+    "dev": "node server/index.js & vite --host 0.0.0.0 --port 5173",
+    "build": "vite build",
+    "start": "NODE_ENV=production node server/index.js",
+    "test": "node --test tests/*.test.js",
+    "cap:sync": "npx cap sync android"
+  },
+  "dependencies": {
+    "@capacitor/android": "^9.0.0",
+    "@capacitor/core": "^9.0.0",
+    "cors": "^2.8.5",
+    "express": "^4.21.2",
+    "lucide-react": "^0.469.0",
+    "react": "^19.0.0",
+    "react-dom": "^19.0.0"
+  },
+  "devDependencies": {
+    "@capacitor/cli": "^7.6.11",
+    "@tailwindcss/vite": "^4.0.0",
+    "@types/react": "^19.0.0",
+    "@types/react-dom": "^19.0.0",
+    "@vitejs/plugin-react": "^4.3.4",
+    "tailwindcss": "^4.0.0",
+    "typescript": "^5.7.3",
+    "vite": "^6.0.11"
+  }
+}

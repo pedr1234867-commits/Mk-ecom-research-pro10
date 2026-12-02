@@ -1,0 +1,7 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="app_name">EcomResearch Pro</string>
+    <string name="title_activity_main">EcomResearch Pro</string>
+    <string name="package_name">com.ecomresearch.pro</string>
+    <string name="custom_url_scheme">com.ecomresearch.pro</string>
+</resources>

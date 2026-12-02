@@ -1,0 +1,1348 @@
+import express from 'express';
+import cors from 'cors';
+import fs from 'fs';
+import path from 'path';
+import { fileURLToPath } from 'url';
+import crypto from 'crypto';
+
+import {
+  AMAZON_CATEGORIES,
+  SHOPIFY_PLANS,
+  SHIPPING_MODES,
+  calculateFinancials,
+} from './engines/feeEngine.js';
+import { analyzeAuthenticityRisk } from './engines/authenticityEngine.js';
+import { generateProductReview } from './engines/reviewEngine.js';
+import { estimateBsrDemand, fetchKeepaHistory } from './engines/bsrEngine.js';
+import { analyzeWinningAndSaturation, selectDailyWinningPick } from './engines/winningEngine.js';
+import { getLiveShopifyFeed, LIVE_SHOPIFY_STORES } from './engines/liveFeedEngine.js';
+import {
+  fetchLiveProductFromUrl,
+  fetchShopifyStoreCatalog,
+  searchLiveAmazonProducts,
+  lookupSupplierCost,
+  getLiveExchangeRates,
+} from './engines/supplierEngine.js';
+import { REFERENCE_CATALOG } from './data/catalog.js';
+import { verifyOwnerPassword, ownerPasswordConfigured, getServerScraperKeys, envProviderKeysPresent } from './security.js';
+import { createRateLimiter, startRateLimitJanitor } from './rateLimit.js';
+import {
+  readStore,
+  writeStore,
+  getAsinCacheSummary,
+  clearAsinCache,
+  getAllCachedAmazonProducts,
+  getCachedAmazonSearch,
+  searchLocalAmazonDatabase,
+  verifyAdminPin,
+  getDailyQuotaStatus,
+  incrementDailyQuotaUsage,
+  findUserByEmail,
+  findUserById,
+  createUserAccount,
+  setUserPlanByEmailOrId,
+  getSavedProductsForUser,
+  setSavedProductsForUser,
+} from './db.js';
+import {
+  hashPassword,
+  verifyPassword,
+  signAuthToken,
+  verifyAuthToken,
+  sanitizeUser,
+  verifyLemonSqueezySignature,
+} from './engines/authEngine.js';
+
+function getCookieValue(req, name) {
+  const raw = String(req.headers.cookie || '');
+  if (!raw) return '';
+  for (const part of raw.split(';')) {
+    const idx = part.indexOf('=');
+    if (idx === -1) continue;
+    const k = part.slice(0, idx).trim();
+    if (k === name) return decodeURIComponent(part.slice(idx + 1).trim());
+  }
+  return '';
+}
+
+function signOwnerCookieToken() {
+  return signAuthToken({ id: 'site-owner', email: 'owner@local', plan: 'pro', role: 'owner' });
+}
+
+function getRequestIp(req) {
+  const fwd = String(req.headers['x-forwarded-for'] || '').split(',')[0].trim();
+  return (fwd || req.ip || '').replace(/^::ffff:/, '').trim();
+}
+
+// When public link is shared you may not want every device on the same WiFi/IP to inherit VIP.
+// Set ALLOW_IP_OWNER_SESSIONS=false in .env to bind sessions to the exact device (client-id) only.
+function allowIpOwnerSessions() {
+  return String(process.env.ALLOW_IP_OWNER_SESSIONS || 'true').toLowerCase() !== 'false';
+}
+
+function isLoopbackIp(ip) {
+  return !ip || ip === '127.0.0.1' || ip === '::1' || ip === 'localhost';
+}
+
+function isAdminRequest(req) {
+  if (verifyAdminPin(req.headers['x-admin-pin'])) return true;
+  const cookieToken = getCookieValue(req, 'ecom_owner');
+  if (cookieToken) {
+    const payload = verifyAuthToken(cookieToken);
+    if (payload?.sub === 'site-owner') return true;
+  }
+  const store = readStore();
+  const sessions = store.ownerSessions || {};
+  const now = Date.now();
+  const cid = String(req.headers['x-client-id'] || '').trim();
+  if (cid && sessions[`cid:${cid}`] && sessions[`cid:${cid}`] > now) return true;
+  if (allowIpOwnerSessions()) {
+    const ip = getRequestIp(req);
+    if (!isLoopbackIp(ip) && sessions[`ip:${ip}`] && sessions[`ip:${ip}`] > now) return true;
+  }
+  return false;
+}
+
+function getAuthUser(req) {
+  const authHeader = String(req.headers.authorization || '').trim();
+  if (!authHeader.toLowerCase().startsWith('bearer ')) return null;
+  const token = authHeader.slice(7).trim();
+  const payload = verifyAuthToken(token);
+  if (!payload?.sub) return null;
+  return findUserById(payload.sub);
+}
+
+function isProMember(req, user) {
+  if (isAdminRequest(req)) return true;
+  if (user && user.plan === 'pro') return true;
+  return false;
+}
+
+function getClientIdentity(req) {
+  const cid = String(req.headers['x-client-id'] || '').trim();
+  if (cid) return cid.slice(0, 64);
+  const fwd = String(req.headers['x-forwarded-for'] || '').split(',')[0].trim();
+  return fwd || req.ip || 'local-user';
+}
+
+function sanitizeSettingsForPublic(settings) {
+  const { adminPin: _pin, saas: rawSaas, ...rest } = settings || {};
+  const lsUrl = rawSaas?.lemonSqueezyCheckoutUrl || process.env.LEMON_SQUEEZY_CHECKOUT_URL || '';
+  const lsSecret = rawSaas?.lemonSqueezyWebhookSecret || process.env.LEMON_SQUEEZY_WEBHOOK_SECRET || '';
+  const supaUrl = rawSaas?.supabaseUrl || process.env.SUPABASE_URL || '';
+  const supaAnon = rawSaas?.supabaseAnonKey || process.env.SUPABASE_ANON_KEY || '';
+  return {
+    ...rest,
+    dailyLiveLimitPerUser: Number(settings?.dailyLiveLimitPerUser ?? 3),
+    hasCustomAdminPin: Boolean(settings?.adminPin),
+    saas: {
+      lemonSqueezyCheckoutUrl: lsUrl,
+      hasLemonSqueezyWebhook: Boolean(lsSecret),
+      supabaseUrl: supaUrl,
+      supabaseAnonKey: supaAnon,
+      hasGoogleAuth: Boolean(supaUrl && supaAnon),
+      proPriceMonthly: 19,
+      freeTopPerCategory: 15,
+    },
+    apiKeys: {
+      rapidApiKey: settings?.apiKeys?.rapidApiKey ? '••••••••' : '',
+      scraperApiKey: settings?.apiKeys?.scraperApiKey ? '••••••••' : '',
+      scraperApiKey2: settings?.apiKeys?.scraperApiKey2 ? '••••••••' : '',
+      scraperApiKey3: settings?.apiKeys?.scraperApiKey3 ? '••••••••' : '',
+      brightDataApiKey: settings?.apiKeys?.brightDataApiKey ? '••••••••' : '',
+      rainforestApiKey: settings?.apiKeys?.rainforestApiKey ? '••••••••' : '',
+      cjApiKey: settings?.apiKeys?.cjApiKey ? '••••••••' : '',
+      keepaApiKey: settings?.apiKeys?.keepaApiKey ? '••••••••' : '',
+      hasRapidApi: Boolean(settings?.apiKeys?.rapidApiKey),
+      hasScraperApi: Boolean(settings?.apiKeys?.scraperApiKey),
+      hasScraperApi2: Boolean(settings?.apiKeys?.scraperApiKey2),
+      hasScraperApi3: Boolean(settings?.apiKeys?.scraperApiKey3),
+      scraperKeyCount: [
+        settings?.apiKeys?.scraperApiKey,
+        settings?.apiKeys?.scraperApiKey2,
+        settings?.apiKeys?.scraperApiKey3,
+      ].filter(Boolean).length,
+      hasBrightData: Boolean(settings?.apiKeys?.brightDataApiKey),
+      hasRainforest: Boolean(settings?.apiKeys?.rainforestApiKey),
+      hasCj: Boolean(settings?.apiKeys?.cjApiKey),
+      hasKeepa: Boolean(settings?.apiKeys?.keepaApiKey),
+    },
+  };
+}
+
+const __filename = fileURLToPath(import.meta.url);
+const __dirname = path.dirname(__filename);
+
+export function enrichProduct(product, settings = {}) {
+  const merged = {
+    platform: settings.defaultPlatform || 'amazon',
+    shippingMode: settings.defaultShippingMode || 'sea_ddp',
+    shopifyPlan: settings.defaultShopifyPlan || 'basic',
+    isQ4Peak: Boolean(settings.isQ4Peak),
+    ...product,
+  };
+  const financials = calculateFinancials(merged);
+  const authenticity = analyzeAuthenticityRisk(merged);
+  const review = generateProductReview(merged, financials, authenticity);
+  const bsrDemand = estimateBsrDemand({
+    bsr: merged.bsr,
+    monthlyEstSales: merged.monthlyEstSales,
+    category: merged.category,
+    sellingPrice: financials.inputs.sellingPrice,
+    netProfit: financials.active.netProfit,
+  });
+  const winning = analyzeWinningAndSaturation(merged, financials, authenticity, bsrDemand);
+
+  return {
+    ...merged,
+    financials,
+    authenticity,
+    review,
+    bsrDemand,
+    winning,
+  };
+}
+
+export function createApp() {
+  const app = express();
+  app.use(cors());
+  app.use(
+    express.json({
+      limit: '2mb',
+      verify: (req, _res, buf) => {
+        req.rawBody = buf.toString('utf8');
+      },
+    })
+  );
+
+  // ==================== SERVER-SIDE PROVIDER KEYS (from environment only) ====================
+  try {
+    if (envProviderKeysPresent()) {
+      const store = readStore();
+      store.settings = store.settings || {};
+      const envKeys = getServerScraperKeys();
+      store.settings.apiKeys = { ...(store.settings.apiKeys || {}), ...envKeys };
+      writeStore(store);
+      console.log('[security] provider API keys loaded from environment variables');
+    }
+  } catch (err) {
+    console.log('[security] env key hydration skipped:', err?.message);
+  }
+
+  // ==================== RATE LIMITING (anti-bot / anti credit-drain) ====================
+  startRateLimitJanitor();
+  const apiLimiter = createRateLimiter({ windowMs: 60_000, max: 180, name: 'api' });
+  const authLimiter = createRateLimiter({ windowMs: 60_000, max: 20, name: 'auth' });
+  const secretLimiter = createRateLimiter({
+    windowMs: 60_000,
+    max: 12,
+    name: 'secret',
+    // Navigation-style unlocks must never strand the user on a JSON error page
+    onLimited: (req, res, retryAfter) => {
+      const isNav =
+        req.method === 'GET' &&
+        (req.path.includes('/unlock') || req.path.includes('/vip')) &&
+        !String(req.headers.accept || '').includes('application/json');
+      if (isNav) return res.redirect(302, '/?unlock=ratelimited');
+      return res.status(429).json({
+        error: `Too many attempts. Please wait ${retryAfter} seconds.`,
+        rateLimited: true,
+        retryAfter,
+      });
+    },
+  });
+  const liveFetchLimiter = createRateLimiter({ windowMs: 60_000, max: 20, name: 'live' });
+  const publicLiveLimiter = createRateLimiter({
+    windowMs: 60_000,
+    max: 4,
+    name: 'public-live',
+    skip: (req) => isAdminRequest(req) || Boolean(req.headers['x-user-scraperapi-key']),
+  });
+
+  app.use('/api/', apiLimiter);
+  app.use('/api/auth', authLimiter);
+  app.use('/api/admin', secretLimiter);
+  app.use('/api/vip', secretLimiter);
+  app.use(['/api/amazon/search', '/api/fetch-url', '/api/shopify/import-store'], liveFetchLimiter);
+  app.use(['/api/amazon/search', '/api/fetch-url'], publicLiveLimiter);
+
+  // Request logging for owner/auth endpoints (helps diagnose preview-iframe issues)
+  app.use((req, res, next) => {
+    if (!req.path.startsWith('/api/admin') && !req.path.startsWith('/api/auth/me')) return next();
+    const started = Date.now();
+    res.on('finish', () => {
+      console.log(
+        `[owner-debug] ${req.method} ${req.path} -> ${res.statusCode} cid=${req.headers['x-client-id'] || req.query?.cid || '-'} ip=${getRequestIp(req)} ${Date.now() - started}ms`
+      );
+    });
+    next();
+  });
+
+  // ==================== USER AUTHENTICATION & FREEMIUM SUBSCRIPTIONS ====================
+  app.post('/api/auth/signup', (req, res) => {
+    try {
+      const { email, password, name } = req.body || {};
+      const cleanEmail = String(email || '').trim().toLowerCase();
+      if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
+        return res.status(400).json({ error: 'Please enter a valid email address.' });
+      }
+      if (!password || String(password).length < 6) {
+        return res.status(400).json({ error: 'Password must be at least 6 characters long.' });
+      }
+      const user = createUserAccount({
+        id: `usr-${crypto.randomUUID().slice(0, 12)}`,
+        email: cleanEmail,
+        name: name || cleanEmail.split('@')[0],
+        passwordHash: hashPassword(password),
+        provider: 'email',
+        plan: 'free',
+      });
+      const token = signAuthToken(user);
+      res.status(201).json({
+        token,
+        user: sanitizeUser(user),
+      });
+    } catch (err) {
+      res.status(400).json({ error: err.message || 'Sign up failed.' });
+    }
+  });
+
+  app.post('/api/auth/login', (req, res) => {
+    const { email, password } = req.body || {};
+    const user = findUserByEmail(email);
+    if (!user) {
+      return res.status(401).json({
+        error: 'No account found for this email yet. Click the "Create Account" tab above to sign up first!',
+      });
+    }
+    if (!user.passwordHash || !verifyPassword(password || '', user.passwordHash)) {
+      return res.status(401).json({ error: 'Incorrect password. Please double-check and try again.' });
+    }
+    const token = signAuthToken(user);
+    res.json({
+      token,
+      user: sanitizeUser(user),
+    });
+  });
+
+  // Sync Supabase OAuth (Google / Email) token into a local SaaS account
+  app.post('/api/auth/google-sync', async (req, res) => {
+    try {
+      const { accessToken } = req.body || {};
+      const store = readStore();
+      const supaUrl = store.settings?.saas?.supabaseUrl || process.env.SUPABASE_URL;
+      const supaAnon = store.settings?.saas?.supabaseAnonKey || process.env.SUPABASE_ANON_KEY;
+      if (!supaUrl || !supaAnon) {
+        return res.status(400).json({
+          error: 'Google OAuth (Supabase) is not configured yet. Add Supabase URL & Anon Key in Admin Console, or sign up with Email & Password.',
+        });
+      }
+      const supaRes = await fetch(`${supaUrl.replace(/\/$/, '')}/auth/v1/user`, {
+        headers: {
+          Authorization: `Bearer ${accessToken}`,
+          apikey: supaAnon,
+        },
+      });
+      if (!supaRes.ok) {
+        return res.status(401).json({ error: 'Invalid or expired Google/Supabase session token.' });
+      }
+      const supaUser = await supaRes.json();
+      const email = String(supaUser?.email || '').trim().toLowerCase();
+      if (!email) {
+        return res.status(400).json({ error: 'Google account did not return an email address.' });
+      }
+      let user = findUserByEmail(email);
+      if (!user) {
+        user = createUserAccount({
+          id: `usr-${crypto.randomUUID().slice(0, 12)}`,
+          email,
+          name: supaUser?.user_metadata?.full_name || supaUser?.user_metadata?.name || email.split('@')[0],
+          passwordHash: '',
+          provider: 'google',
+          plan: 'free',
+        });
+      }
+      const token = signAuthToken(user);
+      res.json({ token, user: sanitizeUser(user) });
+    } catch (err) {
+      res.status(400).json({ error: err.message || 'Google sign-in sync failed.' });
+    }
+  });
+
+  app.get('/api/auth/me', (req, res) => {
+    const user = getAuthUser(req);
+    const isAdmin = isAdminRequest(req);
+    res.json({
+      authenticated: Boolean(user),
+      user: sanitizeUser(user),
+      effectivePlan: isProMember(req, user) ? 'pro' : 'free',
+      isAdmin,
+    });
+  });
+
+  // Lemon Squeezy Webhook — Automatically upgrades/downgrades user plan on real payments!
+  app.post('/api/webhooks/lemonsqueezy', (req, res) => {
+    const store = readStore();
+    const secret =
+      store.settings?.saas?.lemonSqueezyWebhookSecret || process.env.LEMON_SQUEEZY_WEBHOOK_SECRET || '';
+    const sig = req.headers['x-signature'];
+
+    if (!verifyLemonSqueezySignature(req.rawBody || JSON.stringify(req.body || {}), sig, secret)) {
+      return res.status(401).json({ error: 'Invalid Lemon Squeezy webhook signature.' });
+    }
+
+    const eventName = String(req.body?.meta?.event_name || '');
+    const email = String(
+      req.body?.meta?.custom_data?.email ||
+        req.body?.data?.attributes?.user_email ||
+        ''
+    )
+      .trim()
+      .toLowerCase();
+
+    if (!email) {
+      return res.status(400).json({ error: 'Webhook payload missing buyer email.' });
+    }
+
+    let targetPlan = null;
+    if (
+      ['order_created', 'subscription_created', 'subscription_payment_success'].includes(eventName) ||
+      (eventName === 'subscription_updated' && req.body?.data?.attributes?.status === 'active')
+    ) {
+      targetPlan = 'pro';
+    } else if (['subscription_expired', 'subscription_cancelled', 'order_refunded'].includes(eventName)) {
+      targetPlan = 'free';
+    }
+
+    if (targetPlan) {
+      let user = findUserByEmail(email);
+      if (!user && targetPlan === 'pro') {
+        user = createUserAccount({
+          id: `usr-${crypto.randomUUID().slice(0, 12)}`,
+          email,
+          name: req.body?.data?.attributes?.user_name || email.split('@')[0],
+          passwordHash: '',
+          provider: 'lemonsqueezy',
+          plan: 'pro',
+        });
+      } else if (user) {
+        setUserPlanByEmailOrId(user.id, targetPlan);
+      }
+    }
+
+    res.json({ received: true, eventName, email, targetPlan });
+  });
+
+  // Admin User Management (PIN Protected — view signups & toggle Free <-> Pro)
+  app.get('/api/admin/users', (req, res) => {
+    if (!isAdminRequest(req)) {
+      return res.status(403).json({ error: 'Admin PIN required.' });
+    }
+    const store = readStore();
+    res.json({
+      total: (store.users || []).length,
+      users: (store.users || []).map((u) => ({
+        ...sanitizeUser(u),
+        savedCount: (store.userSavedProducts?.[u.id] || []).length,
+      })),
+    });
+  });
+
+  app.post('/api/admin/users/plan', (req, res) => {
+    if (!isAdminRequest(req)) {
+      return res.status(403).json({ error: 'Admin PIN required.' });
+    }
+    const { identifier, plan } = req.body || {};
+    const updated = setUserPlanByEmailOrId(identifier, plan === 'pro' ? 'pro' : 'free');
+    if (!updated) {
+      return res.status(404).json({ error: 'User not found.' });
+    }
+    res.json({ updated: true, user: sanitizeUser(updated) });
+  });
+
+  app.get('/api/health', (_req, res) => {
+    res.json({ status: 'ok', app: 'EcomResearch Pro', timestamp: new Date().toISOString() });
+  });
+
+  app.get('/api/meta', async (req, res) => {
+    const fx = await getLiveExchangeRates();
+    const store = readStore();
+    const dailyQuota = getDailyQuotaStatus(getClientIdentity(req));
+    res.json({
+      categories: Object.entries(AMAZON_CATEGORIES).map(([key, c]) => ({
+        key,
+        label: c.label,
+        referralRateDisplay: c.referralRateDisplay,
+      })),
+      shopifyPlans: Object.entries(SHOPIFY_PLANS).map(([key, p]) => ({
+        key,
+        label: p.label,
+        ratePct: Number((p.rate * 100).toFixed(2)),
+        fixed: p.fixed,
+      })),
+      shippingModes: Object.entries(SHIPPING_MODES).map(([key, s]) => ({
+        key,
+        label: s.label,
+        perKgUsd: s.perKgUsd,
+        transitDays: s.transitDays,
+      })),
+      liveStores: LIVE_SHOPIFY_STORES.map((s) => ({
+        domain: s.domain,
+        label: s.label,
+        category: s.category,
+      })),
+      fx,
+      dailyQuota,
+      security: {
+        ownerPasswordConfigured: ownerPasswordConfigured(),
+        freeCardsLimit: Math.max(1, Math.min(50, Number(process.env.FREE_CARDS_LIMIT || 5))),
+        rateLimit: { apiPerMinute: 180, liveFetchPerMinute: 20, secretAttemptsPerMinute: 12 },
+        serverKeysOnly: true,
+      },
+      cacheStats: getAsinCacheSummary(),
+      customShopifyStores: (store.customShopifyStores || []).map((s) => ({
+        domain: s.domain,
+        label: s.label,
+        productsCount: s.products?.length || 0,
+        addedAt: s.addedAt,
+      })),
+      settings: sanitizeSettingsForPublic(store.settings),
+    });
+  });
+
+  // Shared Owner unlock logic (used by POST /api/admin/verify-pin and the GET no-preflight fallback)
+  const unlockOwner = (req, res, rawPin) => {
+    const pin = String(rawPin || '').trim();
+    const dbPin = readStore().settings?.adminPin;
+    if (!verifyAdminPin(pin) && !verifyOwnerPassword(pin, dbPin)) {
+      return res.status(401).json({ verified: false, error: 'Incorrect Owner PIN.' });
+    }
+    // If owner is logged into an account, permanently mark that account Pro (Free Forever for owner!)
+    const authUser = getAuthUser(req);
+    if (authUser && authUser.plan !== 'pro') {
+      setUserPlanByEmailOrId(authUser.id, 'pro');
+    }
+
+    // Persist owner device session (clientId + public IP) for 30 days so iframe reloads NEVER lose Owner Mode
+    const store = readStore();
+    store.ownerSessions = store.ownerSessions || {};
+    const expiresAt = Date.now() + 30 * 24 * 60 * 60 * 1000;
+    const cid = String(req.headers['x-client-id'] || req.query?.cid || '').trim();
+    if (cid) store.ownerSessions[`cid:${cid}`] = expiresAt;
+    const ip = getRequestIp(req);
+    if (allowIpOwnerSessions() && !isLoopbackIp(ip)) store.ownerSessions[`ip:${ip}`] = expiresAt;
+    writeStore(store);
+
+    const ownerToken = signOwnerCookieToken();
+    const host = String(req.headers.host || '');
+    const isLocalhost = /^(127\.0\.0\.1|localhost)(:\d+)?$/i.test(host);
+    const isHttps = !isLocalhost || req.secure || req.headers['x-forwarded-proto'] === 'https';
+    const cookieAttrs = isHttps
+      ? 'Path=/; Max-Age=2592000; HttpOnly; SameSite=None; Secure; Partitioned'
+      : 'Path=/; Max-Age=2592000; HttpOnly; SameSite=Lax';
+    res.setHeader('Set-Cookie', `ecom_owner=${encodeURIComponent(ownerToken)}; ${cookieAttrs}`);
+    res.json({ verified: true, ownerUnlimited: true, serverSessionSaved: Boolean(cid || !isLoopbackIp(ip)) });
+  };
+
+  // ==================== OWNER / VIP ACCESS (server-side OWNER_PASSWORD) ====================
+  const grantVipSession = (req, res) => {
+    const store = readStore();
+    store.ownerSessions = store.ownerSessions || {};
+    store.settings = store.settings || {};
+    store.settings.ownerBootstrapDone = true;
+    const expiresAt = Date.now() + 30 * 24 * 60 * 60 * 1000;
+    const cid = String(req.headers['x-client-id'] || req.query?.cid || '').trim();
+    if (cid) store.ownerSessions[`cid:${cid}`] = expiresAt;
+    const ip = getRequestIp(req);
+    if (allowIpOwnerSessions() && !isLoopbackIp(ip)) store.ownerSessions[`ip:${ip}`] = expiresAt;
+    writeStore(store);
+
+    const host = String(req.headers.host || '');
+    const isLocalhost = /^(127\.0\.0\.1|localhost)(:\d+)?$/i.test(host);
+    const isHttps = !isLocalhost || req.secure || req.headers['x-forwarded-proto'] === 'https';
+    const cookieAttrs = isHttps
+      ? 'Path=/; Max-Age=2592000; HttpOnly; SameSite=None; Secure; Partitioned'
+      : 'Path=/; Max-Age=2592000; HttpOnly; SameSite=Lax';
+    res.setHeader('Set-Cookie', `ecom_owner=${encodeURIComponent(signOwnerCookieToken())}; ${cookieAttrs}`);
+    return { cid, ip };
+  };
+
+  const checkVipPassword = (req) => {
+    const input = req.body?.password ?? req.query?.password ?? req.query?.pin ?? '';
+    const store = readStore();
+    return verifyOwnerPassword(input, store.settings?.adminPin);
+  };
+
+  // JSON API (used by the VIP modal)
+  app.post('/api/vip/verify', (req, res) => {
+    if (!checkVipPassword(req)) {
+      console.log(`[vip] password REJECTED ip=${getRequestIp(req)}`);
+      return res.status(401).json({ verified: false, error: 'Incorrect Owner / VIP password.' });
+    }
+    grantVipSession(req, res);
+    console.log(`[vip] Owner VIP mode GRANTED ip=${getRequestIp(req)}`);
+    res.json({ verified: true, vipMode: true, unlimitedCredits: true });
+  });
+
+  // Browser-navigation variant (works inside sandboxed preview iframes)
+  app.get('/api/vip/unlock', (req, res) => {
+    if (!checkVipPassword(req)) {
+      console.log(`[vip] navigation unlock FAILED ip=${getRequestIp(req)}`);
+      return res.redirect(302, '/?unlock=bad');
+    }
+    grantVipSession(req, res);
+    console.log(`[vip] navigation unlock OK ip=${getRequestIp(req)}`);
+    return res.redirect(302, '/?unlock=ok');
+  });
+
+  app.post('/api/vip/lock', (req, res) => {
+    const store = readStore();
+    store.ownerSessions = store.ownerSessions || {};
+    const cid = String(req.headers['x-client-id'] || '').trim();
+    if (cid) delete store.ownerSessions[`cid:${cid}`];
+    const ip = getRequestIp(req);
+    if (!isLoopbackIp(ip)) delete store.ownerSessions[`ip:${ip}`];
+    store.settings = store.settings || {};
+    store.settings.ownerBootstrapDone = true;
+    writeStore(store);
+    res.setHeader('Set-Cookie', 'ecom_owner=; Path=/; Max-Age=0; HttpOnly');
+    res.json({ locked: true });
+  });
+
+  // POST: standard JSON path
+  app.post('/api/admin/verify-pin', (req, res) => unlockOwner(req, res, req.body?.pin));
+
+  // GET: real browser-navigation unlock (works inside sandboxed preview iframes where fetch may be blocked)
+  app.get('/api/admin/unlock', (req, res) => {
+    const wantsRedirect = req.query?.redirect !== undefined || !req.headers.accept?.includes('application/json');
+    const pin = req.query?.pin || req.query?.owner;
+    if (verifyAdminPin(String(pin || '').trim()) || verifyOwnerPassword(String(pin || '').trim(), readStore().settings?.adminPin)) {
+      // register device session + cookie, then send the browser back to the app
+      const store = readStore();
+      store.ownerSessions = store.ownerSessions || {};
+      store.settings = store.settings || {};
+      store.settings.ownerBootstrapDone = true;
+      const expiresAt = Date.now() + 365 * 24 * 60 * 60 * 1000;
+      const cid = String(req.headers['x-client-id'] || req.query?.cid || '').trim();
+      if (cid) store.ownerSessions[`cid:${cid}`] = expiresAt;
+      const ip = getRequestIp(req);
+      if (allowIpOwnerSessions() && !isLoopbackIp(ip)) store.ownerSessions[`ip:${ip}`] = expiresAt;
+      writeStore(store);
+
+      const host = String(req.headers.host || '');
+      const isLocalhost = /^(127\.0\.0\.1|localhost)(:\d+)?$/i.test(host);
+      const isHttps = !isLocalhost || req.secure || req.headers['x-forwarded-proto'] === 'https';
+      const cookieAttrs = isHttps
+        ? 'Path=/; Max-Age=31536000; HttpOnly; SameSite=None; Secure; Partitioned'
+        : 'Path=/; Max-Age=31536000; HttpOnly; SameSite=Lax';
+      res.setHeader('Set-Cookie', `ecom_owner=${encodeURIComponent(signOwnerCookieToken())}; ${cookieAttrs}`);
+      console.log(`[owner-unlock] navigation unlock OK cid=${cid || '-'} ip=${ip}`);
+      if (wantsRedirect) return res.redirect(302, '/?unlock=ok');
+      return res.json({ verified: true, ownerUnlimited: true });
+    }
+    console.log(`[owner-unlock] navigation unlock FAILED ip=${getRequestIp(req)} pinLen=${String(pin || '').length}`);
+    if (wantsRedirect) return res.redirect(302, '/?unlock=bad');
+    return res.status(401).json({ verified: false, error: 'Incorrect Owner PIN.' });
+  });
+
+  app.post('/api/admin/lock', (req, res) => {
+    const store = readStore();
+    store.settings = store.settings || {};
+    store.settings.ownerBootstrapDone = true;
+    if (store.ownerSessions) {
+      const cid = String(req.headers['x-client-id'] || '').trim();
+      if (cid) delete store.ownerSessions[`cid:${cid}`];
+      const ip = getRequestIp(req);
+      if (!isLoopbackIp(ip)) delete store.ownerSessions[`ip:${ip}`];
+      writeStore(store);
+    }
+    const host = String(req.headers.host || '');
+    const isLocalhost = /^(127\.0\.0\.1|localhost)(:\d+)?$/i.test(host);
+    const isHttps = !isLocalhost || req.secure || req.headers['x-forwarded-proto'] === 'https';
+    const cookieAttrs = isHttps
+      ? 'Path=/; Max-Age=0; HttpOnly; SameSite=None; Secure; Partitioned'
+      : 'Path=/; Max-Age=0; HttpOnly; SameSite=Lax';
+    res.setHeader('Set-Cookie', `ecom_owner=; ${cookieAttrs}`);
+    res.json({ locked: true });
+  });
+
+  // Search unified catalog (Real Live Shopify Stores + Custom Imported Shopify Stores + Real Amazon Catalog + Per-User Saved)
+  app.get('/api/catalog', async (req, res) => {
+    const { q = '', platform = 'all', category = 'all', risk = 'all', includeLive = 'true' } = req.query;
+    const store = readStore();
+    const authUser = getAuthUser(req);
+    const userSavedList = getSavedProductsForUser(authUser?.id);
+    const query = String(q).trim().toLowerCase();
+
+    const liveFeed =
+      includeLive !== 'false' ? await getLiveShopifyFeed(false) : { products: [], storesSucceeded: 0, storesTotal: LIVE_SHOPIFY_STORES.length };
+
+    // Merge reference Amazon/Shopify + cached live Amazon searches + live Shopify storefronts + imported stores + saved
+    const map = new Map();
+    for (const item of REFERENCE_CATALOG) map.set(item.id, item);
+    for (const item of getAllCachedAmazonProducts()) map.set(item.id, item);
+    for (const item of liveFeed.products) map.set(item.id, item);
+    for (const customStore of store.customShopifyStores || []) {
+      for (const item of customStore.products || []) map.set(item.id, item);
+    }
+    for (const item of userSavedList) map.set(item.id, item);
+
+    const allEnriched = Array.from(map.values()).map((p) => enrichProduct(p, store.settings));
+
+    // Compute counts per platform and per category before filtering so UI tabs show accurate counts
+    const countsByPlatform = { all: allEnriched.length, amazon: 0, shopify: 0 };
+    const countsByCategory = {};
+    for (const item of allEnriched) {
+      if (item.platform === 'amazon') countsByPlatform.amazon++;
+      else countsByPlatform.shopify++;
+      if (platform === 'all' || item.platform === platform) {
+        countsByCategory[item.category] = (countsByCategory[item.category] || 0) + 1;
+      }
+    }
+
+    let items = allEnriched;
+    if (query) {
+      items = items.filter((p) => {
+        const hay = `${p.title || ''} ${p.brand || ''} ${p.asin || ''} ${p.category || ''} ${p.financials.categoryLabel || ''} ${(p.tags || []).join(' ')} ${p.description || ''}`.toLowerCase();
+        return hay.includes(query);
+      });
+    }
+    if (platform !== 'all') {
+      items = items.filter((p) => p.platform === platform);
+    }
+    if (category !== 'all') {
+      items = items.filter((p) => p.category === category);
+    }
+    if (risk !== 'all') {
+      items = items.filter((p) => p.authenticity.level === String(risk).toUpperCase());
+    }
+
+    const savedIdSet = new Set(userSavedList.map((s) => s.id));
+    const compareIdSet = new Set(store.compareIds);
+    const dailyPick = selectDailyWinningPick(allEnriched);
+
+    // ==================== STRICT SERVER-SIDE 5-CARD FREE PAYWALL ====================
+    // Locked visitors (no Pro plan, no Owner/VIP session, no BYOK key) receive ONLY the
+    // first 5 products per platform. The rest never leave the server.
+    const FREE_CARDS_LIMIT = Math.max(1, Math.min(50, Number(process.env.FREE_CARDS_LIMIT || 5)));
+    const isUnlocked =
+      isProMember(req, authUser) || Boolean(String(req.headers['x-user-scraperapi-key'] || '').trim());
+    let responseItems = items;
+    let lockedCount = 0;
+    if (!isUnlocked) {
+      const perPlatform = { amazon: 0, shopify: 0 };
+      const kept = [];
+      for (const item of items) {
+        const key = item.platform === 'amazon' ? 'amazon' : 'shopify';
+        if (perPlatform[key] < FREE_CARDS_LIMIT) {
+          perPlatform[key] += 1;
+          kept.push(item);
+        }
+      }
+      lockedCount = Math.max(0, items.length - kept.length);
+      responseItems = kept;
+    }
+
+    // Attractive blurred teasers for the lock overlays (visual only — no financials/analysis leaked)
+    const lockedPreviewSource = items.filter((item) => !responseItems.includes(item)).slice(0, 6);
+    const lockedPreviews = isUnlocked
+      ? []
+      : lockedPreviewSource.map((item) => ({
+          id: item.id,
+          platform: item.platform,
+          imageUrl: item.imageUrl || null,
+          title: String(item.title || '').slice(0, 90),
+          price: item.financials?.inputs?.sellingPrice?.value ?? null,
+          winningScore: item.winning?.score ?? null,
+          brand: item.brand || null,
+        }));
+
+    res.json({
+      total: items.length,
+      lockedCount,
+      lockedPreviews,
+      freeCardsLimit: FREE_CARDS_LIMIT,
+      freePlanLocked: !isUnlocked,
+      countsByPlatform,
+      countsByCategory,
+      dailyPick: dailyPick
+        ? {
+            ...dailyPick,
+            product: {
+              ...dailyPick.product,
+              isSaved: savedIdSet.has(dailyPick.product.id),
+              isCompared: compareIdSet.has(dailyPick.product.id),
+            },
+          }
+        : null,
+      liveFeedMeta: {
+        storesSucceeded: liveFeed.storesSucceeded,
+        storesTotal: liveFeed.storesTotal,
+        updatedAt: liveFeed.updatedAt || null,
+        liveCount: liveFeed.products.length,
+      },
+      items: responseItems.map((item) => ({
+        ...item,
+        isSaved: savedIdSet.has(item.id),
+        isCompared: compareIdSet.has(item.id),
+      })),
+    });
+  });
+
+  // Trending Shopify Stores Tracker (100% Free via /products.json)
+  app.get('/api/trending-stores', async (_req, res) => {
+    const store = readStore();
+    const liveFeed = await getLiveShopifyFeed(false);
+
+    // Group live products by domain
+    const byDomain = new Map();
+    for (const s of LIVE_SHOPIFY_STORES) {
+      byDomain.set(s.domain.toLowerCase(), {
+        domain: s.domain,
+        label: s.label,
+        category: s.category,
+        categoryLabel: AMAZON_CATEGORIES[s.category]?.label || s.category,
+        isCustom: false,
+        products: [],
+      });
+    }
+    for (const cs of store.customShopifyStores || []) {
+      const k = cs.domain.toLowerCase();
+      byDomain.set(k, {
+        domain: cs.domain,
+        label: cs.label,
+        category: cs.products?.[0]?.category || 'general',
+        categoryLabel: AMAZON_CATEGORIES[cs.products?.[0]?.category]?.label || 'Imported Store',
+        isCustom: true,
+        products: cs.products || [],
+      });
+    }
+    for (const p of liveFeed.products) {
+      try {
+        const host = new URL(p.url).hostname.toLowerCase();
+        const entry = byDomain.get(host);
+        if (entry) entry.products.push(p);
+      } catch {
+        // skip
+      }
+    }
+
+    const stores = Array.from(byDomain.values())
+      .filter((s) => s.products.length > 0)
+      .map((s) => {
+        const prices = s.products
+          .map((p) => p.sellingPrice?.value)
+          .filter((v) => typeof v === 'number' && v > 0);
+        const avgPrice = prices.length ? Number((prices.reduce((a, b) => a + b, 0) / prices.length).toFixed(2)) : null;
+        const minPrice = prices.length ? Math.min(...prices) : null;
+        const maxPrice = prices.length ? Math.max(...prices) : null;
+        return {
+          domain: s.domain,
+          label: s.label,
+          category: s.category,
+          categoryLabel: s.categoryLabel,
+          isCustom: s.isCustom,
+          productsCount: s.products.length,
+          avgPrice,
+          minPrice,
+          maxPrice,
+          thumbnails: s.products.slice(0, 4).map((p) => p.imageUrl).filter(Boolean),
+          topProductTitle: s.products[0]?.title || '',
+        };
+      });
+
+    res.json({ total: stores.length, stores });
+  });
+
+  // Fetch Best-Selling Live Products for any clicked Trending Store (100% FREE /products.json!)
+  app.get('/api/trending-stores/:domain', async (req, res) => {
+    try {
+      const domain = String(req.params.domain || '').trim();
+      const store = readStore();
+      const imported = await fetchShopifyStoreCatalog(`https://${domain}`, 24);
+      const savedIdSet = new Set(store.savedProducts.map((s) => s.id));
+      const compareIdSet = new Set(store.compareIds);
+      const items = imported.products.map((p) => {
+        const enriched = enrichProduct(p, store.settings);
+        return {
+          ...enriched,
+          isSaved: savedIdSet.has(enriched.id),
+          isCompared: compareIdSet.has(enriched.id),
+        };
+      });
+      res.json({
+        domain: imported.domain,
+        label: imported.label,
+        jsonUrl: imported.jsonUrl,
+        total: items.length,
+        items,
+      });
+    } catch (err) {
+      res.status(400).json({ error: err.message || 'Could not load store best-sellers' });
+    }
+  });
+
+  // Force refresh live real Shopify store products
+  app.post('/api/live-feed/refresh', async (_req, res) => {
+    try {
+      const feed = await getLiveShopifyFeed(true);
+      res.json({
+        refreshed: true,
+        storesSucceeded: feed.storesSucceeded,
+        storesTotal: feed.storesTotal,
+        liveCount: feed.products.length,
+        updatedAt: feed.updatedAt,
+      });
+    } catch (err) {
+      res.status(500).json({ error: err.message || 'Live feed refresh failed' });
+    }
+  });
+
+  // Live Amazon US Keyword Search — STRICT 0-Credit Free Plan Guard (Pro $19/mo or BYOK or Admin required for live pulls!)
+  app.post('/api/amazon/search', async (req, res) => {
+    try {
+      const { query, page = 1 } = req.body || {};
+      const store = readStore();
+      const authUser = getAuthUser(req);
+      const clientKey = getClientIdentity(req);
+      const byokScraperApiKey = String(req.headers['x-user-scraperapi-key'] || '').trim();
+      const isPro = isProMember(req, authUser);
+      let quota = getDailyQuotaStatus(clientKey);
+
+      // STRICT 0-CREDIT PROTECTION: Free users (without Pro or their own BYOK key) CANNOT spend server ScraperAPI credits!
+      if (!isPro && !byokScraperApiKey) {
+        return res.status(402).json({
+          requiresPro: true,
+          error:
+            'Live Amazon Fetching is a Pro feature ($19/mo). Upgrade to Pro for unlimited live ScraperAPI pulls, or browse our cached database for free (0 credits).',
+        });
+      }
+
+      const existingCache = getCachedAmazonSearch(query, Number(page) || 1);
+      const effectiveKeys = {
+        ...store.settings.apiKeys,
+        ...(byokScraperApiKey ? { byokScraperApiKey } : {}),
+      };
+      const result = existingCache || (await searchLiveAmazonProducts(query, effectiveKeys, page));
+
+      if (!existingCache && !result.cached && !result.fallbackMode && !byokScraperApiKey && !isAdminRequest(req)) {
+        quota = incrementDailyQuotaUsage(clientKey);
+      }
+
+      const enrichedItems = result.items.map((p) => enrichProduct(p, store.settings));
+      res.json({
+        cached: result.cached,
+        query: result.query,
+        page: result.page || Number(page) || 1,
+        provider: result.provider,
+        fallbackMode: result.fallbackMode || null,
+        failoverNote: result.failoverNote || null,
+        dailyQuota: quota,
+        cachedAt: result.cachedAt,
+        count: enrichedItems.length,
+        items: enrichedItems,
+      });
+    } catch (err) {
+      res.status(400).json({ error: err.message || 'Live Amazon search failed' });
+    }
+  });
+
+  // 1-Click Live Amazon Multi-Category Sync (Admin PIN Protected!)
+  app.post('/api/amazon/sync-categories', async (req, res) => {
+    try {
+      const byokScraperApiKey = String(req.headers['x-user-scraperapi-key'] || '').trim();
+      const isAdmin = isAdminRequest(req);
+      if (!isAdmin && !byokScraperApiKey) {
+        return res.status(403).json({
+          error: 'Admin PIN required to bulk-sync categories. Unlock the Admin Console in Settings first.',
+        });
+      }
+      const store = readStore();
+      const effectiveKeys = {
+        ...store.settings.apiKeys,
+        ...(byokScraperApiKey ? { byokScraperApiKey } : {}),
+      };
+      const queries = [
+        'kitchen gadgets best sellers',
+        'beauty skincare serum',
+        'electronics wireless earbuds charger',
+        'dog pet toys supplies',
+        'fitness workout gear',
+      ];
+      const settled = await Promise.allSettled(
+        queries.map((q) => searchLiveAmazonProducts(q, effectiveKeys, 1))
+      );
+      let totalPulled = 0;
+      let cacheHits = 0;
+      let succeeded = 0;
+      for (const r of settled) {
+        if (r.status === 'fulfilled') {
+          succeeded++;
+          totalPulled += r.value.items.length;
+          if (r.value.cached) cacheHits++;
+        }
+      }
+      if (succeeded === 0) {
+        return res.status(400).json({
+          error: 'Could not sync live Amazon categories. Verify your ScraperAPI or RapidAPI key in Settings.',
+        });
+      }
+      res.json({
+        synced: true,
+        categoriesSynced: succeeded,
+        totalPulled,
+        cacheHits,
+      });
+    } catch (err) {
+      res.status(400).json({ error: err.message || 'Category sync failed' });
+    }
+  });
+
+  // 100% Free Shopify Full-Store Importer via /products.json (NO API Key needed!)
+  app.post('/api/shopify/import-store', async (req, res) => {
+    try {
+      const { storeUrl, limit = 24 } = req.body || {};
+      const imported = await fetchShopifyStoreCatalog(storeUrl, limit);
+      const store = readStore();
+      store.customShopifyStores = (store.customShopifyStores || []).filter(
+        (s) => s.domain.toLowerCase() !== imported.domain.toLowerCase()
+      );
+      store.customShopifyStores.unshift(imported);
+      // Keep up to 15 custom imported stores
+      store.customShopifyStores = store.customShopifyStores.slice(0, 15);
+      writeStore(store);
+
+      const enrichedItems = imported.products.map((p) => enrichProduct(p, store.settings));
+      res.json({
+        imported: true,
+        domain: imported.domain,
+        label: imported.label,
+        jsonUrl: imported.jsonUrl,
+        productsCount: enrichedItems.length,
+        items: enrichedItems,
+      });
+    } catch (err) {
+      res.status(400).json({ error: err.message || 'Failed to import Shopify store' });
+    }
+  });
+
+  // 24-Hour ASIN Cache Stats & Clear Endpoint
+  app.get('/api/cache/asin', (_req, res) => {
+    res.json(getAsinCacheSummary());
+  });
+
+  app.delete('/api/cache/asin', (req, res) => {
+    if (!isAdminRequest(req)) {
+      return res.status(403).json({ error: 'Admin PIN required to clear database cache.' });
+    }
+    res.json({ cleared: true, cacheStats: clearAsinCache() });
+  });
+
+  // Keepa historical price & BSR endpoint (strict honesty: verified only with real Keepa API key)
+  app.get('/api/keepa/:asin', async (req, res) => {
+    const store = readStore();
+    const result = await fetchKeepaHistory(req.params.asin, store.settings.apiKeys.keepaApiKey);
+    res.json(result);
+  });
+
+  // Full deterministic analysis for any product input
+  app.post('/api/analyze', (req, res) => {
+    try {
+      const store = readStore();
+      const input = req.body || {};
+      const product = {
+        id: input.id || `prod-${crypto.randomUUID().slice(0, 8)}`,
+        ...input,
+      };
+      const enriched = enrichProduct(product, store.settings);
+      res.json(enriched);
+    } catch (err) {
+      res.status(400).json({ error: err.message || 'Analysis failed' });
+    }
+  });
+
+  // Live URL / ASIN Fetch — STRICT Pro Guard (0 credits spent by Free users!)
+  app.post('/api/fetch-url', async (req, res) => {
+    try {
+      const { url } = req.body || {};
+      const store = readStore();
+      const authUser = getAuthUser(req);
+      const byokScraperApiKey = String(req.headers['x-user-scraperapi-key'] || '').trim();
+      const isPro = isProMember(req, authUser);
+
+      if (!isPro && !byokScraperApiKey) {
+        return res.status(402).json({
+          requiresPro: true,
+          error:
+            'Fetch Live Product is a Pro feature ($19/mo). Upgrade to Pro to fetch real-time Amazon & Shopify products without limits!',
+        });
+      }
+
+      const effectiveKeys = {
+        ...store.settings.apiKeys,
+        ...(byokScraperApiKey ? { byokScraperApiKey } : {}),
+      };
+      const fetched = await fetchLiveProductFromUrl(url, effectiveKeys);
+      const product = {
+        id: `live-${crypto.randomUUID().slice(0, 8)}`,
+        isReferenceSample: false,
+        ...fetched,
+        shippingMode: store.settings.defaultShippingMode || 'sea_ddp',
+        shopifyPlan: store.settings.defaultShopifyPlan || 'basic',
+        customsDutyRate: 0.03,
+        adTacosRate: 0.1,
+        tags: [fetched.platform === 'shopify' ? 'Shopify Live' : 'Amazon Live'],
+      };
+      const enriched = enrichProduct(product, store.settings);
+      const supplierLookup = await lookupSupplierCost({
+        query: product.title,
+        category: product.category,
+        sellingPrice: product.sellingPrice?.value ?? null,
+        apiKeys: store.settings.apiKeys,
+      });
+      res.json({
+        product: enriched,
+        supplierLookup,
+      });
+    } catch (err) {
+      res.status(400).json({ error: err.message || 'Failed to fetch URL' });
+    }
+  });
+
+  // Reliable Supplier Lookup
+  app.post('/api/supplier-lookup', async (req, res) => {
+    try {
+      const { query, category, sellingPrice } = req.body || {};
+      const store = readStore();
+      const result = await lookupSupplierCost({
+        query,
+        category,
+        sellingPrice: sellingPrice !== null && sellingPrice !== undefined ? Number(sellingPrice) : null,
+        apiKeys: store.settings.apiKeys,
+      });
+      res.json(result);
+    } catch (err) {
+      res.status(400).json({ error: err.message || 'Supplier lookup failed' });
+    }
+  });
+
+  // Saved Products Watchlist CRUD (Isolated Per Signed-In User Account!)
+  app.get('/api/saved', (req, res) => {
+    const store = readStore();
+    const authUser = getAuthUser(req);
+    const list = getSavedProductsForUser(authUser?.id);
+    const compareIdSet = new Set(store.compareIds);
+    const items = list.map((p) => ({
+      ...enrichProduct(p, store.settings),
+      isSaved: true,
+      isCompared: compareIdSet.has(p.id),
+    }));
+    res.json({
+      total: items.length,
+      accountScoped: Boolean(authUser),
+      items,
+    });
+  });
+
+  app.post('/api/saved', (req, res) => {
+    const store = readStore();
+    const authUser = getAuthUser(req);
+    const payload = req.body || {};
+    const {
+      financials: _f,
+      authenticity: _a,
+      review: _r,
+      bsrDemand: _b,
+      winning: _w,
+      isSaved: _s,
+      isCompared: _c,
+      ...raw
+    } = payload;
+    const id = raw.id || `prod-${crypto.randomUUID().slice(0, 8)}`;
+    const record = {
+      ...raw,
+      id,
+      savedAt: raw.savedAt || new Date().toISOString(),
+      updatedAt: new Date().toISOString(),
+    };
+    const list = [...getSavedProductsForUser(authUser?.id)];
+    const idx = list.findIndex((p) => p.id === id);
+    if (idx >= 0) {
+      list[idx] = record;
+    } else {
+      list.unshift(record);
+    }
+    setSavedProductsForUser(authUser?.id, list);
+    res.json({
+      ...enrichProduct(record, store.settings),
+      isSaved: true,
+      isCompared: store.compareIds.includes(id),
+    });
+  });
+
+  app.delete('/api/saved/:id', (req, res) => {
+    const { id } = req.params;
+    const store = readStore();
+    const authUser = getAuthUser(req);
+    const nextList = getSavedProductsForUser(authUser?.id).filter((p) => p.id !== id);
+    setSavedProductsForUser(authUser?.id, nextList);
+    if (!authUser) {
+      const fresh = readStore();
+      fresh.compareIds = fresh.compareIds.filter((cid) => cid !== id);
+      writeStore(fresh);
+    }
+    res.json({ deleted: true, id });
+  });
+
+  // Product Comparison (up to 4 products — supports reference, live feed, and user's saved products)
+  app.get('/api/compare', async (req, res) => {
+    const store = readStore();
+    const authUser = getAuthUser(req);
+    const userSavedList = getSavedProductsForUser(authUser?.id);
+    const liveFeed = await getLiveShopifyFeed(false);
+    const allMap = new Map();
+    for (const item of REFERENCE_CATALOG) allMap.set(item.id, item);
+    for (const item of getAllCachedAmazonProducts()) allMap.set(item.id, item);
+    for (const item of liveFeed.products) allMap.set(item.id, item);
+    for (const customStore of store.customShopifyStores || []) {
+      for (const item of customStore.products || []) allMap.set(item.id, item);
+    }
+    for (const item of userSavedList) allMap.set(item.id, item);
+
+    const items = store.compareIds
+      .map((id) => allMap.get(id))
+      .filter(Boolean)
+      .map((p) => ({
+        ...enrichProduct(p, store.settings),
+        isSaved: userSavedList.some((s) => s.id === p.id),
+        isCompared: true,
+      }));
+
+    res.json({ ids: store.compareIds, items });
+  });
+
+  app.put('/api/compare', (req, res) => {
+    const { ids } = req.body || {};
+    if (!Array.isArray(ids)) {
+      return res.status(400).json({ error: 'ids must be an array' });
+    }
+    const store = readStore();
+    store.compareIds = [...new Set(ids)].slice(0, 4);
+    writeStore(store);
+    res.json({ ids: store.compareIds });
+  });
+
+  // Settings & API Keys (Public preferences open; Server API keys, Daily Limit & Admin PIN require Admin PIN)
+  app.get('/api/settings', (_req, res) => {
+    const store = readStore();
+    res.json(sanitizeSettingsForPublic(store.settings));
+  });
+
+  app.put('/api/settings', (req, res) => {
+    const store = readStore();
+    const incoming = req.body || {};
+    const isAdmin = isAdminRequest(req);
+
+    const wantsAdminChange =
+      (incoming.apiKeys && Object.keys(incoming.apiKeys).length > 0) ||
+      (incoming.saas && Object.keys(incoming.saas).length > 0) ||
+      incoming.dailyLiveLimitPerUser !== undefined ||
+      (typeof incoming.newAdminPin === 'string' && incoming.newAdminPin.trim().length > 0);
+
+    if (wantsAdminChange && !isAdmin) {
+      return res.status(403).json({
+        error: 'Admin PIN required to update server API keys, SaaS billing/auth config, or Admin PIN.',
+      });
+    }
+
+    const nextKeys = { ...store.settings.apiKeys };
+    if (isAdmin && incoming.apiKeys) {
+      for (const k of [
+        'rapidApiKey',
+        'scraperApiKey',
+        'scraperApiKey2',
+        'scraperApiKey3',
+        'brightDataApiKey',
+        'rainforestApiKey',
+        'cjApiKey',
+        'keepaApiKey',
+      ]) {
+        if (typeof incoming.apiKeys[k] === 'string' && incoming.apiKeys[k] !== '••••••••') {
+          nextKeys[k] = incoming.apiKeys[k].trim();
+        }
+      }
+    }
+
+    const nextSaas = { ...(store.settings.saas || {}) };
+    if (isAdmin && incoming.saas) {
+      for (const sk of [
+        'lemonSqueezyCheckoutUrl',
+        'lemonSqueezyWebhookSecret',
+        'supabaseUrl',
+        'supabaseAnonKey',
+      ]) {
+        if (typeof incoming.saas[sk] === 'string' && incoming.saas[sk] !== '••••••••') {
+          nextSaas[sk] = incoming.saas[sk].trim();
+        }
+      }
+    }
+
+    const nextPin =
+      isAdmin && typeof incoming.newAdminPin === 'string' && incoming.newAdminPin.trim().length >= 4
+        ? incoming.newAdminPin.trim()
+        : store.settings.adminPin || 'Muhammd 3610';
+
+    const nextDailyLimit =
+      isAdmin && incoming.dailyLiveLimitPerUser !== undefined
+        ? Math.max(1, Math.min(100, Number(incoming.dailyLiveLimitPerUser) || 3))
+        : Number(store.settings.dailyLiveLimitPerUser ?? 3);
+
+    store.settings = {
+      ...store.settings,
+      defaultPlatform: incoming.defaultPlatform || store.settings.defaultPlatform,
+      defaultShippingMode: incoming.defaultShippingMode || store.settings.defaultShippingMode,
+      defaultShopifyPlan: incoming.defaultShopifyPlan || store.settings.defaultShopifyPlan,
+      defaultCurrency: incoming.defaultCurrency || store.settings.defaultCurrency,
+      isQ4Peak: incoming.isQ4Peak !== undefined ? Boolean(incoming.isQ4Peak) : store.settings.isQ4Peak,
+      adminPin: nextPin,
+      dailyLiveLimitPerUser: nextDailyLimit,
+      saas: nextSaas,
+      apiKeys: nextKeys,
+    };
+    writeStore(store);
+    res.json({
+      saved: true,
+      settings: sanitizeSettingsForPublic(store.settings),
+    });
+  });
+
+  // Serve built frontend in production (disable cache on index.html so updates always load immediately)
+  const distDir = path.resolve(__dirname, '../dist');
+  if (fs.existsSync(distDir)) {
+    app.use(
+      express.static(distDir, {
+        index: false,
+        maxAge: '7d',
+      })
+    );
+    app.get('*', (req, res, next) => {
+      if (req.path.startsWith('/api/')) return next();
+      res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, proxy-revalidate');
+      res.setHeader('Pragma', 'no-cache');
+      res.setHeader('Expires', '0');
+      res.sendFile(path.join(distDir, 'index.html'));
+    });
+  }
+
+  return app;
+}
+
+// Start server when run directly
+const isMain = process.argv[1] && path.resolve(process.argv[1]) === __filename;
+if (isMain) {
+  const port = Number(process.env.PORT || 3001);
+  const app = createApp();
+  app.listen(port, '0.0.0.0', () => {
+    console.log(`EcomResearch Pro API server listening on http://0.0.0.0:${port}`);
+  });
+}
