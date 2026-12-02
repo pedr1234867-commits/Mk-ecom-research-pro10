@@ -1,7 +1,8 @@
+# Root-level runtime data only — MUST NOT match server/data (bundled source)
+/data
 node_modules
 dist
 android
-data
 tests
 *.log
 .env
