@@ -1,28 +1,25 @@
 /**
  * Vercel serverless entrypoint.
  *
- * The Express app is imported LAZILY inside the handler (not at module top level) so that
- * any initialisation problem returns a readable JSON error instead of an opaque
- * "FUNCTION_INVOCATION_FAILED". This makes production debugging possible from the outside.
+ * IMPORTANT: these imports are STATIC on purpose. Vercel's file tracer (@vercel/nft) only
+ * bundles what it can see statically — a fully dynamic `import()` of the server tree left
+ * `server/data/*` out of the deployment, which crashed the function in production with
+ * "Cannot find module '/var/task/server/data/catalog.js'".
  */
-let appPromise = null;
+import { createApp } from '../server/index.js';
+import '../server/data/catalog.js';
+import '../server/data/seedCatalog.js';
 
-async function getApp() {
-  if (!appPromise) {
-    appPromise = import('../server/index.js').then((mod) => mod.createApp());
-  }
-  return appPromise;
-}
+let app = null;
 
-export default async function handler(req, res) {
+export default function handler(req, res) {
   try {
-    const app = await getApp();
+    if (!app) app = createApp();
     return app(req, res);
   } catch (err) {
-    // Reset so the next invocation retries a clean boot
-    appPromise = null;
+    app = null;
     const message = String(err?.message || err || 'unknown error');
-    console.error('[serverless-boot-failed]', message, err?.stack?.split('\n').slice(0, 5).join(' | '));
+    console.error('[serverless-boot-failed]', message);
 
     res.statusCode = 500;
     res.setHeader('Content-Type', 'application/json');
@@ -32,7 +29,6 @@ export default async function handler(req, res) {
         degraded: true,
         error: 'server_boot_failed',
         message,
-        hint: 'Check that server/data/*.js and server/data/*.json are deployed (gitignore must not exclude them).',
         time: new Date().toISOString(),
       })
     );
