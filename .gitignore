@@ -18,7 +18,7 @@ android/.gradle/
 *.key
 
 # runtime data (products cache, users, owner sessions)
-data/
+/data/
 *.log
 
 # editor / OS
