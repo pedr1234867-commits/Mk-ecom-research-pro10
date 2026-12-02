@@ -7,8 +7,8 @@
  * "Cannot find module '/var/task/server/data/catalog.js'".
  */
 import { createApp } from '../server/index.js';
-import '../server/data/catalog.js';
-import '../server/data/seedCatalog.js';
+import './_data/catalog.js';
+import './_data/seedCatalog.js';
 
 let app = null;
 

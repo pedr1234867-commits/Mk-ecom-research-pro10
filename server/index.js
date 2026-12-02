@@ -23,8 +23,8 @@ import {
   lookupSupplierCost,
   getLiveExchangeRates,
 } from './engines/supplierEngine.js';
-import { REFERENCE_CATALOG } from './data/catalog.js';
-import { SEED_PRODUCTS, SEED_COUNTS } from './data/seedCatalog.js';
+import { REFERENCE_CATALOG } from '../api/_data/catalog.js';
+import { SEED_PRODUCTS, SEED_COUNTS } from '../api/_data/seedCatalog.js';
 import { verifyOwnerPassword, ownerPasswordConfigured, getServerScraperKeys, envProviderKeysPresent } from './security.js';
 import { createRateLimiter, startRateLimitJanitor } from './rateLimit.js';
 import { flushNow, persistStatus, waitForPendingWrites } from './persist.js';
@@ -505,11 +505,14 @@ export function createApp() {
   });
 
   app.get('/api/health', (_req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
     res.json({
       status: 'ok',
       app: 'EcomResearch Pro',
+      build: (process.env.VERCEL_GIT_COMMIT_SHA || 'local').slice(0, 7),
       timestamp: new Date().toISOString(),
       persistence: persistStatus(),
+      seedCatalog: SEED_COUNTS,
     });
   });
 

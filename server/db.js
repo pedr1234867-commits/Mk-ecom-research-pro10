@@ -1,8 +1,8 @@
 import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
-import { REFERENCE_CATALOG } from './data/catalog.js';
-import { SEED_PRODUCTS } from './data/seedCatalog.js';
+import { REFERENCE_CATALOG } from '../api/_data/catalog.js';
+import { SEED_PRODUCTS } from '../api/_data/seedCatalog.js';
 import { loadRemoteStore, queueRemoteSave, remoteStoreEnabled, persistStatus, waitForPendingWrites } from './persist.js';
 
 const __filename = fileURLToPath(import.meta.url);
