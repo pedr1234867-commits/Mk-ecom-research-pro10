@@ -26,6 +26,7 @@ import {
 import { REFERENCE_CATALOG } from './data/catalog.js';
 import { verifyOwnerPassword, ownerPasswordConfigured, getServerScraperKeys, envProviderKeysPresent } from './security.js';
 import { createRateLimiter, startRateLimitJanitor } from './rateLimit.js';
+import { flushNow, persistStatus, waitForPendingWrites } from './persist.js';
 import {
   readStore,
   writeStore,
@@ -214,6 +215,18 @@ export function createApp() {
       },
     })
   );
+
+  // ==================== REMOTE STORE FLUSH (serverless-safe) ====================
+  // Vercel freezes the function right after the response, so persist any store mutation now.
+  app.use((req, res, next) => {
+    res.on('finish', () => {
+      flushNow().catch(() => {});
+    });
+    res.on('close', () => {
+      flushNow().catch(() => {});
+    });
+    next();
+  });
 
   // ==================== SERVER-SIDE PROVIDER KEYS (from environment only) ====================
   try {
@@ -461,7 +474,12 @@ export function createApp() {
   });
 
   app.get('/api/health', (_req, res) => {
-    res.json({ status: 'ok', app: 'EcomResearch Pro', timestamp: new Date().toISOString() });
+    res.json({
+      status: 'ok',
+      app: 'EcomResearch Pro',
+      timestamp: new Date().toISOString(),
+      persistence: persistStatus(),
+    });
   });
 
   app.get('/api/meta', async (req, res) => {
@@ -1340,9 +1358,16 @@ export function createApp() {
 // Start server when run directly
 const isMain = process.argv[1] && path.resolve(process.argv[1]) === __filename;
 if (isMain) {
+  for (const sig of ['SIGINT', 'SIGTERM']) {
+    process.on(sig, async () => {
+      await waitForPendingWrites();
+      process.exit(0);
+    });
+  }
   const port = Number(process.env.PORT || 3001);
   const app = createApp();
   app.listen(port, '0.0.0.0', () => {
     console.log(`EcomResearch Pro API server listening on http://0.0.0.0:${port}`);
+    console.log(`[persist] backend: ${persistStatus().backend} (permanent: ${persistStatus().permanent})`);
   });
 }

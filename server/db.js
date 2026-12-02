@@ -2,6 +2,7 @@ import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import { REFERENCE_CATALOG } from './data/catalog.js';
+import { loadRemoteStore, queueRemoteSave, remoteStoreEnabled, persistStatus, waitForPendingWrites } from './persist.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -58,74 +59,117 @@ const DEFAULT_STORE = {
   },
 };
 
+function seedStore() {
+  const chom = REFERENCE_CATALOG.find((p) => p.id === 'amz-chomchom-B00BAGTNAQ') || REFERENCE_CATALOG[0];
+  const bands = REFERENCE_CATALOG.find((p) => p.id === 'amz-fitsimplify-B01AVDVHTI') || REFERENCE_CATALOG[1];
+  const apple = REFERENCE_CATALOG.find((p) => p.id === 'ref-apple-airpods-risk') || REFERENCE_CATALOG[2];
+  return {
+    ...structuredClone(DEFAULT_STORE),
+    savedProducts: [
+      { ...chom, savedAt: new Date().toISOString() },
+      { ...bands, savedAt: new Date().toISOString() },
+      { ...apple, savedAt: new Date().toISOString() },
+    ],
+  };
+}
+
+function normalizeStore(parsed) {
+  const refMap = new Map(REFERENCE_CATALOG.map((r) => [r.id, r]));
+  const hydratedSaved = Array.isArray(parsed.savedProducts)
+    ? parsed.savedProducts.map((item) => {
+        const ref = refMap.get(item.id);
+        if (!ref) return item;
+        return {
+          ...item,
+          imageUrl: item.imageUrl || ref.imageUrl,
+          bsr: item.bsr ?? ref.bsr,
+          asin: item.asin || ref.asin,
+        };
+      })
+    : [];
+  return {
+    savedProducts: hydratedSaved,
+    compareIds: Array.isArray(parsed.compareIds) ? parsed.compareIds : [],
+    asinCache: parsed.asinCache && typeof parsed.asinCache === 'object' ? parsed.asinCache : {},
+    amazonSearchCache:
+      parsed.amazonSearchCache && typeof parsed.amazonSearchCache === 'object' ? parsed.amazonSearchCache : {},
+    cacheStats: {
+      hits: Number(parsed.cacheStats?.hits || 0),
+      savedCredits: Number(parsed.cacheStats?.savedCredits || 0),
+    },
+    dailyUsage: parsed.dailyUsage && typeof parsed.dailyUsage === 'object' ? parsed.dailyUsage : {},
+    users: Array.isArray(parsed.users) ? parsed.users : [],
+    userSavedProducts:
+      parsed.userSavedProducts && typeof parsed.userSavedProducts === 'object' ? parsed.userSavedProducts : {},
+    customShopifyStores: Array.isArray(parsed.customShopifyStores) ? parsed.customShopifyStores : [],
+    ownerSessions: parsed.ownerSessions && typeof parsed.ownerSessions === 'object' ? parsed.ownerSessions : {},
+    settings: {
+      ...DEFAULT_STORE.settings,
+      ...(parsed.settings || {}),
+      saas: {
+        ...DEFAULT_STORE.settings.saas,
+        ...(parsed.settings?.saas || {}),
+      },
+      apiKeys: {
+        ...DEFAULT_STORE.settings.apiKeys,
+        ...(parsed.settings?.apiKeys || {}),
+      },
+    },
+  };
+}
+
+// ==================== REMOTE SNAPSHOT (Supabase / Upstash) ====================
+// On a serverless cold start we rehydrate the whole store from the remote database
+// BEFORE the first request is served, so users, watchlists, VIP sessions and the
+// product cache are always present. Locally (no remote configured) we use the JSON file.
+let remoteSnapshot = null;
+
+if (remoteStoreEnabled()) {
+  try {
+    const loaded = await loadRemoteStore();
+    if (loaded) {
+      remoteSnapshot = loaded;
+      console.log('[persist] store rehydrated from', persistStatus().backend);
+    } else {
+      console.log('[persist] remote store empty — will seed on first write');
+    }
+  } catch (err) {
+    console.log('[persist] rehydrate failed:', err?.message);
+  }
+}
+
 function ensureStore() {
+  if (remoteStoreEnabled()) {
+    if (!remoteSnapshot) {
+      remoteSnapshot = seedStore();
+      queueRemoteSave(remoteSnapshot);
+    }
+    return remoteSnapshot;
+  }
+
   if (!fs.existsSync(DATA_DIR)) {
     fs.mkdirSync(DATA_DIR, { recursive: true });
   }
   if (!fs.existsSync(STORE_PATH)) {
-    const chom = REFERENCE_CATALOG.find((p) => p.id === 'amz-chomchom-B00BAGTNAQ') || REFERENCE_CATALOG[0];
-    const bands = REFERENCE_CATALOG.find((p) => p.id === 'amz-fitsimplify-B01AVDVHTI') || REFERENCE_CATALOG[1];
-    const apple = REFERENCE_CATALOG.find((p) => p.id === 'ref-apple-airpods-risk') || REFERENCE_CATALOG[2];
-    const seeded = {
-      ...structuredClone(DEFAULT_STORE),
-      savedProducts: [
-        { ...chom, savedAt: new Date().toISOString() },
-        { ...bands, savedAt: new Date().toISOString() },
-        { ...apple, savedAt: new Date().toISOString() },
-      ],
-    };
+    const seeded = seedStore();
     fs.writeFileSync(STORE_PATH, JSON.stringify(seeded, null, 2), 'utf-8');
     return seeded;
   }
   try {
     const raw = fs.readFileSync(STORE_PATH, 'utf-8');
-    const parsed = JSON.parse(raw);
-    const refMap = new Map(REFERENCE_CATALOG.map((r) => [r.id, r]));
-    const hydratedSaved = Array.isArray(parsed.savedProducts)
-      ? parsed.savedProducts.map((item) => {
-          const ref = refMap.get(item.id);
-          if (!ref) return item;
-          return {
-            ...item,
-            imageUrl: item.imageUrl || ref.imageUrl,
-            bsr: item.bsr ?? ref.bsr,
-            asin: item.asin || ref.asin,
-          };
-        })
-      : [];
-    return {
-      savedProducts: hydratedSaved,
-      compareIds: Array.isArray(parsed.compareIds) ? parsed.compareIds : [],
-      asinCache: parsed.asinCache && typeof parsed.asinCache === 'object' ? parsed.asinCache : {},
-      amazonSearchCache:
-        parsed.amazonSearchCache && typeof parsed.amazonSearchCache === 'object' ? parsed.amazonSearchCache : {},
-      cacheStats: {
-        hits: Number(parsed.cacheStats?.hits || 0),
-        savedCredits: Number(parsed.cacheStats?.savedCredits || 0),
-      },
-      dailyUsage: parsed.dailyUsage && typeof parsed.dailyUsage === 'object' ? parsed.dailyUsage : {},
-      users: Array.isArray(parsed.users) ? parsed.users : [],
-      userSavedProducts:
-        parsed.userSavedProducts && typeof parsed.userSavedProducts === 'object' ? parsed.userSavedProducts : {},
-      customShopifyStores: Array.isArray(parsed.customShopifyStores) ? parsed.customShopifyStores : [],
-      ownerSessions:
-        parsed.ownerSessions && typeof parsed.ownerSessions === 'object' ? parsed.ownerSessions : {},
-      settings: {
-        ...DEFAULT_STORE.settings,
-        ...(parsed.settings || {}),
-        saas: {
-          ...DEFAULT_STORE.settings.saas,
-          ...(parsed.settings?.saas || {}),
-        },
-        apiKeys: {
-          ...DEFAULT_STORE.settings.apiKeys,
-          ...(parsed.settings?.apiKeys || {}),
-        },
-      },
-    };
+    return normalizeStore(JSON.parse(raw));
   } catch {
     return structuredClone(DEFAULT_STORE);
   }
+}
+
+export function getPersistStatus() {
+  return persistStatus();
+}
+
+/** Flush any queued remote writes (used by tests + graceful shutdown). */
+export async function flushStoreWrites() {
+  await waitForPendingWrites();
 }
 
 export function readStore() {
@@ -133,6 +177,11 @@ export function readStore() {
 }
 
 export function writeStore(store) {
+  if (remoteStoreEnabled()) {
+    remoteSnapshot = store;
+    queueRemoteSave(store);
+    return store;
+  }
   if (!fs.existsSync(DATA_DIR)) {
     fs.mkdirSync(DATA_DIR, { recursive: true });
   }
