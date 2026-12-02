@@ -2,6 +2,7 @@ import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import { REFERENCE_CATALOG } from './data/catalog.js';
+import { SEED_PRODUCTS } from './data/seedCatalog.js';
 import { loadRemoteStore, queueRemoteSave, remoteStoreEnabled, persistStatus, waitForPendingWrites } from './persist.js';
 
 const __filename = fileURLToPath(import.meta.url);
@@ -63,12 +64,33 @@ function seedStore() {
   const chom = REFERENCE_CATALOG.find((p) => p.id === 'amz-chomchom-B00BAGTNAQ') || REFERENCE_CATALOG[0];
   const bands = REFERENCE_CATALOG.find((p) => p.id === 'amz-fitsimplify-B01AVDVHTI') || REFERENCE_CATALOG[1];
   const apple = REFERENCE_CATALOG.find((p) => p.id === 'ref-apple-airpods-risk') || REFERENCE_CATALOG[2];
+  const now = new Date().toISOString();
+
+  // Auto-seed the database with the built-in curated catalog on first launch so that
+  // an empty Supabase / cold serverless start still serves real products instantly
+  // (zero API credits, no waiting on live scrapes).
+  const seedAmazon = SEED_PRODUCTS.filter((p) => p.platform === 'amazon');
+  const amazonSearchCache = seedAmazon.length
+    ? {
+        seed_catalog_v1: {
+          query: '__curated_seed__',
+          platform: 'amazon',
+          page: 1,
+          items: seedAmazon,
+          provider: 'Built-in curated seed',
+          fetchedAt: now,
+          cachedAt: now,
+        },
+      }
+    : {};
+
   return {
     ...structuredClone(DEFAULT_STORE),
+    amazonSearchCache,
     savedProducts: [
-      { ...chom, savedAt: new Date().toISOString() },
-      { ...bands, savedAt: new Date().toISOString() },
-      { ...apple, savedAt: new Date().toISOString() },
+      { ...chom, savedAt: now },
+      { ...bands, savedAt: now },
+      { ...apple, savedAt: now },
     ],
   };
 }

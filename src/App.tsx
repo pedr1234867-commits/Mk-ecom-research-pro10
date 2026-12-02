@@ -58,6 +58,29 @@ import { ErrorBoundary } from './components/ErrorBoundary';
 
 type Tab = 'amazon' | 'shopify' | 'blackbox' | 'stores' | 'calculator' | 'compare' | 'saved' | 'settings';
 
+// Instant fallback meta — the UI renders even if /api/meta is slow or unreachable
+const FALLBACK_META: MetaResponse = {
+  categories: [],
+  shopifyPlans: [],
+  shippingModes: [],
+  fx: {
+    status: 'estimated',
+    source: 'Fallback rates',
+    rates: { USD: 1, PKR: 278.5, GBP: 0.79, EUR: 0.92, AED: 3.67, CNY: 7.24, CAD: 1.38 },
+  },
+  security: { freeCardsLimit: 5, serverKeysOnly: true },
+  settings: {
+    defaultPlatform: 'amazon',
+    defaultShippingMode: 'sea_ddp',
+    defaultShopifyPlan: 'basic',
+    defaultCurrency: 'USD',
+    isQ4Peak: false,
+    hasCustomAdminPin: true,
+    apiKeys: {},
+    saas: { proPriceMonthly: 19, freeTopPerCategory: 15, lemonSqueezyCheckoutUrl: '' },
+  },
+} as unknown as MetaResponse;
+
 export default function App() {
   const [tab, setTab] = useState<Tab>('amazon');
   const [meta, setMeta] = useState<MetaResponse | null>(null);
@@ -163,29 +186,31 @@ export default function App() {
 
 
 
+  // Fetch helper with a hard deadline — a slow upstream must never freeze the UI.
+  const fetchJson = async (url: string, ms = 9000): Promise<any | null> => {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), ms);
+    try {
+      const res = await fetch(url, { headers: getRequestHeaders(), credentials: 'same-origin', signal: controller.signal });
+      if (!res.ok) return null;
+      return await res.json();
+    } catch {
+      return null;
+    } finally {
+      clearTimeout(timer);
+    }
+  };
+
   const refreshAll = useCallback(async () => {
     try {
-      const hdrs = getRequestHeaders();
-      const [metaRes, authRes, catRes, savedRes, cmpRes] = await Promise.all([
-        fetch('/api/meta', { headers: hdrs, credentials: 'same-origin' }),
-        fetch('/api/auth/me', { headers: hdrs, credentials: 'same-origin' }),
-        fetch('/api/catalog?platform=all&includeLive=true', { headers: hdrs, credentials: 'same-origin' }),
-        fetch('/api/saved', { headers: hdrs, credentials: 'same-origin' }),
-        fetch('/api/compare', { headers: hdrs, credentials: 'same-origin' }),
+      // 1) Catalog FIRST — it now comes from the built-in seed/cache, so it lands in ms
+      const [c, a, s] = await Promise.all([
+        fetchJson('/api/catalog?platform=all&includeLive=true', 9000),
+        fetchJson('/api/auth/me', 6000),
+        fetchJson('/api/saved', 6000),
       ]);
-      if (metaRes.ok) {
-        const m: MetaResponse = await metaRes.json();
-        setMeta(m);
-      }
-      if (authRes.ok) {
-        const a = await authRes.json();
-        setAuthUser(a.user || null);
-        if (a.isAdmin) {
-          setIsAdminUnlocked(true);
-        }
-      }
-      if (catRes.ok) {
-        const c = await catRes.json();
+
+      if (c) {
         setAllCatalog(c.items || []);
         setLockedCatalogCount(Number(c.lockedCount || 0));
         setServerTotals({
@@ -198,15 +223,23 @@ export default function App() {
         setLiveFeedMeta(c.liveFeedMeta || null);
         setActiveProduct((prev) => prev || c.items?.[0] || null);
       }
-      if (savedRes.ok) {
-        const s = await savedRes.json();
-        setSavedItems(s.items || []);
+      if (a) {
+        setAuthUser(a.user || null);
+        if (a.isAdmin) setIsAdminUnlocked(true);
       }
-      if (cmpRes.ok) {
-        const cmp = await cmpRes.json();
-        setCompareItems(cmp.items || []);
-      }
+      if (s) setSavedItems(s.items || []);
+
+      // 2) Unblock the UI immediately — meta/compare stream in afterwards
+      setLoading(false);
+
+      const [m, cmp] = await Promise.all([fetchJson('/api/meta', 8000), fetchJson('/api/compare', 6000)]);
+      if (m) setMeta(m);
+      else setMeta((prev) => prev ?? FALLBACK_META);
+      if (cmp) setCompareItems(cmp.items || []);
+    } catch {
+      // never leave the user on the loading screen
     } finally {
+      setMeta((prev) => prev ?? FALLBACK_META);
       setLoading(false);
     }
   }, []);

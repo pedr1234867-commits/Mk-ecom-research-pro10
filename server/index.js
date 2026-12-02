@@ -24,6 +24,7 @@ import {
   getLiveExchangeRates,
 } from './engines/supplierEngine.js';
 import { REFERENCE_CATALOG } from './data/catalog.js';
+import { SEED_PRODUCTS, SEED_COUNTS } from './data/seedCatalog.js';
 import { verifyOwnerPassword, ownerPasswordConfigured, getServerScraperKeys, envProviderKeysPresent } from './security.js';
 import { createRateLimiter, startRateLimitJanitor } from './rateLimit.js';
 import { flushNow, persistStatus, waitForPendingWrites } from './persist.js';
@@ -202,6 +203,20 @@ export function enrichProduct(product, settings = {}) {
     bsrDemand,
     winning,
   };
+}
+
+/**
+ * Race a promise against a deadline so a slow upstream (Shopify / FX / ScraperAPI)
+ * can NEVER block the page. Serverless functions are killed after ~10-60s.
+ */
+function withTimeout(promise, ms, fallback) {
+  return Promise.race([
+    promise.catch(() => fallback),
+    new Promise((resolve) => {
+      const t = setTimeout(() => resolve(fallback), ms);
+      if (t.unref) t.unref();
+    }),
+  ]);
 }
 
 export function createApp() {
@@ -483,7 +498,14 @@ export function createApp() {
   });
 
   app.get('/api/meta', async (req, res) => {
-    const fx = await getLiveExchangeRates();
+    // Never block the first paint on a live FX call — fall back to the last known rates instantly
+    const fxFallback = {
+      status: 'estimated',
+      source: 'Fallback rates (live FX unreachable)',
+      updatedAt: new Date().toISOString(),
+      rates: { USD: 1, PKR: 278.5, GBP: 0.79, EUR: 0.92, AED: 3.67, CNY: 7.24, CAD: 1.38 },
+    };
+    const fx = await withTimeout(getLiveExchangeRates(), 1500, fxFallback);
     const store = readStore();
     const dailyQuota = getDailyQuotaStatus(getClientIdentity(req));
     res.json({
@@ -511,6 +533,7 @@ export function createApp() {
       })),
       fx,
       dailyQuota,
+      seedCatalog: SEED_COUNTS,
       security: {
         ownerPasswordConfigured: ownerPasswordConfigured(),
         freeCardsLimit: Math.max(1, Math.min(50, Number(process.env.FREE_CARDS_LIMIT || 5))),
@@ -692,11 +715,25 @@ export function createApp() {
     const userSavedList = getSavedProductsForUser(authUser?.id);
     const query = String(q).trim().toLowerCase();
 
-    const liveFeed =
-      includeLive !== 'false' ? await getLiveShopifyFeed(false) : { products: [], storesSucceeded: 0, storesTotal: LIVE_SHOPIFY_STORES.length };
+    const emptyFeed = { products: [], storesSucceeded: 0, storesTotal: LIVE_SHOPIFY_STORES.length, updatedAt: null };
+    // FIRST-PAINT RULE: when the built-in curated catalog is available we never block the
+    // request on a live scrape — we return in milliseconds and refresh the live feed in the
+    // background for the next visitor (critical on Vercel where scrapes can time out).
+    let liveFeed = emptyFeed;
+    if (includeLive !== 'false') {
+      if (SEED_PRODUCTS.length > 0) {
+        liveFeed = await withTimeout(getLiveShopifyFeed(false), 400, emptyFeed);
+        getLiveShopifyFeed(true).catch(() => {});
+      } else {
+        liveFeed = await withTimeout(getLiveShopifyFeed(false), 2500, emptyFeed);
+      }
+    }
 
     // Merge reference Amazon/Shopify + cached live Amazon searches + live Shopify storefronts + imported stores + saved
     const map = new Map();
+    // 1) Built-in curated snapshot (331 real products) → instant first paint, no network needed
+    for (const item of SEED_PRODUCTS) map.set(item.id, item);
+    // 2) Freshly fetched reference catalog overrides the snapshot when available
     for (const item of REFERENCE_CATALOG) map.set(item.id, item);
     for (const item of getAllCachedAmazonProducts()) map.set(item.id, item);
     for (const item of liveFeed.products) map.set(item.id, item);
