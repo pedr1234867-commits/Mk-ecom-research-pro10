@@ -62,6 +62,7 @@ test('PERSIST 1: store rehydrates from Supabase/Upstash after a serverless cold 
 
     // ---- "Instance 2" (cold start: brand new module instance, empty /tmp) ----
     const db2 = await import(`../server/db.js?boot=2`);
+    await db2.hydrateRemoteStore(); // what the server's first-request middleware does
     const store2 = db2.readStore();
     assert.equal(store2.users.length, 1, 'user accounts survive cold start');
     assert.equal(store2.users[0].email, 'friend@example.com');
@@ -111,6 +112,7 @@ test('PERSIST 2: Upstash Redis backend is supported as an alternative', async ()
     assert.ok(stored && stored.includes('redis@example.com'), 'value written to Upstash');
 
     const dbAfter = await import(`../server/db.js?boot=4`);
+    await dbAfter.hydrateRemoteStore();
     assert.equal(dbAfter.readStore().users[0].email, 'redis@example.com');
   } finally {
     server.close();

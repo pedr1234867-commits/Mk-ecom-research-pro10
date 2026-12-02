@@ -31,6 +31,7 @@ import { flushNow, persistStatus, waitForPendingWrites } from './persist.js';
 import {
   readStore,
   writeStore,
+  hydrateRemoteStore,
   getAsinCacheSummary,
   clearAsinCache,
   getAllCachedAmazonProducts,
@@ -221,6 +222,21 @@ function withTimeout(promise, ms, fallback) {
 
 export function createApp() {
   const app = express();
+
+  // Hydrate the remote (Supabase/Upstash) store once per instance, before the first route runs
+  let storeHydrated = false;
+  app.use(async (req, res, next) => {
+    if (!storeHydrated) {
+      storeHydrated = true;
+      try {
+        await hydrateRemoteStore();
+      } catch {
+        // fall back to the built-in seed below
+      }
+    }
+    next();
+  });
+
   app.use(cors());
   app.use(
     express.json({

@@ -145,8 +145,15 @@ function normalizeStore(parsed) {
 // BEFORE the first request is served, so users, watchlists, VIP sessions and the
 // product cache are always present. Locally (no remote configured) we use the JSON file.
 let remoteSnapshot = null;
+let remoteHydrated = false;
 
-if (remoteStoreEnabled()) {
+/**
+ * Rehydrate the store from Supabase/Upstash. Called once per app instance by an async
+ * middleware (NOT via top-level await, which some serverless runtimes compile away).
+ */
+export async function hydrateRemoteStore() {
+  if (!remoteStoreEnabled() || remoteHydrated) return;
+  remoteHydrated = true;
   try {
     const loaded = await loadRemoteStore();
     if (loaded) {
