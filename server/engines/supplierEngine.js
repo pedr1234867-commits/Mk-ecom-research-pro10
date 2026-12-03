@@ -609,6 +609,69 @@ export async function searchLiveAmazonProducts(rawQuery, apiKeys = {}, page = 1)
  * Uses 24-Hour Persistent DB Cache + Free-Tier Amazon API Waterfall (no credit card required!).
  * Strictly separates VERIFIED fetched fields from MISSING fields.
  */
+
+/**
+ * Parse an Amazon product page's HTML for REAL fields only.
+ * Anything Amazon does not publish stays null — this function never guesses.
+ */
+export function parseAmazonHtmlFields(rawHtml) {
+  const out = { title: null, price: null, bsr: null, bsrCategory: null, seller: null, shipsFrom: null, rating: null, reviews: null };
+  if (!rawHtml || typeof rawHtml !== 'string') return out;
+  // decode the entities Amazon uses inside rank/seller lines so we never store "Home &amp;"
+  const html = rawHtml.replace(/&amp;/g, '&').replace(/&#39;/g, "'").replace(/&quot;/g, '"');
+
+  const titleMatch =
+    html.match(/<span[^>]*id="productTitle"[^>]*>([\s\S]*?)<\/span>/i) || html.match(/<title>([^<]+)<\/title>/i);
+  if (titleMatch) {
+    const cleaned = titleMatch[1].replace(/<[^>]+>/g, '').replace(/^Amazon\.com\s*:\s*/i, '').trim();
+    if (cleaned && cleaned.length > 4 && !/^amazon\.com$/i.test(cleaned)) out.title = cleaned;
+  }
+
+  const priceMatch =
+    html.match(/"priceAmount"\s*:\s*([\d.]+)/) || html.match(/class="a-offscreen">\$([\d,]+\.\d{2})<\/span>/);
+  if (priceMatch) {
+    const v = Number(priceMatch[1].replace(/,/g, ''));
+    if (!Number.isNaN(v) && v > 0) out.price = v;
+  }
+
+  const rankMatch =
+    html.match(/#([\d,]{1,12})\s+in\s+([A-Za-z][A-Za-z &,'’\-]{2,60})/i) ||
+    html.match(/Best Sellers Rank[\s\S]{0,400}?#([\d,]{1,12})\s+in\s+([A-Za-z][A-Za-z &,'’\-]{2,60})/i);
+  if (rankMatch) {
+    const n = Number(String(rankMatch[1]).replace(/,/g, ''));
+    if (Number.isFinite(n) && n > 0) {
+      out.bsr = n;
+      out.bsrCategory = String(rankMatch[2]).replace(/\s+/g, ' ').trim().slice(0, 60);
+    }
+  }
+
+  const sellerMatch =
+    html.match(/id="sellerProfileTriggerId"[^>]*>([^<]{2,60})</i) ||
+    html.match(/Sold by[\s\S]{0,80}?>([A-Za-z0-9][^<>]{1,60})</i) ||
+    html.match(/"merchantName"\s*:\s*"([^"]{2,60})"/i);
+  if (sellerMatch) {
+    const v = sellerMatch[1].replace(/\s+/g, ' ').trim();
+    if (v && !/^(see|details|amazon)$/i.test(v)) out.seller = v;
+  }
+
+  const shipsFromMatch = html.match(/Ships from[\s\S]{0,120}?>\s*([A-Za-z0-9][^<>]{1,40})</i);
+  if (shipsFromMatch) out.shipsFrom = shipsFromMatch[1].replace(/\s+/g, ' ').trim();
+
+  const ratingMatch = html.match(/"ratingValue"\s*:\s*"?([\d.]+)/i) || html.match(/([\d.]+)\s+out of\s+5\s+stars/i);
+  if (ratingMatch) {
+    const r = Number(ratingMatch[1]);
+    if (r > 0 && r <= 5) out.rating = r;
+  }
+
+  const reviewsMatch = html.match(/id="acrCustomerReviewText"[^>]*>\s*([\d,]+)/i) || html.match(/"reviewCount"\s*:\s*"?([\d,]+)/i);
+  if (reviewsMatch) {
+    const rv = Number(String(reviewsMatch[1]).replace(/,/g, ''));
+    if (Number.isFinite(rv) && rv > 0) out.reviews = rv;
+  }
+
+  return out;
+}
+
 export async function fetchLiveProductFromUrl(rawInput, apiKeys = {}) {
   const input = String(rawInput || '').trim();
   if (!input) {
@@ -916,6 +979,72 @@ export async function fetchLiveProductFromUrl(rawInput, apiKeys = {}) {
         }
       } catch {
         // Fall through cleanly to metadata attempt
+      }
+    }
+
+    // A1.5: ScraperAPI RAW PAGE fallback (api.scraperapi.com/?url=/dp/ASIN)
+    // The structured /structured/amazon/product endpoint can fail or return empty on some plans,
+    // so we also pull the real product page HTML through the same key and parse it ourselves.
+    for (const { key, label } of asin ? getOrderedScraperKeys(apiKeys) : []) {
+      try {
+        const controller = new AbortController();
+        const timer = setTimeout(() => controller.abort(), 45000);
+        const res = await fetch(
+          `https://api.scraperapi.com/?api_key=${encodeURIComponent(
+            key
+          )}&url=${encodeURIComponent(productUrl)}&country_code=us&autoparse=false`,
+          { signal: controller.signal }
+        );
+        clearTimeout(timer);
+        if (!res.ok) continue;
+        const html = await res.text();
+        if (!html || html.length < 500) continue;
+        if (/Enter the characters you see below|Robot Check|api key/i.test(html)) continue;
+
+        const parsed = parseAmazonHtmlFields(html);
+        if (!parsed.title && parsed.bsr === null && parsed.price === null) continue;
+
+        const htmlWeight = parseWeightStringToLb(html.match(/Item Weight[\s\S]{0,120}?([\d.]+\s*(?:pounds|ounces|grams|kg|lb|oz))/i)?.[1] || '');
+        const cleanedBrand = cleanAmazonBrand(parsed.title || '');
+        const result = {
+          id: `live-amz-${asin}`,
+          fetchedVia: `${label} real /dp page (HTML)`,
+          platform: 'amazon',
+          asin,
+          bsr: parsed.bsr,
+          bsrCategory: parsed.bsrCategory,
+          sellerName: parsed.seller,
+          isFba: parsed.shipsFrom ? /amazon/i.test(parsed.shipsFrom) : null,
+          url: productUrl,
+          title: parsed.title || `Amazon Product (${asin})`,
+          brand: cleanedBrand,
+          category: inferCategoryFromText(`${parsed.title || ''} ${parsed.bsrCategory || ''}`),
+          imageUrl: html.match(/(https:\/\/m\.media-amazon\.com\/images\/I\/[A-Za-z0-9._-]+\.(?:jpg|png|webp))/)?.[1] || '',
+          rating: parsed.rating,
+          ratingsTotal: parsed.reviews,
+          sellingPrice:
+            parsed.price !== null
+              ? { value: parsed.price, status: 'verified', source: `${label} real /dp page` }
+              : { value: null, status: 'missing', source: 'Amazon page did not expose a buybox price' },
+          weightLb:
+            htmlWeight !== null
+              ? { value: Number((htmlWeight * 1.15).toFixed(3)), status: 'estimated', source: 'Item Weight from Amazon page (+15% box)' }
+              : { value: null, status: 'missing', source: 'Weight not listed on the Amazon page' },
+          supplierCost: { value: null, status: 'missing', source: 'Enter real Alibaba/1688/distributor quote' },
+          verifiedFields: [
+            parsed.bsr !== null ? 'bsr' : null,
+            parsed.price !== null ? 'price' : null,
+            parsed.seller ? 'seller' : null,
+            parsed.rating !== null ? 'rating' : null,
+            parsed.reviews !== null ? 'reviews' : null,
+          ].filter(Boolean),
+          dpVerifiedAt: new Date().toISOString(),
+          fetchNotice: `Real Amazon product page fetched through ${label} (HTML parse) and cached permanently.`,
+        };
+        setCachedAsin(asin, result, `${label} real /dp page (HTML)`, { permanent: true });
+        return result;
+      } catch {
+        // try the next key, then the plain public fetch below
       }
     }
 

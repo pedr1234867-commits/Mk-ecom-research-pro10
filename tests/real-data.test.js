@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { calculateFinancials } from '../server/engines/feeEngine.js';
 import { estimateBsrDemand } from '../server/engines/bsrEngine.js';
-import { fetchLiveProductFromUrl } from '../server/engines/supplierEngine.js';
+import { fetchLiveProductFromUrl, parseAmazonHtmlFields } from '../server/engines/supplierEngine.js';
 
 /**
  * STRICT ZERO-FAKE-DATA RULES
@@ -121,4 +121,28 @@ test('REAL /dp page: when Amazon publishes no rank, BSR stays null (no invented 
   } finally {
     globalThis.fetch = realFetch;
   }
+});
+
+test('REAL page HTML parser: extracts BSR, category, seller, FBA and reviews — never guesses', () => {
+  const html = `
+    <span id="productTitle"> Real Bottle 32oz </span>
+    <span class="a-offscreen">$34.99</span>
+    Best Sellers Rank: #1,432 in Home &amp; Kitchen (See Top 100)
+    <a id="sellerProfileTriggerId">RealBrand Official</a>
+    <div>Ships from <span>Amazon</span></div>
+    <span>4.6 out of 5 stars</span>
+    <span id="acrCustomerReviewText">18,432 ratings</span>`;
+  const p = parseAmazonHtmlFields(html);
+  assert.equal(p.bsr, 1432);
+  assert.equal(p.bsrCategory, 'Home & Kitchen');
+  assert.equal(p.seller, 'RealBrand Official');
+  assert.equal(p.shipsFrom, 'Amazon');
+  assert.equal(p.rating, 4.6);
+  assert.equal(p.reviews, 18432);
+  assert.equal(p.price, 34.99);
+
+  const blank = parseAmazonHtmlFields('<html><body>nothing here</body></html>');
+  assert.equal(blank.bsr, null);
+  assert.equal(blank.seller, null);
+  assert.equal(blank.price, null);
 });
