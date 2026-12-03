@@ -23,7 +23,7 @@ const DOCS: Record<DocKey, Doc> = {
         heading: '1. Acceptance of Terms',
         body: (
           <>
-            By accessing or using <strong>EcomResearch Pro</strong> ("the Service", "we", "us"), you agree to be
+            By accessing or using <strong>Mk EcomResearch Pro</strong> ("the Service", "we", "us"), you agree to be
             bound by these Terms of Service. If you do not agree with any part of these terms, please do not use
             the Service.
           </>
@@ -33,7 +33,7 @@ const DOCS: Record<DocKey, Doc> = {
         heading: '2. What the Service Provides',
         body: (
           <>
-            EcomResearch Pro is a product-research analytics tool for Amazon FBA and Shopify sellers. It provides
+            Mk EcomResearch Pro is a product-research analytics tool for Amazon FBA and Shopify sellers. It provides
             estimated fees, profit margins, demand and saturation scores, brand-gating risk indicators and curated
             winning-product data. All figures are <strong>estimates for informational purposes only</strong> and do
             not constitute financial, legal, tax or business advice. We do not guarantee that any product will be
@@ -220,7 +220,7 @@ const DOCS: Record<DocKey, Doc> = {
         heading: '1. 14-Day Money-Back Guarantee',
         body: (
           <>
-            If EcomResearch Pro is not a good fit for you, request a refund within <strong>14 days</strong> of your
+            If Mk EcomResearch Pro is not a good fit for you, request a refund within <strong>14 days</strong> of your
             first payment and we will refund that payment in full — no lengthy questions asked.
           </>
         ),
@@ -295,7 +295,7 @@ const DOCS: Record<DocKey, Doc> = {
         heading: 'Business Details',
         body: (
           <>
-            EcomResearch Pro — independent SaaS product research tool for Amazon FBA and Shopify sellers.
+            Mk EcomResearch Pro — independent SaaS product research tool for Amazon FBA and Shopify sellers.
             <br />
             Operated by an individual seller-developer based in Islamabad, Pakistan.
             <br />
@@ -413,11 +413,11 @@ export const Footer: React.FC<{ onOpenSupport?: () => void }> = ({ onOpenSupport
               </a>
             </span>
             <span className="hidden sm:inline text-slate-700">|</span>
-            <span>© {new Date().getFullYear()} EcomResearch Pro. All rights reserved.</span>
+            <span>© {new Date().getFullYear()} Mk EcomResearch Pro. All rights reserved.</span>
           </div>
 
           <p className="text-[10px] text-slate-600 text-center max-w-2xl mx-auto leading-relaxed">
-            EcomResearch Pro is an independent research tool and is not affiliated with, endorsed by, or sponsored by
+            Mk EcomResearch Pro is an independent research tool and is not affiliated with, endorsed by, or sponsored by
             Amazon.com, Inc. or Shopify Inc. All product data and profit estimates are provided for informational
             purposes only and do not constitute financial advice.
           </p>

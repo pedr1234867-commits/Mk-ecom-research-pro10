@@ -865,13 +865,20 @@ export default function App() {
     <div className="min-h-screen bg-[#0B0F14] text-slate-100 flex flex-col lg:flex-row">
       {/* ==================== DESKTOP LEFT SIDEBAR (clean, no count pills) ==================== */}
       <aside className="hidden lg:flex lg:flex-col lg:w-[232px] lg:shrink-0 border-r border-[#1E293B] bg-[#0B0F14] px-3 py-4 sticky top-0 h-screen">
-        {/* Brand */}
-        <div className="flex items-center gap-2.5 px-2 pb-5">
-          <div className="w-8 h-8 rounded-lg bg-emerald-500/15 border border-emerald-500/30 flex items-center justify-center">
-            <TrendingUp className="w-4 h-4 text-emerald-400" strokeWidth={2.5} />
-          </div>
-          <div className="text-[13.5px] font-extrabold tracking-tight text-white whitespace-nowrap">
-            EcomResearch <span className="text-emerald-400">Pro</span>
+        {/* Brand: logo DP + name */}
+        <div className="flex items-center gap-2.5 px-1.5 pb-5">
+          <img
+            src="/logo-192.png"
+            alt="Mk EcomResearch Pro logo"
+            width={40}
+            height={40}
+            className="w-10 h-10 rounded-full object-cover ring-2 ring-emerald-500/40 shadow-lg shadow-emerald-500/10 shrink-0"
+          />
+          <div className="min-w-0">
+            <div className="text-[12px] font-extrabold tracking-tight text-white leading-tight whitespace-nowrap">
+              Mk <span className="text-white">EcomResearch</span>
+            </div>
+            <div className="text-[11px] font-extrabold tracking-wide text-emerald-400 leading-tight">Pro</div>
           </div>
         </div>
 
@@ -1019,11 +1026,15 @@ export default function App() {
           <div className="flex items-center gap-2 px-3 sm:px-4 py-2.5">
             {/* Brand (mobile / tablet) */}
             <div className="flex items-center gap-2 lg:hidden shrink-0">
-              <div className="w-8 h-8 rounded-lg bg-emerald-500/15 border border-emerald-500/30 flex items-center justify-center">
-                <TrendingUp className="w-4 h-4 text-emerald-400" strokeWidth={2.5} />
-              </div>
-              <span className="hidden sm:block text-[13px] font-extrabold text-white whitespace-nowrap">
-                EcomResearch <span className="text-emerald-400">Pro</span>
+              <img
+                src="/logo-192.png"
+                alt="Mk EcomResearch Pro logo"
+                width={32}
+                height={32}
+                className="w-8 h-8 rounded-full object-cover ring-2 ring-emerald-500/40 shrink-0"
+              />
+              <span className="hidden sm:block text-[12px] font-extrabold text-white whitespace-nowrap">
+                Mk EcomResearch <span className="text-emerald-400">Pro</span>
               </span>
             </div>
 
@@ -1585,14 +1596,14 @@ export default function App() {
                     )}
                   </div>
 
-                  {/* Helium 10 Xray-Style Niche KPI Summary Bar */}
+                  {/* Xray-style niche KPI summary bar */}
                   <XraySummaryBar
                     products={filteredSectionProducts}
                     currency={currency}
                     rates={rates}
                   />
 
-                  {/* Results Count + Helium 10 View Switcher (Cards vs Xray Table) */}
+                  {/* Results count + view switcher (cards vs Xray table) */}
                   <div className="flex items-center justify-between gap-2 flex-wrap text-xs text-slate-400 px-0.5">
                     <span>
                       Showing <strong className="text-white">{displayedProducts.length}</strong> of{' '}
@@ -1844,10 +1855,10 @@ export default function App() {
                           <Lock className="w-3 h-3" /> Pro Feature · $19/mo
                         </span>
                         <h2 className="text-xl sm:text-2xl font-extrabold text-white">
-                          Unlock Helium 10-Style Black Box Finder
+                          Unlock Mk EcomResearch Pro — Advanced Product Finder
                         </h2>
                         <p className="text-xs sm:text-sm text-slate-300 max-w-lg mx-auto leading-relaxed">
-                          Instantly filter all <strong className="text-white">{allCatalog.length} real Amazon &amp; Shopify products</strong> by Price Range, Minimum Winning Score (70+, 80+), Max Reviews (low competition), Minimum Monthly Revenue, and Category — plus unlimited Live ScraperAPI fetching and CSV/Excel Export.
+                          Instantly filter all <strong className="text-white">{Math.max(340, Math.floor(Math.max(curatedCatalogCount, serverTotals.total) / 10) * 10)}+ verified Amazon &amp; Shopify winning products</strong> by Price Range, Minimum Winning Score (70+, 80+), Max Reviews (low competition), Minimum Monthly Revenue, and Category — plus unlimited Live ScraperAPI fetching and CSV/Excel Export.
                         </p>
                       </div>
                       <div className="flex items-center justify-center gap-3 flex-wrap pt-1">

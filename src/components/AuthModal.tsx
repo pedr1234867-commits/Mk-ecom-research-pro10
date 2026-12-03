@@ -105,7 +105,7 @@ export const AuthModal: React.FC<Props> = ({
             </div>
             <div>
               <h2 className="text-sm font-extrabold text-white">
-                {mode === 'signup' ? 'Create Your Free Account' : 'Log In to EcomResearch Pro'}
+                {mode === 'signup' ? 'Create Your Free Account' : 'Log In to Mk EcomResearch Pro'}
               </h2>
               <p className="text-[11px] text-slate-400">
                 Save products to your personal account &amp; manage your plan

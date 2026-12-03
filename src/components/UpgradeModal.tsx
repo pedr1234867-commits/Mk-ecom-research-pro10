@@ -220,7 +220,7 @@ export const UpgradeModal: React.FC<Props> = ({
                   </li>
                   <li className="flex items-start gap-2 text-slate-500">
                     <Lock className="w-4 h-4 text-slate-600 shrink-0 mt-0.5" />
-                    <span>Helium 10-Style Black Box Finder &amp; CSV/Excel Export — Pro Only</span>
+                    <span>Advanced Product Finder &amp; CSV/Excel Export — Pro Only</span>
                   </li>
                 </ul>
               </div>
@@ -258,7 +258,7 @@ export const UpgradeModal: React.FC<Props> = ({
                     <span className="text-xs text-slate-400">/ month · cancel anytime</span>
                   </div>
                   <p className="text-xs text-slate-300 mt-1">
-                    Full Helium 10-grade Amazon FBA &amp; Shopify intelligence without limits.
+                    Full Mk EcomResearch Pro-grade Amazon FBA &amp; Shopify intelligence without limits.
                   </p>
                 </div>
 

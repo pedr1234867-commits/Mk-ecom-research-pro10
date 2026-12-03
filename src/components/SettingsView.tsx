@@ -22,6 +22,9 @@ import {
   XCircle,
   Ban,
   ChevronRight,
+  Gauge,
+  Table2,
+  Download,
 } from 'lucide-react';
 import { AuthUser, MetaResponse } from '../types';
 import { ProvenanceBadge } from './ProvenanceBadge';
@@ -102,6 +105,12 @@ export const SettingsView: React.FC<Props> = ({
   const [testResult, setTestResult] = useState<{ ok: boolean; msg: string } | null>(null);
   const [clearingCache, setClearingCache] = useState(false);
 
+  // Free cards limit control (owner-only) + one-click CSV export
+  const [freeCardsLimit, setFreeCardsLimit] = useState<number>(Number(meta?.security?.freeCardsLimit ?? 5));
+  const [savingFreeCards, setSavingFreeCards] = useState(false);
+  const [freeCardsMsg, setFreeCardsMsg] = useState<string | null>(null);
+  const [exportingCsv, setExportingCsv] = useState(false);
+
   // VIP Invite Codes (owner-only): friend / trial access without sharing the master password
   const [inviteLabel, setInviteLabel] = useState('');
   const [inviteDays, setInviteDays] = useState(30);
@@ -175,6 +184,99 @@ export const SettingsView: React.FC<Props> = ({
       });
       if (res.ok) {
         setInviteMsg(`${code} revoked — any friend using it is locked out immediately.`);
+        await loadInviteCodes();
+      }
+    } catch {
+      // ignore
+    }
+  };
+
+  const handleSaveFreeCardsLimit = async () => {
+    setSavingFreeCards(true);
+    setFreeCardsMsg(null);
+    try {
+      const res = await fetch('/api/admin/free-cards-limit', {
+        method: 'POST',
+        headers: adminHeaders(),
+        credentials: 'same-origin',
+        body: JSON.stringify({ limit: freeCardsLimit }),
+      });
+      const d = await res.json().catch(() => ({}) as any);
+      if (res.ok && d.updated) {
+        setFreeCardsMsg(`Saved — public visitors now see ${d.freeCardsLimit} free cards per platform.`);
+        await onSettingsSaved();
+      } else {
+        setFreeCardsMsg(d?.error || 'Could not save the limit.');
+      }
+    } catch {
+      setFreeCardsMsg('Network error — please try again.');
+    }
+    setSavingFreeCards(false);
+  };
+
+  const handleExportCsv = async () => {
+    setExportingCsv(true);
+    try {
+      const res = await fetch('/api/catalog?platform=all&includeLive=true', {
+        headers: adminHeaders(),
+        credentials: 'same-origin',
+      });
+      const data = await res.json().catch(() => null);
+      const items = Array.isArray(data?.items) ? data.items : [];
+      if (!items.length) {
+        setFreeCardsMsg('Nothing to export yet — catalogue is still loading.');
+        setExportingCsv(false);
+        return;
+      }
+      const header = [
+        'ID', 'Platform', 'Title', 'Brand', 'ASIN', 'Category',
+        'Selling Price', 'Supplier Cost', 'Net Profit', 'Margin %', 'ROI %',
+        'Monthly Sales', 'Winning Score', 'Risk Level', 'Saved At',
+      ];
+      const esc = (v: unknown) => {
+        const str = v == null ? '' : String(v);
+        return /[",\n]/.test(str) ? `"${str.replace(/"/g, '""')}"` : str;
+      };
+      const rows = items.map((p: any) => {
+        const price = p.financials?.inputs?.sellingPrice?.value ?? '';
+        const cost = p.financials?.inputs?.supplierCost?.value ?? '';
+        const profit = p.financials?.active?.netProfit?.value ?? '';
+        const margin =
+          typeof price === 'number' && price > 0 && typeof profit === 'number' ? ((profit / price) * 100).toFixed(1) : '';
+        return [
+          p.id, p.platform, p.title, p.brand, p.asin, p.financials?.categoryLabel || p.category,
+          price, cost, profit, margin, p.financials?.active?.roiPct?.value ?? '',
+          p.bsrDemand?.monthlyUnits?.value ?? '', p.winning?.winningScore ?? '',
+          p.authenticity?.level ?? '', new Date().toISOString(),
+        ].map(esc).join(',');
+      });
+      const csv = [header.join(','), ...rows].join('\n');
+      const blob = new Blob([`\uFEFF${csv}`], { type: 'text/csv;charset=utf-8;' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `mkecomresearchpro-products-${new Date().toISOString().slice(0, 10)}.csv`;
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      setTimeout(() => URL.revokeObjectURL(url), 4000);
+      setFreeCardsMsg(`Exported ${items.length} products to CSV.`);
+    } catch {
+      setFreeCardsMsg('CSV export failed — please try again.');
+    }
+    setExportingCsv(false);
+  };
+
+  const handleDeleteInvite = async (code: string) => {
+    try {
+      const res = await fetch('/api/admin/invite-codes/delete', {
+        method: 'POST',
+        headers: adminHeaders(),
+        credentials: 'same-origin',
+        body: JSON.stringify({ code }),
+      });
+      if (res.ok) {
+        setInviteMsg(`${code} deleted permanently.`);
         await loadInviteCodes();
       }
     } catch {
@@ -1218,6 +1320,14 @@ export const SettingsView: React.FC<Props> = ({
                           <Ban className="w-3 h-3" /> Revoke
                         </button>
                       )}
+                      <button
+                        type="button"
+                        onClick={() => void handleDeleteInvite(c.code)}
+                        title="Delete this code permanently"
+                        className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-slate-900 border border-slate-700 text-[10px] font-bold text-slate-300 hover:text-rose-300"
+                      >
+                        <Trash2 className="w-3 h-3" /> Delete
+                      </button>
                     </div>
                   </div>
                 );
@@ -1231,6 +1341,81 @@ export const SettingsView: React.FC<Props> = ({
             → <span className="text-slate-300">Invite Code</span>, pastes the code, and gets the full database on that
             device until it expires or you revoke it.
           </p>
+        </div>
+      )}
+
+      {/* 6. OWNER CONTROLS: Free Cards Limit + One-Click CSV Export */}
+      {isAdminUnlocked && (
+        <div className="rounded-2xl border border-sky-500/30 bg-slate-900/90 p-4 space-y-3">
+          <div className="flex items-center gap-2">
+            <div className="w-8 h-8 rounded-xl bg-sky-500/15 border border-sky-500/35 flex items-center justify-center">
+              <Gauge className="w-4 h-4 text-sky-400" />
+            </div>
+            <div>
+              <h3 className="text-sm font-bold text-white">Owner Controls</h3>
+              <p className="text-[11px] text-slate-400">
+                Public free-card limit &amp; one-click CSV export for owner / Pro accounts.
+              </p>
+            </div>
+          </div>
+
+          {/* Free cards limit */}
+          <div className="rounded-xl bg-slate-950/60 border border-slate-800 p-3 space-y-2">
+            <label className="text-[11px] font-semibold text-slate-200 flex items-center gap-1.5">
+              <Users className="w-3.5 h-3.5 text-sky-400" />
+              Free Cards Limit — how many cards public visitors see (per platform)
+            </label>
+            <div className="flex flex-wrap items-center gap-2">
+              <input
+                type="number"
+                min={1}
+                max={50}
+                value={freeCardsLimit}
+                onChange={(e) => setFreeCardsLimit(Math.max(1, Math.min(50, Number(e.target.value) || 1)))}
+                className="w-24 rounded-xl bg-slate-950 border border-slate-800 px-3 py-2 text-xs text-white focus:outline-none focus:border-sky-500"
+              />
+              <button
+                type="button"
+                onClick={() => void handleSaveFreeCardsLimit()}
+                disabled={savingFreeCards}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-sky-500 hover:bg-sky-400 disabled:opacity-50 text-slate-950 text-xs font-extrabold transition-colors"
+              >
+                {savingFreeCards ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Save className="w-3.5 h-3.5" />}
+                {savingFreeCards ? 'Saving…' : 'Save Limit'}
+              </button>
+              <span className="text-[10px] text-slate-500">
+                Default 5 · stored in Supabase · takes effect for everyone on next load
+              </span>
+            </div>
+          </div>
+
+          {/* One-click CSV export */}
+          <div className="rounded-xl bg-slate-950/60 border border-slate-800 p-3 flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <div className="text-[11px] font-semibold text-slate-200 flex items-center gap-1.5">
+                <Table2 className="w-3.5 h-3.5 text-emerald-400" />
+                Export full filtered catalogue to CSV
+              </div>
+              <div className="text-[10px] text-slate-500">
+                Owner &amp; Pro only — every product with price, cost, profit, margin, ROI &amp; risk level.
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={() => void handleExportCsv()}
+              disabled={exportingCsv}
+              className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-emerald-500 hover:bg-emerald-400 disabled:opacity-50 text-slate-950 text-xs font-extrabold transition-colors"
+            >
+              {exportingCsv ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Download className="w-3.5 h-3.5" />}
+              {exportingCsv ? 'Exporting…' : 'Export CSV (One Click)'}
+            </button>
+          </div>
+
+          {freeCardsMsg && (
+            <div className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-emerald-300">
+              <CheckCircle2 className="w-3.5 h-3.5" /> {freeCardsMsg}
+            </div>
+          )}
         </div>
       )}
     </div>

@@ -25,7 +25,7 @@ export class ErrorBoundary extends React.Component<Props, State> {
   }
 
   componentDidCatch(error: Error) {
-    console.error('[EcomResearch Pro ErrorBoundary]', error);
+    console.error('[Mk EcomResearch Pro ErrorBoundary]', error);
   }
 
   handleReset = () => {

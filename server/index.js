@@ -147,6 +147,14 @@ function inviteCodeStatus(code, now = Date.now()) {
   return 'active';
 }
 
+/** Effective free-card limit: owner-controlled DB setting → env var → 5 (clamped 1..50). */
+function getFreeCardsLimit(store) {
+  const stored = Number(store?.settings?.freeCardsLimit);
+  const fromEnv = Number(process.env.FREE_CARDS_LIMIT);
+  const value = Number.isFinite(stored) && stored > 0 ? stored : Number.isFinite(fromEnv) && fromEnv > 0 ? fromEnv : 5;
+  return Math.max(1, Math.min(50, Math.floor(value)));
+}
+
 function isProMember(req, user) {
   if (isAdminRequest(req)) return true;
   if (user && user.plan === 'pro') return true;
@@ -537,6 +545,27 @@ export function createApp() {
     res.json({ updated: true, user: sanitizeUser(updated) });
   });
 
+  // ==================== OWNER: FREE CARDS LIMIT ====================
+  app.get('/api/admin/free-cards-limit', (req, res) => {
+    if (!isAdminRequest(req)) return res.status(403).json({ error: 'Owner access required.' });
+    res.json({ freeCardsLimit: getFreeCardsLimit(readStore()) });
+  });
+
+  app.post('/api/admin/free-cards-limit', (req, res) => {
+    if (!isAdminRequest(req)) return res.status(403).json({ error: 'Owner access required.' });
+    const raw = Number(req.body?.limit);
+    if (!Number.isFinite(raw) || raw < 1 || raw > 50) {
+      return res.status(400).json({ error: 'Limit must be a number between 1 and 50.' });
+    }
+    const limit = Math.floor(raw);
+    const store = readStore();
+    store.settings = store.settings || {};
+    store.settings.freeCardsLimit = limit;
+    writeStore(store);
+    console.log(`[owner] free cards limit set to ${limit}`);
+    res.json({ updated: true, freeCardsLimit: limit });
+  });
+
   // ==================== OWNER: VIP INVITE CODES ====================
   app.get('/api/admin/invite-codes', (req, res) => {
     if (!isAdminRequest(req)) return res.status(403).json({ error: 'Owner access required.' });
@@ -675,7 +704,7 @@ export function createApp() {
     res.setHeader('Cache-Control', 'no-store');
     res.json({
       status: 'ok',
-      app: 'EcomResearch Pro',
+      app: 'Mk EcomResearch Pro',
       build: (process.env.VERCEL_GIT_COMMIT_SHA || 'local').slice(0, 7),
       timestamp: new Date().toISOString(),
       persistence: persistStatus(),
@@ -722,7 +751,7 @@ export function createApp() {
       seedCatalog: SEED_COUNTS,
       security: {
         ownerPasswordConfigured: ownerPasswordConfigured(),
-        freeCardsLimit: Math.max(1, Math.min(50, Number(process.env.FREE_CARDS_LIMIT || 5))),
+        freeCardsLimit: getFreeCardsLimit(readStore()),
         rateLimit: { apiPerMinute: 180, liveFetchPerMinute: 20, secretAttemptsPerMinute: 12 },
         serverKeysOnly: true,
       },
@@ -965,7 +994,7 @@ export function createApp() {
     // ==================== STRICT SERVER-SIDE 5-CARD FREE PAYWALL ====================
     // Locked visitors (no Pro plan, no Owner/VIP session, no BYOK key) receive ONLY the
     // first 5 products per platform. The rest never leave the server.
-    const FREE_CARDS_LIMIT = Math.max(1, Math.min(50, Number(process.env.FREE_CARDS_LIMIT || 5)));
+    const FREE_CARDS_LIMIT = getFreeCardsLimit(store);
     const isUnlocked =
       isProMember(req, authUser) || Boolean(String(req.headers['x-user-scraperapi-key'] || '').trim());
     let responseItems = items;
@@ -1592,7 +1621,7 @@ if (isMain) {
   const port = Number(process.env.PORT || 3001);
   const app = createApp();
   app.listen(port, '0.0.0.0', () => {
-    console.log(`EcomResearch Pro API server listening on http://0.0.0.0:${port}`);
+    console.log(`Mk EcomResearch Pro API server listening on http://0.0.0.0:${port}`);
     console.log(`[persist] backend: ${persistStatus().backend} (permanent: ${persistStatus().permanent})`);
   });
 }

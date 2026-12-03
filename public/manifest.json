@@ -1,17 +1,23 @@
 {
-  "name": "EcomResearch Pro — Amazon & Shopify Research",
-  "short_name": "EcomResearch",
+  "name": "Mk EcomResearch Pro \u2014 Amazon & Shopify Research",
+  "short_name": "Mk EcomResearch",
   "description": "Amazon FBA & Shopify Product Research, Profit/ROI/Break-Even Calculator, and Counterfeit Risk Detection",
   "start_url": "/",
   "display": "standalone",
-  "background_color": "#020617",
+  "background_color": "#0B0F14",
   "theme_color": "#0f172a",
   "orientation": "portrait-primary",
   "icons": [
     {
-      "src": "/icon.svg",
-      "sizes": "any",
-      "type": "image/svg+xml",
+      "src": "/logo-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/logo-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
       "purpose": "any maskable"
     }
   ]

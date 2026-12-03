@@ -184,7 +184,7 @@ export const BlackBoxFinderView: React.FC<Props> = ({
 
   return (
     <div className="space-y-4 pb-8 min-w-0 max-w-full">
-      {/* Header + Helium 10 Black Box Filter Engine */}
+      {/* Header + advanced product-finder filter engine */}
       <div
         className="rounded-2xl border border-sky-500/30 bg-slate-900/90 p-4 space-y-4 shadow-sm"
       >

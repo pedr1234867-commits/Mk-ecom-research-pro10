@@ -12,7 +12,7 @@ if ('serviceWorker' in navigator) {
 
 ReactDOM.createRoot(document.getElementById('root')!).render(
   <React.StrictMode>
-    <ErrorBoundary sectionName="EcomResearch Pro">
+    <ErrorBoundary sectionName="Mk EcomResearch Pro">
       <App />
     </ErrorBoundary>
   </React.StrictMode>
