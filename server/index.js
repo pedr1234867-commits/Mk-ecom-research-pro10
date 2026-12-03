@@ -1034,8 +1034,8 @@ export function createApp() {
     // claim an Amazon BSR — their seed rank is unverified, so it is dropped (honest, not fake).
     const realByAsin = new Map(
       getAllCachedAsinRecords()
-        .filter((r) => r.data?.asin)
-        .map((r) => [String(r.data.asin).toUpperCase(), r.data])
+        .map((r) => [String(r.data?.asin || r.asin || '').toUpperCase(), { ...r.data, asin: r.data?.asin || r.asin }])
+        .filter(([k]) => k.length >= 10)
     );
     for (const [id, item] of Array.from(map.entries())) {
       if (item.platform !== 'amazon' || !item.asin) continue;
@@ -1485,6 +1485,7 @@ export function createApp() {
         ...cachedCard,
         ...(freshUsable ? fresh : {}),
         id: productId || cachedCard.id || `live-amz-${extracted}`,
+        asin: extracted,
         title: df.title || (freshUsable && fresh.title) || cachedCard.title,
         bsr: df.bsr ?? (freshUsable ? fresh.bsr : null) ?? cachedCard.bsr ?? null,
         bsrCategory: df.bsrCategory || (freshUsable ? fresh.bsrCategory : null) || cachedCard.bsrCategory || null,
@@ -1658,6 +1659,7 @@ export function createApp() {
         ...cachedCard,
         ...(freshUsable ? fresh : {}),
         id: String(req.query.productId || cachedCard.id || `live-amz-${asin}`),
+        asin,
         title: df.title || (freshUsable && fresh.title) || cachedCard.title,
         bsr: df.bsr ?? (freshUsable ? fresh.bsr : null) ?? cachedCard.bsr ?? null,
         bsrCategory: df.bsrCategory || (freshUsable ? fresh.bsrCategory : null) || cachedCard.bsrCategory || null,
