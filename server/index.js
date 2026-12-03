@@ -30,7 +30,7 @@ import { REFERENCE_CATALOG } from '../api/_data/catalog.js';
 import { SEED_PRODUCTS, SEED_COUNTS } from '../api/_data/seedCatalog.js';
 import { verifyOwnerPassword, ownerPasswordConfigured, getServerScraperKeys, envProviderKeysPresent } from './security.js';
 import { createRateLimiter, startRateLimitJanitor } from './rateLimit.js';
-import { flushNow, persistStatus, waitForPendingWrites } from './persist.js';
+import { flushNow, persistStatus, waitForPendingWrites, loadRemoteStore, saveRemoteStore } from './persist.js';
 import {
   readStore,
   writeStore,
@@ -1619,6 +1619,34 @@ export function createApp() {
     } catch (err) {
       res.status(400).json({ error: err.message || 'Failed to fetch real Amazon ASIN data' });
     }
+  });
+
+  // GET /api/diagnostics/persist — PROVE whether real /dp writes reach Supabase (admin only).
+  app.get('/api/diagnostics/persist', async (req, res) => {
+    if (!isAdminRequest(req)) return res.status(403).json({ error: 'Owner PIN required.' });
+    const token = `probe-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+    const out = { backend: persistStatus().backend, token, steps: {} };
+    try {
+      const store = readStore();
+      const before = Object.keys(store.asinCache || {}).length;
+      store.__persistProbe = { token, at: new Date().toISOString() };
+      writeStore(store);
+      out.steps.writeStore = true;
+      // 1) debounced path (what the routes used to rely on)
+      await waitForPendingWrites();
+      out.steps.flush = true;
+      // 2) direct save, bypassing the queue entirely
+      out.steps.directSave = await saveRemoteStore(store);
+      // 3) read it back from the remote database
+      const loaded = await loadRemoteStore();
+      out.probeFound = loaded?.__persistProbe?.token === token;
+      out.remoteAsinCacheCount = Object.keys(loaded?.asinCache || {}).length;
+      out.localAsinCacheCount = before;
+      out.remoteHasStore = Boolean(loaded);
+    } catch (err) {
+      out.error = err?.message || 'probe failed';
+    }
+    res.json(out);
   });
 
   // GET /api/amazon/bsr?asin=B000809QN4 — the same real /dp fetch, shaped for direct curl tests.
