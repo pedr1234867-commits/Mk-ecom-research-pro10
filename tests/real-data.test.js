@@ -201,3 +201,22 @@ test('CARD UI: exactly ONE "Fetch Real BSR" control per card (no duplicate link)
   const occurrences = (card.match(/Fetch Real BSR →/g) || []).length;
   assert.equal(occurrences, 1, `expected exactly one Fetch Real BSR control, found ${occurrences}`);
 });
+
+test('BSR PARSER: every real Amazon rank layout works, and a "#1 Best Seller" badge is NOT a rank', () => {
+  const wrap = (inner) => `<html><body>${inner}</body></html>`;
+  const cases = [
+    ['Best Sellers Rank: #56,691 in Home &amp; Kitchen (See Top 100 in Home &amp; Kitchen)', 56691, 'Home & Kitchen'],
+    ['<span class="a-list-item">Best Sellers Rank: #27 in Pet Supplies</span>', 27, 'Pet Supplies'],
+    ['Best Sellers Rank: </span><span>1,204 in Beauty &amp; Personal Care', 1204, 'Beauty & Personal Care'],
+    ['<a href="/gp/bestsellers/home-garden/1">#8,410 in Home &amp; Kitchen</a>', 8410, 'Home & Kitchen'],
+  ];
+  for (const [html, bsr, cat] of cases) {
+    const p = parseAmazonHtmlFields(wrap(html));
+    assert.equal(p.bsr, bsr, `failed layout: ${html}`);
+    assert.equal(p.bsrCategory, cat);
+  }
+  const badge = parseAmazonHtmlFields(wrap('<span>#1 Best Seller in Kitchen Utensils</span>'));
+  assert.equal(badge.bsr, null, 'a Best Seller badge is not a Best Sellers Rank');
+  const empty = parseAmazonHtmlFields(wrap('<div>Free delivery on this item</div>'));
+  assert.equal(empty.bsr, null);
+});

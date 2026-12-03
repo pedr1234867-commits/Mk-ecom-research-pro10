@@ -634,14 +634,37 @@ export function parseAmazonHtmlFields(rawHtml) {
     if (!Number.isNaN(v) && v > 0) out.price = v;
   }
 
-  const rankMatch =
-    html.match(/#([\d,]{1,12})\s+in\s+([A-Za-z][A-Za-z &,'’\-]{2,60})/i) ||
-    html.match(/Best Sellers Rank[\s\S]{0,400}?#([\d,]{1,12})\s+in\s+([A-Za-z][A-Za-z &,'’\-]{2,60})/i);
-  if (rankMatch) {
-    const n = Number(String(rankMatch[1]).replace(/,/g, ''));
+  // ---- BEST SELLERS RANK ----------------------------------------------------------------
+  // Amazon renders the rank in several layouts (details table, detail bullets, zg_bs links).
+  // Strip tags to plain text first, then try each real layout — and never guess a number.
+  const text = html
+    .replace(/<script[\s\S]*?<\/script>/gi, ' ')
+    .replace(/<style[\s\S]*?<\/style>/gi, ' ')
+    .replace(/<[^>]+>/g, ' ')
+    .replace(/&nbsp;|&#160;/g, ' ')
+    .replace(/\s+/g, ' ');
+  const CAT = "[A-Za-z][A-Za-z &,'’\-]{2,60}";
+  const rankPatterns = [
+    // "Best Sellers Rank: #1,234 in Beauty & Personal Care (See Top 100 ...)"
+    new RegExp(`Best Sellers Rank:?\\s*#([\\d,]{1,12})\\s+in\\s+(${CAT})`, 'i'),
+    // same, but Amazon sometimes drops the "#" (e.g. rank inside a nested <span>)
+    new RegExp(`Best Sellers Rank:?\\s*([\\d,]{1,12})\\s+in\\s+(${CAT})`, 'i'),
+    // bullet without the label: "#1,234 in Beauty & Personal Care (See Top 100 in ...)"
+    new RegExp(`#([\\d,]{1,12})\\s+in\\s+(${CAT})\\s*\\(See Top 100`, 'i'),
+    // last resort — any "#N in Category" that is NOT a "Best Seller" badge
+    new RegExp(`#([\\d,]{1,12})\\s+in\\s+(${CAT})`, 'i'),
+  ];
+  for (const re of rankPatterns) {
+    const m = text.match(re) || html.match(re);
+    if (!m) continue;
+    const before = text.slice(Math.max(0, (m.index || 0) - 24), m.index || 0);
+    if (/Best Sellers?$|Best Seller$/i.test(before.trim())) continue; // "#1 Best Seller" badge ≠ BSR
+    if (/bought in past|Customers say/i.test(before)) continue;
+    const n = Number(String(m[1]).replace(/,/g, ''));
     if (Number.isFinite(n) && n > 0) {
       out.bsr = n;
-      out.bsrCategory = String(rankMatch[2]).replace(/\s+/g, ' ').trim().slice(0, 60);
+      out.bsrCategory = String(m[2]).replace(/\s+/g, ' ').replace(/[\s,(.-]+$/, '').trim().slice(0, 60);
+      break;
     }
   }
 
