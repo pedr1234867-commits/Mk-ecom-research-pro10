@@ -51,6 +51,14 @@ interface Props {
   onSave: (p: EnrichedProduct) => Promise<void>;
   onToggleCompare: (p: EnrichedProduct) => Promise<void>;
   onProductUpdated: (p: EnrichedProduct) => void;
+  /** Called after a REAL /dp fetch so every card in the app gets the same BSR & sales. */
+  onRealDataFetched?: (payload: {
+    productId?: string | null;
+    asin?: string | null;
+    product?: EnrichedProduct | null;
+    verified?: Record<string, any> | null;
+    provider?: string | null;
+  }) => void;
 }
 
 export const AnalyzerView: React.FC<Props> = ({
@@ -60,6 +68,7 @@ export const AnalyzerView: React.FC<Props> = ({
   onSave,
   onToggleCompare,
   onProductUpdated,
+  onRealDataFetched,
 }) => {
   const [draft, setDraft] = useState<EnrichedProduct>(product);
   const [imgError, setImgError] = useState(false);
@@ -87,7 +96,7 @@ export const AnalyzerView: React.FC<Props> = ({
       const res = await fetch('/api/amazon/product-details', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', ...requestHeaders() },
-        body: JSON.stringify({ asin: draft.asin, persist: true }),
+        body: JSON.stringify({ asin: draft.asin, productId: draft.id, persist: true }),
       });
       const data = await res.json();
       if (!res.ok || !data.product) {
@@ -98,6 +107,15 @@ export const AnalyzerView: React.FC<Props> = ({
       }
       setDraft(data.product);
       onProductUpdated(data.product);
+      // Push the real BSR & monthly sales into the global products state so the outer
+      // product cards update instantly (✓ BSR #N • X/mo) without a reload.
+      onRealDataFetched?.({
+        productId: draft.id,
+        asin: data.asin || draft.asin,
+        product: data.product,
+        verified: data.verified || null,
+        provider: data.provider || null,
+      });
       const v = data.verified || {};
       setDpNotice(
         v.bsr

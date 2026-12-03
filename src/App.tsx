@@ -623,6 +623,92 @@ export default function App() {
 
   /** Fetch the REAL Amazon product page (/dp/ASIN) — true BSR, category, seller/FBA, ratings.
    *  Nothing is guessed: if Amazon returns no rank, the card keeps showing "No real BSR yet". */
+  /**
+   * ONE GLOBAL SYNC PATH. Whenever real /dp data arrives — from an outer card OR from inside the
+   * Calculator — every view reads from this: the whole catalogue state, the open product, saved &
+   * compare lists, plus the device cache. The outer card therefore switches from
+   * "No real BSR yet" to "✓ BSR #N • X/mo" immediately, with no reload.
+   */
+  const applyFetchedRealData = React.useCallback(
+    (payload: {
+      productId?: string | null;
+      asin?: string | null;
+      product?: EnrichedProduct | null;
+      verified?: {
+        bsr?: number | null;
+        bsrSource?: string | null;
+        monthlyUnits?: number | null;
+        sellerName?: string | null;
+        rating?: number | null;
+        ratingsTotal?: number | null;
+        sellingPrice?: number | null;
+        isFba?: boolean | null;
+      } | null;
+      provider?: string | null;
+    }) => {
+      const { productId, asin, product, verified, provider } = payload || {};
+      const key = String(asin || product?.asin || '').toUpperCase();
+
+      if (key && verified) {
+        saveLocalRealData({
+          asin: key,
+          bsr: verified.bsr ?? null,
+          monthlyUnits: verified.monthlyUnits ?? null,
+          seller: verified.sellerName ?? null,
+          rating: verified.rating ?? null,
+          ratingsTotal: verified.ratingsTotal ?? null,
+          price: verified.sellingPrice ?? null,
+          source: provider || 'Amazon /dp page',
+        });
+      }
+
+      const patch = (p: EnrichedProduct): EnrichedProduct => {
+        const matches = (productId && p.id === productId) || (key && String(p.asin || '').toUpperCase() === key);
+        if (!matches) return p;
+        if (product?.bsrDemand) return { ...p, ...product, id: p.id }; // full enriched product wins
+        if (!verified || verified.bsr == null) return p;
+        const units = verified.monthlyUnits ?? null;
+        return {
+          ...p,
+          bsr: verified.bsr,
+          bsrVerifiedFromDp: true,
+          sellerName: verified.sellerName ?? p.sellerName ?? null,
+          isFba: verified.isFba ?? p.isFba ?? null,
+          bsrDemand: {
+            ...(p.bsrDemand || ({} as EnrichedProduct['bsrDemand'])),
+            bsr: {
+              value: verified.bsr,
+              status: 'verified',
+              source: verified.bsrSource || `Amazon /dp page${provider ? ` · ${provider}` : ''}`,
+            },
+            monthlyUnits: {
+              value: units,
+              status: units != null ? 'estimated' : 'missing',
+              source: units != null ? `Real Amazon BSR #${Number(verified.bsr).toLocaleString()} → monthly units` : 'BSR found, sales pending',
+            },
+            dailyUnits: {
+              value: units != null ? units / 30 : null,
+              status: 'estimated',
+              source: 'Derived from the real Amazon BSR',
+            },
+            yearlyUnits: {
+              value: units != null ? units * 12 : null,
+              status: 'estimated',
+              source: 'Derived from the real Amazon BSR',
+            },
+            demandTier: p.bsrDemand?.demandTier || 'REAL /dp VERIFIED',
+          } as EnrichedProduct['bsrDemand'],
+        };
+      };
+
+      setAllCatalog((items) => items.map(patch));
+      setSavedItems((items) => items.map(patch));
+      setCompareItems((items) => items.map(patch));
+      setActiveProduct((cur) => (cur ? patch(cur) : cur));
+    },
+    []
+  );
+
   const handleFetchAsinData = async (p: EnrichedProduct) => {
     if (asinFetchingIds.includes(p.id)) return;
     setAsinFetchingIds((ids) => [...ids, p.id]);
@@ -670,24 +756,14 @@ export default function App() {
         return;
       }
       clearTimeout(timer);
-      // Optimistic in-place update: the card shows the REAL freshly-fetched numbers immediately,
-      // even before the catalogue refetch lands.
-      if (data.verified) {
-        saveLocalRealData({
-          asin: data.asin || p.asin || '',
-          bsr: data.verified.bsr ?? null,
-          monthlyUnits: data.verified.monthlyUnits ?? null,
-          seller: data.verified.sellerName ?? null,
-          rating: data.verified.rating ?? null,
-          ratingsTotal: data.verified.ratingsTotal ?? null,
-          price: data.verified.sellingPrice ?? null,
-          source: data.provider || 'Amazon /dp page',
-        });
-      }
-      if (data.product?.id) {
-        const updated = data.product as EnrichedProduct;
-        setAllCatalog((items) => items.map((it) => (it.id === updated.id ? { ...it, ...updated } : it)));
-      }
+      // GLOBAL SYNC: patch every view + the device cache from the REAL response.
+      applyFetchedRealData({
+        productId: p.id,
+        asin: data.asin || p.asin || null,
+        product: (data.product as EnrichedProduct) || null,
+        verified: data.verified || null,
+        provider: data.provider || null,
+      });
       await refreshAll();
       const v = data.verified || {};
       if (v.bsr == null) {
@@ -1036,7 +1112,9 @@ export default function App() {
   const hiddenByFreePlanCount = isPro
     ? 0
     : Math.max(lockedCatalogCount, Math.max(0, filteredSectionProducts.length - freeLimitedProducts.length));
-  const displayedProducts = freeLimitedProducts.slice(0, visibleCount);
+  // Every card also reads the device cache of verified /dp results, so a BSR fetched anywhere
+  // (outer card OR the Calculator) shows up on every card for that ASIN.
+  const displayedProducts = freeLimitedProducts.slice(0, visibleCount).map((p) => applyLocalRealData(p));
 
   const desktopNav: Array<{
     id: Tab;
@@ -2285,7 +2363,11 @@ export default function App() {
                     currency={currency}
                     onSave={handleSaveProduct}
                     onToggleCompare={handleToggleCompare}
-                    onProductUpdated={(updated) => setActiveProduct(updated)}
+                    onProductUpdated={(updated) => {
+                      setActiveProduct(updated);
+                      setAllCatalog((items) => items.map((it) => (it.id === updated.id ? { ...it, ...updated, id: it.id } : it)));
+                    }}
+                    onRealDataFetched={applyFetchedRealData}
                   />
                 </ErrorBoundary>
               )}

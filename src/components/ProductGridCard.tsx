@@ -275,9 +275,16 @@ export const ProductGridCard: React.FC<Props> = ({
             ) : (
               <button
                 type="button"
-                onClick={() => onFetchAsinData?.(product)}
+                onClick={(e) => {
+                  e.preventDefault();
+                  e.stopPropagation();
+                  onFetchAsinData?.(product);
+                }}
+                onPointerDown={(e) => e.stopPropagation()}
+                onMouseDown={(e) => e.stopPropagation()}
                 disabled={asinFetching}
-                className="inline-flex items-center gap-1 text-[10.5px] font-bold text-emerald-300 hover:text-emerald-200 underline decoration-dotted underline-offset-2 disabled:opacity-60"
+                aria-label={`Fetch real Amazon BSR for ${product.title}`}
+                className="relative z-20 pointer-events-auto cursor-pointer inline-flex items-center gap-1 text-[10.5px] font-bold text-emerald-300 hover:text-emerald-200 underline decoration-dotted underline-offset-2 disabled:opacity-60 disabled:cursor-wait"
                 title="Fetches the real Amazon /dp page for its true BSR, seller, FBA & ratings — saved permanently"
               >
                 {asinFetching ? <Loader2 className="w-3 h-3 animate-spin" /> : <Download className="w-3 h-3" />}
@@ -346,9 +353,21 @@ export const ProductGridCard: React.FC<Props> = ({
                 {monthlyUnits != null ? <span className="text-emerald-200/80">• {Math.round(monthlyUnits).toLocaleString()}/mo</span> : null}
               </span>
             ) : (
-              <span className="inline-flex items-center gap-1 rounded-md border border-slate-700/70 bg-[#0E141B] px-1.5 py-0.5 text-[9.5px] font-semibold text-slate-400">
-                <Info className="w-2.5 h-2.5" /> No real BSR yet
-              </span>
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.preventDefault();
+                  e.stopPropagation();
+                  onFetchAsinData?.(product);
+                }}
+                onPointerDown={(e) => e.stopPropagation()}
+                disabled={asinFetching}
+                className="relative z-20 pointer-events-auto cursor-pointer inline-flex items-center gap-1 rounded-md border border-slate-700/70 bg-[#0E141B] hover:border-emerald-500/40 hover:text-emerald-300 px-1.5 py-0.5 text-[9.5px] font-semibold text-slate-400 transition-colors disabled:cursor-wait"
+                title="Click to fetch the real Amazon /dp page (BSR, seller, FBA, ratings)"
+              >
+                {asinFetching ? <Loader2 className="w-2.5 h-2.5 animate-spin" /> : <Info className="w-2.5 h-2.5" />}
+                {asinFetching ? 'Fetching…' : 'No real BSR yet'}
+              </button>
             )}
             {product.isFba === true && (
               <span className="rounded-md border border-sky-500/25 bg-sky-500/10 px-1.5 py-0.5 text-[9.5px] font-bold text-sky-300">

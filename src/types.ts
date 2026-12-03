@@ -197,6 +197,8 @@ export interface EnrichedProduct {
   bsrSource?: string | null;
   /** Which fields this product's real /dp page actually returned. */
   verifiedFields?: string[];
+  /** True when bsr came from a real Amazon /dp page fetch (never a seeded placeholder). */
+  bsrVerifiedFromDp?: boolean;
   dpVerifiedAt?: string | null;
   url?: string;
   imageUrl?: string;

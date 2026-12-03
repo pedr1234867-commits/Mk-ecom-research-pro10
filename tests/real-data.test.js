@@ -255,3 +255,25 @@ test('DEVICE CACHE: a verified /dp result keeps showing after reload even if the
   const app = readFileSync(new URL('../src/App.tsx', import.meta.url), 'utf8');
   assert.ok(/applyLocalRealData\(p\)/.test(app), 'catalogue must apply the device cache on load');
 });
+
+test('OUTER CARD: the fetch control is a real <button type="button"> that stops propagation', () => {
+  const card = readFileSync(new URL('../src/components/ProductGridCard.tsx', import.meta.url), 'utf8');
+  const block = card.slice(card.indexOf('Fetch Real BSR →') - 1200, card.indexOf('Fetch Real BSR →') + 40);
+  assert.ok(/type="button"/.test(block), 'must be an explicit button');
+  assert.ok(/e\.stopPropagation\(\)/.test(block), 'must not bubble into the card click');
+  assert.ok(/onFetchAsinData\?\.\(product\)/.test(block), 'must call the shared fetch handler');
+});
+
+test('GLOBAL SYNC: a Calculator fetch also updates the outer cards (single shared patch path)', () => {
+  const app = readFileSync(new URL('../src/App.tsx', import.meta.url), 'utf8');
+  assert.ok(/const applyFetchedRealData = /.test(app), 'App must expose one global sync function');
+  const fn = app.slice(app.indexOf('const applyFetchedRealData = '), app.indexOf('const handleFetchAsinData'));
+  for (const setter of ['setAllCatalog', 'setSavedItems', 'setCompareItems', 'setActiveProduct']) {
+    assert.ok(fn.includes(setter), `global sync must patch ${setter}`);
+  }
+  assert.ok(/saveLocalRealData\(/.test(fn), 'global sync must persist to the device cache');
+  const analyzer = readFileSync(new URL('../src/components/AnalyzerView.tsx', import.meta.url), 'utf8');
+  assert.ok(/onRealDataFetched\?\.\(/.test(analyzer), 'AnalyzerView must report its fetch to the global sync');
+  assert.ok(/productId: draft\.id/.test(analyzer), 'AnalyzerView must send the catalogue id');
+  assert.ok(/onRealDataFetched=\{applyFetchedRealData\}/.test(app), 'App must pass the sync fn to AnalyzerView');
+});
