@@ -1378,6 +1378,7 @@ export function createApp() {
           error:
             'Amazon did not return a real product page for this ASIN right now. Nothing was invented — try again later or add your own free ScraperAPI key.',
           reason: fresh?.fetchNotice || 'No real product page could be fetched.',
+          attempts: fresh?.scrapeAttempts || [],
           provider: fresh?.fetchedVia || null,
           diagnosticsUrl: '/api/diagnostics/scraper-key',
         });
@@ -1432,6 +1433,7 @@ export function createApp() {
         savedToDatabase: Boolean(persist),
         hasRealBsr: verified.bsr !== null,
         provider: merged.fetchedVia || 'Amazon /dp page',
+        attempts: merged.scrapeAttempts || [],
         note:
           merged.fetchedVia && /Bot Protection/i.test(String(merged.fetchedVia))
             ? 'Amazon blocked the automated page fetch, so no BSR/seller could be read — nothing was invented. Check /api/diagnostics/scraper-key, or enter the real supplier cost manually.'

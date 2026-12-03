@@ -696,6 +696,8 @@ export async function fetchLiveProductFromUrl(rawInput, apiKeys = {}, options = 
   if (asin || /amazon\./i.test(input)) {
     const productUrl = asin ? `https://www.amazon.com/dp/${asin}` : input;
 
+    const scrapeAttempts = [];
+
     // A0: Check the persistent database cache FIRST (0 free API credits spent!) —
     // but skip it for an explicit "Fetch real data" click, and never serve an empty record.
     if (asin && !ignoreCache) {
@@ -777,6 +779,7 @@ export async function fetchLiveProductFromUrl(rawInput, apiKeys = {}, options = 
       try {
         const controller = new AbortController();
         const timer = setTimeout(() => controller.abort(), 22000);
+        const t0 = Date.now();
         const res = await fetch(
           `https://api.scraperapi.com/structured/amazon/product?api_key=${encodeURIComponent(
             key
@@ -784,6 +787,7 @@ export async function fetchLiveProductFromUrl(rawInput, apiKeys = {}, options = 
           { signal: controller.signal }
         );
         clearTimeout(timer);
+        scrapeAttempts.push({ label, endpoint: 'structured/amazon/product', status: res.status, ms: Date.now() - t0 });
         if (res.ok) {
           const p = await res.json();
           if (p && p.name) {
@@ -1002,6 +1006,7 @@ export async function fetchLiveProductFromUrl(rawInput, apiKeys = {}, options = 
       try {
         const controller = new AbortController();
         const timer = setTimeout(() => controller.abort(), 45000);
+        const t0 = Date.now();
         const res = await fetch(
           `https://api.scraperapi.com/?api_key=${encodeURIComponent(
             key
@@ -1009,6 +1014,14 @@ export async function fetchLiveProductFromUrl(rawInput, apiKeys = {}, options = 
           { signal: controller.signal }
         );
         clearTimeout(timer);
+        const htmlLen = res.ok ? (await res.clone().text()).length : 0;
+        scrapeAttempts.push({
+          label,
+          endpoint: 'raw /dp HTML',
+          status: res.status,
+          ms: Date.now() - t0,
+          bytes: htmlLen,
+        });
         if (!res.ok) continue;
         const html = await res.text();
         if (!html || html.length < 500) continue;
@@ -1143,6 +1156,7 @@ export async function fetchLiveProductFromUrl(rawInput, apiKeys = {}, options = 
     // retried next time instead of poisoning the database with an empty record.
 
     return {
+      scrapeAttempts,
       fetchedVia: scrapedTitle ? 'Amazon Public Page Parse' : 'Amazon ASIN Detected (Bot Protection Active)',
       platform: 'amazon',
       asin: asin || '',
