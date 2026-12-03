@@ -683,6 +683,75 @@ function cachedAsinHasRealData(cached) {
   return hasBsr || hasPrice || hasRatings || hasSeller || hasTitle;
 }
 
+/**
+ * FAST DIRECT /dp FETCH — the exact request the "Fetch Real BSR" button needs.
+ *   GET https://api.scraperapi.com/?api_key=KEY&url=https://www.amazon.com/dp/ASIN&country_code=us&autoparse=false
+ * Hard 8-second AbortController so a Vercel serverless function can NEVER hang on it, then the
+ * REAL Amazon HTML is parsed for Best Sellers Rank (details table + bullets), price, seller & ratings.
+ */
+export async function fetchAmazonDpDirect(asin, apiKeys = {}, { timeoutMs = 8000 } = {}) {
+  const key = extractAsin(String(asin || ''));
+  if (!key) return { ok: false, asin: null, status: 0, ms: 0, bytes: 0, blocked: false, fields: parseAmazonHtmlFields(''), label: null, tier: 'none' };
+
+  const ordered = getOrderedScraperKeys(apiKeys);
+  const pick = ordered[0] || null;
+  if (!pick) {
+    return { ok: false, asin: key, status: 0, ms: 0, bytes: 0, blocked: false, label: null, tier: 'no-key', fields: parseAmazonHtmlFields('') };
+  }
+
+  const productUrl = `https://www.amazon.com/dp/${key}?th=1&psc=1`;
+  const url = `https://api.scraperapi.com/?api_key=${encodeURIComponent(pick.key)}&url=${encodeURIComponent(
+    productUrl
+  )}&country_code=us&autoparse=false`;
+
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), Math.max(1000, Number(timeoutMs) || 8000));
+  const t0 = Date.now();
+  try {
+    const res = await fetch(url, { signal: controller.signal, headers: { Accept: 'text/html' } });
+    clearTimeout(timer);
+    const ms = Date.now() - t0;
+    if (!res.ok) {
+      return { ok: false, asin: key, status: res.status, ms, bytes: 0, blocked: false, label: pick.label, tier: 'http-error', fields: parseAmazonHtmlFields('') };
+    }
+    const html = await res.text();
+    const fields = parseAmazonHtmlFields(html);
+    const blocked =
+      !fields.title &&
+      (/Enter the characters you see below/i.test(html) ||
+        /api-services-support@amazon\.com/i.test(html) ||
+        /Robot Check/i.test(html));
+    return {
+      ok: true,
+      asin: key,
+      status: res.status,
+      ms,
+      bytes: html.length,
+      blocked,
+      label: pick.label,
+      tier: 'direct',
+      fields,
+    };
+  } catch (err) {
+    clearTimeout(timer);
+    const ms = Date.now() - t0;
+    const aborted = err?.name === 'AbortError';
+    return {
+      ok: false,
+      asin: key,
+      status: 0,
+      ms,
+      bytes: 0,
+      blocked: false,
+      timedOut: aborted,
+      label: pick.label,
+      tier: aborted ? 'timeout' : 'error',
+      error: aborted ? `Direct /dp request aborted after ${timeoutMs}ms` : err?.message || 'direct fetch failed',
+      fields: parseAmazonHtmlFields(''),
+    };
+  }
+}
+
 export async function fetchLiveProductFromUrl(rawInput, apiKeys = {}, options = {}) {
   const { ignoreCache = false } = options;
   const input = String(rawInput || '').trim();

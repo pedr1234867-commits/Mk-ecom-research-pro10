@@ -2,7 +2,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { calculateFinancials } from '../server/engines/feeEngine.js';
 import { estimateBsrDemand, estimateShopifyDemand } from '../server/engines/bsrEngine.js';
-import { fetchLiveProductFromUrl, parseAmazonHtmlFields } from '../server/engines/supplierEngine.js';
+import { fetchLiveProductFromUrl, fetchAmazonDpDirect, parseAmazonHtmlFields } from '../server/engines/supplierEngine.js';
+import { readFileSync } from 'node:fs';
 
 /**
  * STRICT ZERO-FAKE-DATA RULES
@@ -180,4 +181,23 @@ test('SHOPIFY vs AMAZON: Amazon stays strict (no BSR = no sales), Shopify never 
   const shopify = estimateShopifyDemand({ category: 'home_kitchen', sellingPrice: 25 });
   assert.notEqual(shopify.monthlyUnits.value, null);
   assert.equal(shopify.bsr.value, null);
+});
+
+test('DIRECT /dp FETCH: 8s AbortController cap, honest failure — never hangs on Vercel', async () => {
+  const started = Date.now();
+  const noKey = await fetchAmazonDpDirect('B000809QN4', {});
+  assert.equal(noKey.tier, 'no-key');
+  assert.equal(noKey.fields.bsr, null);
+
+  const badKey = await fetchAmazonDpDirect('B000809QN4', { scraperApiKey: 'FAKEKEY123' });
+  assert.equal(badKey.ok, false);
+  assert.equal(badKey.status, 401);
+  assert.equal(badKey.fields.bsr, null, 'a failed fetch must never invent a BSR');
+  assert.ok(Date.now() - started < 15000, 'direct fetch must fail fast, not hang');
+});
+
+test('CARD UI: exactly ONE "Fetch Real BSR" control per card (no duplicate link)', () => {
+  const card = readFileSync(new URL('../src/components/ProductGridCard.tsx', import.meta.url), 'utf8');
+  const occurrences = (card.match(/Fetch Real BSR →/g) || []).length;
+  assert.equal(occurrences, 1, `expected exactly one Fetch Real BSR control, found ${occurrences}`);
 });

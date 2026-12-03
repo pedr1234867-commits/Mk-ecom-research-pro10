@@ -342,20 +342,9 @@ export const ProductGridCard: React.FC<Props> = ({
                 <Check className="w-2.5 h-2.5" /> BSR #{Number(realBsr).toLocaleString()}
               </span>
             ) : (
-              <button
-                type="button"
-                onClick={() => onFetchAsinData?.(product)}
-                disabled={asinFetching}
-                className="inline-flex items-center gap-1 rounded-md border border-emerald-500/30 bg-emerald-500/10 px-1.5 py-0.5 text-[9.5px] font-extrabold text-emerald-300 hover:bg-emerald-500/20 hover:text-emerald-200 transition-colors disabled:opacity-60"
-                title={
-                  product.asin
-                    ? `Fetch the real Amazon /dp/${product.asin} page for true BSR & sales — saved permanently`
-                    : 'Resolve this product on Amazon, then fetch its real /dp BSR & sales'
-                }
-              >
-                {asinFetching ? <Loader2 className="w-2.5 h-2.5 animate-spin" /> : <Download className="w-2.5 h-2.5" />}
-                {asinFetching ? 'Fetching real data…' : 'Fetch Real BSR →'}
-              </button>
+              <span className="inline-flex items-center gap-1 rounded-md border border-slate-700/70 bg-[#0E141B] px-1.5 py-0.5 text-[9.5px] font-semibold text-slate-400">
+                <Info className="w-2.5 h-2.5" /> No real BSR yet
+              </span>
             )}
             {product.isFba === true && (
               <span className="rounded-md border border-sky-500/25 bg-sky-500/10 px-1.5 py-0.5 text-[9.5px] font-bold text-sky-300">

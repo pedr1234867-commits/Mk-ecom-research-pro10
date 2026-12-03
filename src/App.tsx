@@ -629,12 +629,16 @@ export default function App() {
         ? `Fetching real Amazon product page for ${p.asin}…`
         : `Resolving "${(p.title || '').slice(0, 40)}" on Amazon, then fetching its real /dp page…`
     );
+    // Hard client-side cap so the card NEVER spins forever (server aborts its /dp call at 8s).
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 30000);
     try {
       const res = await fetch('/api/amazon/product-details', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', ...getRequestHeaders() },
         // No ASIN on the card? The server resolves it from the live Amazon search by title.
         body: JSON.stringify({ asin: p.asin || undefined, query: p.asin ? undefined : p.title, persist: true }),
+        signal: controller.signal,
       });
       const data = await res.json();
       if (res.status === 402 || data.requiresPro || data.requiresSignup) {
@@ -646,6 +650,7 @@ export default function App() {
         showToast(`${data.error || 'Real /dp fetch failed — nothing was invented.'} Tap Settings → “Test live key”.`);
         return;
       }
+      clearTimeout(timer);
       await refreshAll();
       const v = data.verified || {};
       showToast(
@@ -653,11 +658,17 @@ export default function App() {
           ? `Real data saved${data.resolvedFromTitle ? ` for ${data.resolvedFromTitle}` : ''} · BSR #${Number(
               v.bsr
             ).toLocaleString()}${v.sellerName ? ` · Seller: ${v.sellerName}` : ''}${v.isFba ? ' · FBA' : ''}`
-          : data.note || 'Real page fetched and saved — Amazon did not publish a BSR for this ASIN.'
+          : data.note || 'BSR not listed on Amazon for this item — nothing was invented.'
       );
-    } catch {
-      showToast('Network error while fetching real Amazon data.');
+    } catch (err) {
+      const aborted = err instanceof DOMException && err.name === 'AbortError';
+      showToast(
+        aborted
+          ? 'Fetch timed out after 30s — Amazon did not answer. Nothing was invented; try again.'
+          : 'Network error while fetching real Amazon data — nothing was invented.'
+      );
     } finally {
+      clearTimeout(timer);
       setAsinFetchingIds((ids) => ids.filter((id) => id !== p.id));
     }
   };

@@ -18,6 +18,7 @@ import { analyzeWinningAndSaturation, selectDailyWinningPick } from './engines/w
 import { getLiveShopifyFeed, LIVE_SHOPIFY_STORES } from './engines/liveFeedEngine.js';
 import {
   fetchLiveProductFromUrl,
+  fetchAmazonDpDirect,
   fetchShopifyStoreCatalog,
   searchLiveAmazonProducts,
   lookupSupplierCost,
@@ -1407,40 +1408,100 @@ export function createApp() {
         });
       }
 
-      const fresh = await fetchLiveProductFromUrl(
-        String(target).includes('amazon') ? String(target) : `https://www.amazon.com/dp/${extracted}`,
-        effectiveKeys,
-        { ignoreCache: true }
-      );
+      const dpUrl = String(target).includes('amazon') ? String(target) : `https://www.amazon.com/dp/${extracted}`;
+      const cachedCard = getCachedAsin(extracted) || {};
 
-      if (!fresh || fresh.cameFromLocalDb || fresh.requiresManualEntry) {
+      // ---- 1) FAST PATH: one direct ScraperAPI /dp request with a HARD 8s AbortController.
+      //      This is what the card's "Fetch Real BSR →" button waits on, so it can never hang
+      //      a Vercel serverless function.
+      const direct = await fetchAmazonDpDirect(extracted, effectiveKeys, { timeoutMs: 8000 });
+      const df = direct.fields || {};
+      const directHasReal = df.bsr != null || df.price != null || df.title != null || df.seller != null || df.rating != null;
+
+      // ---- 2) FALLBACK (bounded to 18s): richer pipeline only when the fast path found no BSR.
+      let fresh = null;
+      if (df.bsr == null) {
+        fresh = await withTimeout(fetchLiveProductFromUrl(dpUrl, effectiveKeys, { ignoreCache: true }), 18000, null);
+      }
+      const freshUsable = fresh && !fresh.cameFromLocalDb && !fresh.requiresManualEntry;
+
+      if (!directHasReal && !freshUsable) {
         return res.status(404).json({
           error:
             'Amazon did not return a real product page for this ASIN right now. Nothing was invented — try again later or add your own free ScraperAPI key.',
-          reason: fresh?.fetchNotice || 'No real product page could be fetched.',
-          attempts: fresh?.scrapeAttempts || [],
+          reason: fresh?.fetchNotice || direct.error || 'No real product page could be fetched.',
+          attempts: [
+            { label: direct.label || 'ScraperAPI', endpoint: 'direct /dp (8s)', status: direct.status, ms: direct.ms, bytes: direct.bytes, tier: direct.tier },
+            ...((fresh && fresh.scrapeAttempts) || []),
+          ],
           provider: fresh?.fetchedVia || null,
           diagnosticsUrl: '/api/diagnostics/scraper-key',
         });
       }
 
-      // Keep the real data ALREADY known from the search card (price/title/image) when /dp omits it.
-      const cachedCard = getCachedAsin(extracted) || {};
+      const verifiedFields = [
+        ...new Set([
+          ...((freshUsable && fresh.verifiedFields) || []),
+          ...(df.bsr != null ? ['bsr'] : []),
+          ...(df.price != null ? ['price'] : []),
+          ...(df.seller ? ['seller'] : []),
+          ...(df.rating != null ? ['rating'] : []),
+          ...(df.reviews != null ? ['reviews'] : []),
+        ]),
+      ];
+
       const merged = {
         ...cachedCard,
-        ...fresh,
-        title: fresh.title || cachedCard.title,
-        brand: fresh.brand || cachedCard.brand,
-        imageUrl: fresh.imageUrl || cachedCard.imageUrl,
-        rating: fresh.rating ?? cachedCard.rating ?? null,
-        ratingsTotal: fresh.ratingsTotal ?? cachedCard.ratingsTotal ?? null,
-        bsr: fresh.bsr ?? cachedCard.bsr ?? null,
-        supplierCost: cachedCard.supplierCost || fresh.supplierCost,
-        monthlyEstSales: cachedCard.monthlyEstSales ?? fresh.monthlyEstSales ?? null,
+        ...(freshUsable ? fresh : {}),
+        title: df.title || (freshUsable && fresh.title) || cachedCard.title,
+        bsr: df.bsr ?? (freshUsable ? fresh.bsr : null) ?? cachedCard.bsr ?? null,
+        bsrCategory: df.bsrCategory || (freshUsable ? fresh.bsrCategory : null) || cachedCard.bsrCategory || null,
+        sellerName: df.seller || (freshUsable ? fresh.sellerName : null) || cachedCard.sellerName || null,
+        rating: df.rating ?? (freshUsable ? fresh.rating : null) ?? cachedCard.rating ?? null,
+        ratingsTotal: df.reviews ?? (freshUsable ? fresh.ratingsTotal : null) ?? cachedCard.ratingsTotal ?? null,
+        sellingPrice:
+          df.price != null
+            ? { value: df.price, status: 'verified', source: `Amazon /dp buy box (live · ${direct.label})` }
+            : (freshUsable && fresh.sellingPrice?.value != null
+                ? fresh.sellingPrice
+                : cachedCard.sellingPrice),
+        supplierCost: cachedCard.supplierCost || (freshUsable ? fresh.supplierCost : null),
+        monthlyEstSales: cachedCard.monthlyEstSales ?? (freshUsable ? fresh.monthlyEstSales : null) ?? null,
+        fetchedVia:
+          df.bsr != null
+            ? `ScraperAPI Direct /dp · ${direct.label} (${direct.ms}ms)`
+            : (freshUsable && fresh.fetchedVia) || cachedCard.fetchedVia,
+        verifiedFields,
+        scrapeAttempts: [
+          {
+            label: direct.label || 'ScraperAPI',
+            endpoint: 'direct /dp (8s abort)',
+            status: direct.status,
+            ms: direct.ms,
+            bytes: direct.bytes,
+            tier: direct.tier,
+            blocked: direct.blocked || false,
+          },
+          ...((freshUsable && fresh.scrapeAttempts) || []),
+        ],
       };
+
+      // Ships from Amazon + sold by a 3P seller ⇒ FBA (only when Amazon actually said so).
+      if (merged.isFba == null && df.shipsFrom && /amazon/i.test(df.shipsFrom) && merged.sellerName && !/^amazon/i.test(merged.sellerName)) {
+        merged.isFba = true;
+      }
 
       if (!byokScraperApiKey && !isAdminRequest(req)) {
         quota = incrementDailyQuotaUsage(clientKey);
+      }
+
+      const enriched = enrichProduct(merged, store.settings);
+
+      // Real BSR ⇒ real Monthly Sales. Persist BOTH permanently so the card updates live
+      // and the number survives every future page load (no re-fetch needed).
+      const monthlyMetric = enriched.bsrDemand?.monthlyUnits;
+      if (monthlyMetric?.value != null) {
+        merged.monthlyUnits = monthlyMetric;
       }
 
       const producedRealData =
@@ -1449,11 +1510,12 @@ export function createApp() {
         merged.sellerName ||
         merged.ratingsTotal != null ||
         (merged.verifiedFields || []).length > 0;
-      if (persist && producedRealData) {
-        setCachedAsin(extracted, merged, fresh.fetchedVia || 'Amazon /dp ScraperAPI', { permanent: true });
+      const didPersist = Boolean(persist && producedRealData);
+      if (didPersist) {
+        // permanent: true → written to Supabase-backed store, not the 24h in-memory cache
+        setCachedAsin(extracted, merged, merged.fetchedVia || 'Amazon /dp ScraperAPI', { permanent: true });
       }
 
-      const enriched = enrichProduct(merged, store.settings);
       const verified = {
         bsr: enriched.bsrDemand?.bsr?.value ?? null,
         bsrSource: enriched.bsrDemand?.bsr?.source || null,
@@ -1470,16 +1532,19 @@ export function createApp() {
       res.json({
         product: enriched,
         verified,
-        savedToDatabase: Boolean(persist),
+        savedToDatabase: didPersist,
+        monthlySalesSaved: monthlyMetric?.value ?? null,
         hasRealBsr: verified.bsr !== null,
         provider: merged.fetchedVia || 'Amazon /dp page',
         asin: extracted,
         resolvedFromTitle,
         attempts: merged.scrapeAttempts || [],
         note:
-          merged.fetchedVia && /Bot Protection/i.test(String(merged.fetchedVia))
-            ? 'Amazon blocked the automated page fetch, so no BSR/seller could be read — nothing was invented. Check /api/diagnostics/scraper-key, or enter the real supplier cost manually.'
-            : merged.fetchNotice || null,
+          verified.bsr !== null
+            ? null
+            : direct.blocked
+            ? 'Amazon blocked the automated page fetch — BSR not listed on Amazon for this item. Nothing was invented.'
+            : 'BSR not listed on Amazon for this item — nothing was invented.',
         dailyQuota: quota,
       });
     } catch (err) {
