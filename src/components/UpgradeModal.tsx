@@ -260,6 +260,10 @@ export const UpgradeModal: React.FC<Props> = ({
                   <p className="text-xs text-slate-300 mt-1">
                     Full Mk EcomResearch Pro-grade Amazon FBA &amp; Shopify intelligence without limits.
                   </p>
+                  <div className="mt-2 inline-flex items-center gap-1.5 rounded-lg border border-emerald-500/35 bg-emerald-500/10 px-2.5 py-1.5 text-[10.5px] font-bold text-emerald-300">
+                    <ShieldCheck className="w-3.5 h-3.5" />
+                    7-Day Money-Back Guarantee — cancel anytime
+                  </div>
                 </div>
 
                 <ul className="space-y-2.5 text-xs text-slate-200">

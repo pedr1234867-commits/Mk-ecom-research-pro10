@@ -61,7 +61,7 @@ export const ProUpgradeBanner: React.FC<Props> = ({ totalLocked = 340, freeLimit
               <span className="text-2xl font-extrabold text-white">$19</span>
               <span className="text-[11px] font-semibold text-slate-400">/month</span>
             </div>
-            <div className="text-[10px] text-emerald-400 font-semibold mt-0.5">Cancel anytime · 14-day money-back</div>
+            <div className="text-[10px] text-emerald-400 font-semibold mt-0.5">Cancel anytime · 7-Day Money-Back Guarantee</div>
           </div>
 
           <button

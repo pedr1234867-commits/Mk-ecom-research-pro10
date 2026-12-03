@@ -1,87 +1,76 @@
 import React, { useState } from 'react';
-import {
-  Flame,
-  Clock,
-  Award,
-  ArrowRight,
-  Package,
-  X,
-} from 'lucide-react';
+import { Flame, Clock, Award, ArrowRight, Package, Bookmark, BookmarkCheck, Sparkles } from 'lucide-react';
 import { DailyWinningPick, EnrichedProduct } from '../types';
-import { formatMoney, formatCompactMoney } from '../utils/format';
+import { formatMoney } from '../utils/format';
 
 interface Props {
   dailyPick: DailyWinningPick;
   currency: string;
   rates: Record<string, number>;
   onInspect: (p: EnrichedProduct) => void;
+  onSave?: (p: EnrichedProduct) => void;
+  isSaved?: boolean;
 }
 
+/**
+ * DAILY PICK spotlight — gold-accented card: rounded-square product photo on the left,
+ * DAILY PICK pill + winning score + countdown, title, PRICE / PROFIT values, a gold
+ * "Analyze →" CTA (opens the Profit Calculator & supplier view) and a Save bookmark.
+ */
 export const DailyWinningPickCard: React.FC<Props> = ({
   dailyPick,
   currency,
   rates,
   onInspect,
+  onSave,
+  isSaved,
 }) => {
   const [imgError, setImgError] = useState(false);
-  const [dismissed, setDismissed] = useState(false);
-
   const p = dailyPick.product;
   const f = p.financials;
   const active = f.active;
-  const bsr = p.bsrDemand;
-  const win = p.winning;
 
-  if (dismissed) {
-    return (
-      <div className="flex justify-end">
-        <button
-          type="button"
-          onClick={() => setDismissed(false)}
-          className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-amber-300/90 hover:text-amber-200 px-2.5 py-1 rounded-lg bg-slate-900 border border-slate-800"
-        >
-          <Flame className="w-3 h-3" />
-          Show Today&apos;s Winning Pick
-        </button>
-      </div>
-    );
-  }
+  const priceValue = f.inputs.sellingPrice.value;
+  const profitValue = active.netProfit.value;
 
   return (
-    <div className="w-full max-w-full overflow-hidden rounded-xl border border-amber-500/30 bg-slate-900/90 hover:border-amber-500/45 px-3.5 py-2.5 flex items-center justify-between gap-3 flex-wrap md:flex-nowrap transition-colors">
-      {/* Left: Tiny crisp thumbnail + Daily Pick Pill + Product Title */}
-      <div className="flex items-center gap-3 min-w-0 flex-1">
+    <div className="w-full rounded-2xl border border-amber-500/45 bg-[#141310]/95 px-3.5 py-3.5 sm:px-4 sm:py-4 transition-colors hover:border-amber-400/60">
+      <div className="flex items-start gap-3 sm:gap-4">
+        {/* ---------- Product photo (rounded square) ---------- */}
         <button
           type="button"
           onClick={() => onInspect(p)}
-          className="w-11 h-11 rounded-lg bg-white border border-slate-800 overflow-hidden flex items-center justify-center shrink-0"
+          aria-label={`Analyze ${p.title}`}
+          className="w-[86px] h-[86px] sm:w-24 sm:h-24 rounded-2xl bg-white overflow-hidden flex items-center justify-center shrink-0 ring-1 ring-amber-500/25"
         >
           {p.imageUrl && !imgError ? (
             <img
               src={p.imageUrl}
               alt={p.title}
               onError={() => setImgError(true)}
-              className="w-full h-full object-contain p-0.5"
+              loading="lazy"
+              className="w-full h-full object-contain p-2"
             />
           ) : (
-            <Package className="w-5 h-5 text-slate-500" />
+            <Package className="w-8 h-8 text-slate-300" />
           )}
         </button>
 
+        {/* ---------- Middle: pill row + title + metrics ---------- */}
         <div className="min-w-0 flex-1">
-          <div className="flex items-center gap-1.5 flex-wrap">
-            <span className="inline-flex items-center gap-1 text-[10px] font-extrabold uppercase tracking-wide px-2 py-0.5 rounded-md bg-amber-400 text-slate-950">
+          <div className="flex items-center gap-2 flex-wrap">
+            <span className="inline-flex items-center gap-1 text-[10px] font-extrabold uppercase tracking-wide px-2.5 py-1 rounded-full bg-amber-400 text-slate-950">
               <Flame className="w-3 h-3" />
               Daily Pick
             </span>
-            {win && (
-              <span className="inline-flex items-center gap-1 text-[10px] font-bold text-emerald-300">
-                <Award className="w-3 h-3" />
-                {win.winningScore}/100
+            {p.winning?.winningScore != null && (
+              <span className="inline-flex items-center gap-1 text-[11px] font-bold text-emerald-300">
+                <Award className="w-3.5 h-3.5" />
+                {p.winning.winningScore}/100
               </span>
             )}
-            <span className="text-[10px] text-slate-500 inline-flex items-center gap-1">
-              <Clock className="w-2.5 h-2.5" />
+            <span className="inline-flex items-center gap-1 text-[11px] text-slate-400">
+              <Clock className="w-3 h-3" />
               {dailyPick.refreshesIn}
             </span>
           </div>
@@ -89,67 +78,66 @@ export const DailyWinningPickCard: React.FC<Props> = ({
           <button
             type="button"
             onClick={() => onInspect(p)}
-            className="block text-left text-xs sm:text-sm font-bold text-white hover:text-amber-300 truncate max-w-full mt-0.5 transition-colors"
+            className="block text-left mt-1.5 text-[13px] sm:text-[15px] font-extrabold text-white leading-snug line-clamp-2 hover:text-amber-200 transition-colors"
             title={p.title}
           >
             {p.title}
           </button>
-        </div>
-      </div>
 
-      {/* Right: Compact Key Numbers + Analyze CTA + Dismiss */}
-      <div className="flex items-center gap-3 shrink-0 w-full sm:w-auto justify-between sm:justify-end">
-        <div className="flex items-center gap-3 text-xs">
-          <div>
-            <div className="text-[9px] uppercase text-slate-500">Price</div>
-            <div className="font-extrabold text-white">
-              {formatMoney(f.inputs.sellingPrice.value, currency, rates)}
-            </div>
-          </div>
-          {active.netProfit.value !== null && (
+          <div className="mt-2.5 flex items-end gap-6 sm:gap-10">
             <div>
-              <div className="text-[9px] uppercase text-slate-500">Profit</div>
-              <div className="font-extrabold text-emerald-400">
-                {formatMoney(active.netProfit.value, currency, rates)}
+              <div className="text-[9.5px] font-bold uppercase tracking-wider text-slate-500">Price</div>
+              <div className="text-[15px] sm:text-[17px] font-extrabold text-white leading-tight tabular-nums">
+                {priceValue != null ? formatMoney(priceValue, currency, rates) : '—'}
               </div>
             </div>
-          )}
-          {bsr?.monthlyUnits.value && (
-            <div className="hidden md:block">
-              <div className="text-[9px] uppercase text-slate-500">Sales/Mo</div>
-              <div className="font-bold text-sky-300">
-                ~{bsr.monthlyUnits.value.toLocaleString()}
+            <div>
+              <div className="text-[9.5px] font-bold uppercase tracking-wider text-slate-500">Profit</div>
+              <div className="text-[15px] sm:text-[17px] font-extrabold text-emerald-400 leading-tight tabular-nums">
+                {profitValue != null ? formatMoney(profitValue, currency, rates) : '—'}
               </div>
             </div>
-          )}
-          {bsr?.yearlyProfit.value !== null && bsr?.yearlyProfit.value !== undefined && (
-            <div className="hidden lg:block">
-              <div className="text-[9px] uppercase text-slate-500">Yearly Net</div>
-              <div className="font-extrabold text-emerald-300">
-                {formatCompactMoney(bsr.yearlyProfit.value, currency, rates)}
+            {p.bsrDemand?.monthlyUnits?.value != null && (
+              <div className="hidden sm:block">
+                <div className="text-[9.5px] font-bold uppercase tracking-wider text-slate-500">Sales/Mo</div>
+                <div className="text-[15px] sm:text-[17px] font-extrabold text-sky-300 leading-tight tabular-nums">
+                  {Math.round(p.bsrDemand.monthlyUnits.value).toLocaleString()}
+                </div>
               </div>
-            </div>
-          )}
+            )}
+          </div>
         </div>
 
-        <div className="flex items-center gap-1.5">
+        {/* ---------- Right: Analyze CTA + Save ---------- */}
+        <div className="flex items-center gap-1.5 shrink-0 self-center">
           <button
             type="button"
             onClick={() => onInspect(p)}
-            className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-amber-400 hover:bg-amber-300 text-slate-950 text-xs font-extrabold transition-colors"
+            className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl bg-amber-400 hover:bg-amber-300 text-slate-950 text-[12.5px] font-extrabold transition-colors shadow-lg shadow-amber-500/15"
           >
             Analyze
-            <ArrowRight className="w-3.5 h-3.5" />
+            <ArrowRight className="w-4 h-4" />
           </button>
           <button
             type="button"
-            onClick={() => setDismissed(true)}
-            className="p-1.5 rounded-lg text-slate-500 hover:text-slate-200 hover:bg-slate-800 transition-colors"
-            title="Hide Daily Pick"
+            onClick={() => onSave?.(p)}
+            title={isSaved ? 'Remove from Saved' : 'Save this pick'}
+            aria-label={isSaved ? 'Remove from Saved' : 'Save this pick'}
+            className={`w-10 h-10 rounded-xl flex items-center justify-center border transition-colors ${
+              isSaved
+                ? 'bg-emerald-500 text-slate-950 border-emerald-400'
+                : 'bg-[#1B1A15] border-[#3A3527] text-slate-300 hover:text-amber-300 hover:border-amber-500/40'
+            }`}
           >
-            <X className="w-3.5 h-3.5" />
+            {isSaved ? <BookmarkCheck className="w-4 h-4" /> : <Bookmark className="w-4 h-4" />}
           </button>
         </div>
+      </div>
+
+      {/* subtle highlight line */}
+      <div className="mt-3 flex items-center gap-1.5 text-[10px] text-slate-500">
+        <Sparkles className="w-3 h-3 text-amber-400/70" />
+        Hand-scored daily from {p.platform === 'shopify' ? 'live Shopify stores' : 'verified Amazon FBA data'} — refreshed every 24h
       </div>
     </div>
   );

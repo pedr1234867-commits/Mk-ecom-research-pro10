@@ -220,6 +220,31 @@ export const AnalyzerView: React.FC<Props> = ({
                 )}
               </div>
 
+              {/* Verify independently — real-time accuracy check */}
+              <div className="flex flex-wrap items-center gap-2 text-[10px]">
+                <span className="text-slate-500 font-semibold uppercase tracking-wider">Verify Live:</span>
+                <a
+                  href={
+                    draft.asin
+                      ? `https://www.amazon.com/dp/${encodeURIComponent(draft.asin)}`
+                      : `https://www.amazon.com/s?k=${encodeURIComponent(draft.title || '')}`
+                  }
+                  target="_blank"
+                  rel="noreferrer"
+                  className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-[#131A22] border border-[#1E293B] text-emerald-300 hover:text-emerald-200 font-semibold"
+                >
+                  Amazon <ExternalLink className="w-2.5 h-2.5" />
+                </a>
+                <a
+                  href={`https://trends.google.com/trends/explore?q=${encodeURIComponent(draft.title || '')}&geo=US`}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-[#131A22] border border-[#1E293B] text-cyan-300 hover:text-cyan-200 font-semibold"
+                >
+                  Google Trends <ExternalLink className="w-2.5 h-2.5" />
+                </a>
+              </div>
+
               <input
                 type="text"
                 value={draft.title}

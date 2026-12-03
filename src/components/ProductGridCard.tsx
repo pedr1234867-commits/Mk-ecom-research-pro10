@@ -280,6 +280,36 @@ export const ProductGridCard: React.FC<Props> = ({
             Calculate Profit
           </button>
         </div>
+
+        {/* ---------- Verify live (independent fact-check) ---------- */}
+        <div className="mt-2 flex items-center justify-between gap-1 text-[9.5px]">
+          <span className="text-slate-600 font-semibold uppercase tracking-wider">Verify</span>
+          <div className="flex items-center gap-2">
+            <a
+              href={
+                product.asin
+                  ? `https://www.amazon.com/dp/${encodeURIComponent(product.asin)}`
+                  : `https://www.amazon.com/s?k=${keywords}`
+              }
+              target="_blank"
+              rel="noopener noreferrer"
+              className="inline-flex items-center gap-0.5 text-slate-400 hover:text-emerald-300 font-semibold"
+              title="Open this product live on Amazon"
+            >
+              Amazon <ExternalLink className="w-2.5 h-2.5" />
+            </a>
+            <span className="text-slate-700">·</span>
+            <a
+              href={`https://trends.google.com/trends/explore?q=${keywords}&geo=US`}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="inline-flex items-center gap-0.5 text-slate-400 hover:text-emerald-300 font-semibold"
+              title="Check real search demand on Google Trends"
+            >
+              Google Trends <ExternalLink className="w-2.5 h-2.5" />
+            </a>
+          </div>
+        </div>
       </div>
     </div>
   );

@@ -217,10 +217,10 @@ const DOCS: Record<DocKey, Doc> = {
     icon: RotateCcw,
     sections: [
       {
-        heading: '1. 14-Day Money-Back Guarantee',
+        heading: '1. 7-Day Money-Back Guarantee',
         body: (
           <>
-            If Mk EcomResearch Pro is not a good fit for you, request a refund within <strong>14 days</strong> of your
+            If Mk EcomResearch Pro is not a good fit for you, request a refund within <strong>7 days</strong> of your
             first payment and we will refund that payment in full — no lengthy questions asked.
           </>
         ),
@@ -250,7 +250,7 @@ const DOCS: Record<DocKey, Doc> = {
         heading: '4. Cases We Cannot Refund',
         body: (
           <>
-            Refunds are not available for: requests made after 14 days from the initial purchase; accounts
+            Refunds are not available for: requests made after 7 days from the initial purchase; accounts
             terminated for abuse, sharing of credentials, resale of data, or attempts to bypass plan limits; and
             repeated refund requests from the same user.
           </>
@@ -403,7 +403,7 @@ export const Footer: React.FC<{ onOpenSupport?: () => void }> = ({ onOpenSupport
           <div className="flex flex-col sm:flex-row items-center justify-center gap-1.5 sm:gap-3 text-[10px] text-slate-500">
             <span className="inline-flex items-center gap-1">
               <ShieldCheck className="w-3 h-3 text-emerald-500" />
-              Secure checkout by Paddle · 14-day money-back guarantee
+              Secure checkout by Paddle · 7-day money-back guarantee
             </span>
             <span className="hidden sm:inline text-slate-700">|</span>
             <span className="inline-flex items-center gap-1">

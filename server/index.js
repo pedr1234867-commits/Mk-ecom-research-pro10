@@ -729,6 +729,19 @@ export function createApp() {
     });
   });
 
+  // Live-search credit counter for the current device / signed-in user
+  app.get('/api/quota', (req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    const authUser = getAuthUser(req);
+    const quota = getDailyQuotaStatus(getClientIdentity(req));
+    res.json({
+      signedIn: Boolean(authUser),
+      plan: authUser?.plan || 'free',
+      ...quota,
+      freeCreditsPerDay: Math.max(1, Number(readStore().settings?.dailyLiveLimitPerUser ?? 3)),
+    });
+  });
+
   app.get('/api/health', (_req, res) => {
     res.setHeader('Cache-Control', 'no-store');
     res.json({
@@ -1210,13 +1223,25 @@ export function createApp() {
       const isPro = isProMember(req, authUser);
       let quota = getDailyQuotaStatus(clientKey);
 
-      // STRICT 0-CREDIT PROTECTION: Free users (without Pro or their own BYOK key) CANNOT spend server ScraperAPI credits!
+      // FREE TRIAL CREDITS: a signed-up free user gets a small daily allowance of live pulls
+      // (default 3/day, owner-adjustable). Anonymous visitors still spend 0 server credits.
       if (!isPro && !byokScraperApiKey) {
-        return res.status(402).json({
-          requiresPro: true,
-          error:
-            'Live Amazon Fetching is a Pro feature ($19/mo). Upgrade to Pro for unlimited live ScraperAPI pulls, or browse our cached database for free (0 credits).',
-        });
+        if (!authUser) {
+          return res.status(402).json({
+            requiresSignup: true,
+            requiresPro: true,
+            dailyQuota: quota,
+            error:
+              'Create a free account to get 3 free live search credits, or upgrade to Pro ($19/mo) for unlimited live ScraperAPI pulls.',
+          });
+        }
+        if (quota.exhausted) {
+          return res.status(402).json({
+            requiresPro: true,
+            dailyQuota: quota,
+            error: `You have used all ${quota.limit} free live credits for today. Upgrade to Pro ($19/mo) for unlimited live pulls, or come back tomorrow.`,
+          });
+        }
       }
 
       const existingCache = getCachedAmazonSearch(query, Number(page) || 1);

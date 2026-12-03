@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useCallback } from 'react';
 import {
   LayoutDashboard,
+  Zap,
   Search,
   Calculator,
   GitCompare,
@@ -160,6 +161,8 @@ export default function App() {
   const [ownerModalOpen, setOwnerModalOpen] = useState(false);
 
   const [hasByokKey, setHasByokKey] = useState<boolean>(() => Boolean(getByokKey()));
+  // Free signed-up users get a small daily allowance of live pulls (default 3/day)
+  const [liveQuota, setLiveQuota] = useState<{ remaining: number; limit: number; exhausted: boolean } | null>(null);
   const [isAdminUnlocked, setIsAdminUnlocked] = useState<boolean>(() => Boolean(getOwnerPin()));
 
   // VIP invite pass (friend / trial access) — server-validated, cached locally for instant UI
@@ -168,7 +171,8 @@ export default function App() {
   const [vipPassExpiry, setVipPassExpiry] = useState<number | null>(() => getVipPass()?.expiresAt ?? null);
 
   const isPro = authUser?.plan === 'pro' || isAdminUnlocked || vipPassActive;
-  const canFetchLive = isPro || hasByokKey;
+  const freeCreditsLeft = !isPro && !hasByokKey && authUser ? liveQuota?.remaining ?? 3 : 0;
+  const canFetchLive = isPro || hasByokKey || freeCreditsLeft > 0;
   const FREE_TOP_PER_CATEGORY = meta?.settings?.saas?.freeTopPerCategory ?? 15;
   const FREE_CARDS_LIMIT = meta?.security?.freeCardsLimit ?? 5;
 
@@ -218,11 +222,13 @@ export default function App() {
   const refreshAll = useCallback(async () => {
     try {
       // 1) Catalog FIRST — it now comes from the built-in seed/cache, so it lands in ms
-      const [c, a, s] = await Promise.all([
+      const [c, a, s, q] = await Promise.all([
         fetchJson('/api/catalog?platform=all&includeLive=true', 9000),
         fetchJson('/api/auth/me', 6000),
         fetchJson('/api/saved', 6000),
+        fetchJson('/api/quota', 5000),
       ]);
+      if (q) setLiveQuota({ remaining: Number(q.remaining ?? 0), limit: Number(q.limit ?? 3), exhausted: Boolean(q.exhausted) });
 
       if (c) {
         setAllCatalog(c.items || []);
@@ -1313,6 +1319,22 @@ export default function App() {
                           </button>
                         )}
 
+                        {!isPro && !hasByokKey && authUser && liveQuota && (
+                          <span
+                            className={`inline-flex items-center gap-1 text-[10px] font-bold px-2.5 py-0.5 rounded-full border ${
+                              liveQuota.exhausted
+                                ? 'bg-rose-500/10 text-rose-300 border-rose-500/30'
+                                : 'bg-sky-500/10 text-sky-300 border-sky-500/30'
+                            }`}
+                            title="Free live-search credits reset every day"
+                          >
+                            <Zap className="w-3 h-3" />
+                            {liveQuota.exhausted
+                              ? 'Free live credits used — upgrade for unlimited'
+                              : `${liveQuota.remaining} of ${liveQuota.limit} free live credits left today`}
+                          </span>
+                        )}
+
                         {tab === 'shopify' && liveFeedMeta && (
                           <span className="inline-flex items-center gap-1 text-[10px] font-semibold px-2.5 py-0.5 rounded-full bg-emerald-500/15 text-emerald-300 border border-emerald-500/30">
                             <Wifi className="w-3 h-3" />
@@ -1429,6 +1451,8 @@ export default function App() {
                         currency={currency}
                         rates={rates}
                         onInspect={handleInspectProduct}
+                        onSave={handleSaveProduct}
+                        isSaved={savedItems.some((sv) => sv.id === dailyPick.product.id)}
                       />
                     </ErrorBoundary>
                   )}
@@ -1439,6 +1463,11 @@ export default function App() {
                     counts={categoryCounts}
                     totalCount={sectionBaseProducts.length}
                     onSelect={setSelectedCategory}
+                    platform={tab === 'shopify' ? 'shopify' : 'amazon'}
+                    onSelectPlatform={(p) => {
+                      setTab(p);
+                      setSelectedCategory('all');
+                    }}
                   />
 
                   {/* Risk / Live-search filter bar (search + sort live in the top header) */}

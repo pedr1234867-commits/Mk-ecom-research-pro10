@@ -492,15 +492,25 @@ test('SaaS V15 Auth, Per-User Watchlist Isolation, 0-Credit Free Plan Lock & Lem
     assert.equal(savedA.items.length, 1);
     assert.equal(savedB.items.length, 0, 'User B must NOT see User A saved products');
 
-    // 4. Strict 0-Credit Free Plan Guard (402 requiresPro on live Amazon search & fetch-url)
-    const blockedSearch = await fetch(`${base}/api/amazon/search`, {
+    // 4a. Anonymous visitors spend 0 server credits (402 requiresSignup)
+    const anonSearch = await fetch(`${base}/api/amazon/search`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${dataA.token}` },
+      headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ query: 'kitchen gadgets' }),
     });
-    assert.equal(blockedSearch.status, 402);
-    const blockedBody = await blockedSearch.json();
-    assert.equal(blockedBody.requiresPro, true);
+    assert.equal(anonSearch.status, 402);
+    const anonBody = await anonSearch.json();
+    assert.equal(anonBody.requiresSignup, true);
+
+    // 4b. Signed-up free users get 3 free live credits per day (then 402 requiresPro)
+    const quotaBody = await (
+      await fetch(`${base}/api/quota`, { headers: { Authorization: `Bearer ${dataA.token}` } })
+    ).json();
+    assert.equal(quotaBody.freeCreditsPerDay, 3);
+    assert.equal(quotaBody.signedIn, true);
+    assert.ok(quotaBody.remaining >= 0 && quotaBody.remaining <= 3, 'remaining credits within the daily allowance');
+
+    // fetch-url stays Pro-only (server credits are never spent on arbitrary URLs)
 
     const blockedFetch = await fetch(`${base}/api/fetch-url`, {
       method: 'POST',

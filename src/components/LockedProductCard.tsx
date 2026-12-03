@@ -135,7 +135,7 @@ export const LockedProductCard: React.FC<Props> = ({ previews = [], onUnlock, on
                 <ShieldCheck className="w-2.5 h-2.5" /> Cancel anytime
               </span>
               <span className="inline-flex items-center gap-1 rounded-full bg-white/[0.07] border border-white/10 px-2 py-0.5 text-[9.5px] font-semibold text-slate-200">
-                <Sparkles className="w-2.5 h-2.5 text-amber-300" /> 14-day money-back
+                <Sparkles className="w-2.5 h-2.5 text-amber-300" /> 7-day money-back
               </span>
             </div>
 
