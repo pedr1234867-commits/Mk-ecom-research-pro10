@@ -1643,6 +1643,27 @@ export function createApp() {
       out.remoteAsinCacheCount = Object.keys(loaded?.asinCache || {}).length;
       out.localAsinCacheCount = before;
       out.remoteHasStore = Boolean(loaded);
+
+      // 4) raw REST diagnostics — shows the EXACT status/body Supabase returns
+      const base = String(process.env.SUPABASE_URL || '').replace(/\/$/, '');
+      const table = process.env.ECOM_STORE_TABLE || 'ecom_store';
+      const key = process.env.SUPABASE_SERVICE_ROLE_KEY || '';
+      const h = { apikey: key, Authorization: `Bearer ${key}`, 'Content-Type': 'application/json' };
+      out.raw = {};
+      try {
+        const getById = await fetch(`${base}/rest/v1/${table}?id=eq.singleton&select=id,updated_at`, { headers: h });
+        out.raw.getById = { status: getById.status, body: (await getById.text()).slice(0, 300) };
+        const getAll = await fetch(`${base}/rest/v1/${table}?select=id,updated_at&limit=5`, { headers: h });
+        out.raw.getAll = { status: getAll.status, body: (await getAll.text()).slice(0, 300) };
+        const post = await fetch(`${base}/rest/v1/${table}?on_conflict=id`, {
+          method: 'POST',
+          headers: { ...h, Prefer: 'resolution=merge-duplicates,return=representation' },
+          body: JSON.stringify([{ id: 'singleton', data: { ping: token }, updated_at: new Date().toISOString() }]),
+        });
+        out.raw.post = { status: post.status, body: (await post.text()).slice(0, 300) };
+      } catch (err) {
+        out.raw.error = err?.message || 'raw probe failed';
+      }
     } catch (err) {
       out.error = err?.message || 'probe failed';
     }
