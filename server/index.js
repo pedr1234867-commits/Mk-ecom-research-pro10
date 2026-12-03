@@ -13,7 +13,7 @@ import {
 } from './engines/feeEngine.js';
 import { analyzeAuthenticityRisk } from './engines/authenticityEngine.js';
 import { generateProductReview } from './engines/reviewEngine.js';
-import { estimateBsrDemand, fetchKeepaHistory } from './engines/bsrEngine.js';
+import { estimateBsrDemand, estimateShopifyDemand, fetchKeepaHistory } from './engines/bsrEngine.js';
 import { analyzeWinningAndSaturation, selectDailyWinningPick } from './engines/winningEngine.js';
 import { getLiveShopifyFeed, LIVE_SHOPIFY_STORES } from './engines/liveFeedEngine.js';
 import {
@@ -262,13 +262,26 @@ export function enrichProduct(product, settings = {}) {
   const financials = calculateFinancials(merged);
   const authenticity = analyzeAuthenticityRisk(merged);
   const review = generateProductReview(merged, financials, authenticity);
-  const bsrDemand = estimateBsrDemand({
+  let bsrDemand = estimateBsrDemand({
     bsr: merged.bsr,
     monthlyEstSales: merged.monthlyEstSales,
     category: merged.category,
     sellingPrice: financials.inputs.sellingPrice,
     netProfit: financials.active.netProfit,
   });
+
+  // Shopify stores have NO Amazon BSR — never leave a Shopify card empty or asking for one.
+  // Derive an explicitly-labelled Shopify Store Est. from store rank, reviews & price velocity.
+  if (merged.platform === 'shopify' && bsrDemand.monthlyUnits?.value == null) {
+    bsrDemand = estimateShopifyDemand({
+      category: merged.category,
+      sellingPrice: financials.inputs.sellingPrice?.value ?? merged.sellingPrice?.value ?? null,
+      reviews: merged.ratingsTotal ?? null,
+      rating: merged.rating ?? null,
+      storeRank: merged.storeRank ?? merged.shopifyRank ?? merged.bsr ?? null,
+      netProfit: financials.active.netProfit?.value ?? null,
+    });
+  }
   const winning = analyzeWinningAndSaturation(merged, financials, authenticity, bsrDemand);
 
   return {
@@ -1357,15 +1370,40 @@ export function createApp() {
       }
 
       const target = asinInput || urlInput || '';
-      const extracted = extractAsin(String(target));
-      if (!extracted) {
-        return res.status(400).json({ error: 'Enter a valid Amazon ASIN or /dp/ product URL.' });
-      }
+      let extracted = extractAsin(String(target));
 
       const effectiveKeys = {
         ...store.settings.apiKeys,
         ...(byokScraperApiKey ? { byokScraperApiKey } : {}),
       };
+
+      // No ASIN on the card? Resolve it from the real Amazon search results by exact title,
+      // then fetch that product page. Never invent an ASIN.
+      let resolvedFromTitle = null;
+      if (!extracted && String(queryInput || '').trim().length > 2) {
+        try {
+          const found = await withTimeout(
+            searchLiveAmazonProducts(String(queryInput).trim(), effectiveKeys, 1),
+            45000,
+            null
+          );
+          const firstAsin = (found?.items || []).map((i) => i.asin).find(Boolean);
+          if (firstAsin) {
+            extracted = firstAsin;
+            resolvedFromTitle = firstAsin;
+          }
+        } catch {
+          /* fall through to the honest 400 below */
+        }
+      }
+
+      if (!extracted) {
+        return res.status(400).json({
+          error: 'No ASIN could be resolved for this product on Amazon — open it on Amazon and paste the /dp/ link.',
+          reason: 'ASIN resolution failed for this title.',
+          diagnosticsUrl: '/api/diagnostics/scraper-key',
+        });
+      }
 
       const fresh = await fetchLiveProductFromUrl(
         String(target).includes('amazon') ? String(target) : `https://www.amazon.com/dp/${extracted}`,
@@ -1433,6 +1471,8 @@ export function createApp() {
         savedToDatabase: Boolean(persist),
         hasRealBsr: verified.bsr !== null,
         provider: merged.fetchedVia || 'Amazon /dp page',
+        asin: extracted,
+        resolvedFromTitle,
         attempts: merged.scrapeAttempts || [],
         note:
           merged.fetchedVia && /Bot Protection/i.test(String(merged.fetchedVia))
@@ -1448,52 +1488,63 @@ export function createApp() {
   // Bulk enrichment of freshly pulled live-search products (top N only — real /dp calls).
   app.post('/api/amazon/enrich-batch', async (req, res) => {
     try {
-      const { asins } = req.body || {};
-      const list = Array.isArray(asins) ? asins.filter(Boolean).slice(0, 3) : [];
+      const { asins, limit } = req.body || {};
+      const cap = Math.max(1, Math.min(8, Number(limit) || 6));
+      const list = Array.isArray(asins)
+        ? [...new Set(asins.map((a) => extractAsin(String(a || '')) || String(a || '').trim()).filter(Boolean))].slice(0, cap)
+        : [];
       if (list.length === 0) return res.status(400).json({ error: 'Send an array of ASINs to enrich.' });
 
       const store = readStore();
       const byokScraperApiKey = String(req.headers['x-user-scraperapi-key'] || '').trim();
       const effectiveKeys = { ...store.settings.apiKeys, ...(byokScraperApiKey ? { byokScraperApiKey } : {}) };
 
-      const results = [];
-      for (const asin of list) {
-        try {
-          const fresh = await withTimeout(
-            fetchLiveProductFromUrl(`https://www.amazon.com/dp/${asin}`, effectiveKeys, { ignoreCache: true }),
-            45000,
-            null
-          );
-          if (!fresh || fresh.cameFromLocalDb) {
-            results.push({ asin, enriched: false, reason: 'No real /dp response' });
-            continue;
+      // Run the whole chunk in parallel — a 6-ASIN chunk lands in one ScraperAPI round-trip window
+      const results = await Promise.all(
+        list.map(async (asin) => {
+          try {
+            const fresh = await withTimeout(
+              fetchLiveProductFromUrl(`https://www.amazon.com/dp/${asin}`, effectiveKeys, { ignoreCache: true }),
+              40000,
+              null
+            );
+            if (!fresh || fresh.cameFromLocalDb) {
+              return { asin, enriched: false, reason: 'No real /dp response' };
+            }
+            const cachedCard = getCachedAsin(asin) || {};
+            const merged = { ...cachedCard, ...fresh, supplierCost: cachedCard.supplierCost || fresh.supplierCost };
+            const hasReal =
+              merged.bsr != null ||
+              merged.sellingPrice?.value != null ||
+              merged.sellerName ||
+              merged.ratingsTotal != null ||
+              (merged.verifiedFields || []).length > 0;
+            if (hasReal) {
+              setCachedAsin(asin, merged, fresh.fetchedVia || 'Amazon /dp ScraperAPI', { permanent: true });
+            }
+            const enriched = enrichProduct(merged, store.settings);
+            return {
+              asin,
+              enriched: Boolean(hasReal),
+              bsr: enriched.bsrDemand?.bsr?.value ?? null,
+              monthlyUnits: enriched.bsrDemand?.monthlyUnits?.value ?? null,
+              sellerName: merged.sellerName || null,
+              isFba: merged.isFba ?? null,
+              title: merged.title || null,
+              reason: hasReal ? null : fresh.fetchNotice || 'Amazon returned no BSR for this ASIN',
+            };
+          } catch (err) {
+            return { asin, enriched: false, reason: err.message || 'failed' };
           }
-          const cachedCard = getCachedAsin(asin) || {};
-          const merged = { ...cachedCard, ...fresh, supplierCost: cachedCard.supplierCost || fresh.supplierCost };
-          const hasReal =
-            merged.bsr != null ||
-            merged.sellingPrice?.value != null ||
-            merged.sellerName ||
-            merged.ratingsTotal != null ||
-            (merged.verifiedFields || []).length > 0;
-          if (hasReal) {
-            setCachedAsin(asin, merged, fresh.fetchedVia || 'Amazon /dp ScraperAPI', { permanent: true });
-          }
-          const enriched = enrichProduct(merged, store.settings);
-          results.push({
-            asin,
-            enriched: true,
-            bsr: enriched.bsrDemand?.bsr?.value ?? null,
-            monthlyUnits: enriched.bsrDemand?.monthlyUnits?.value ?? null,
-            sellerName: merged.sellerName || null,
-            isFba: merged.isFba ?? null,
-          });
-        } catch (err) {
-          results.push({ asin, enriched: false, reason: err.message || 'failed' });
-        }
-      }
+        })
+      );
 
-      res.json({ enrichedCount: results.filter((r) => r.enriched).length, results });
+      res.json({
+        requested: list.length,
+        enrichedCount: results.filter((r) => r.enriched).length,
+        bsrCount: results.filter((r) => r.bsr != null).length,
+        results,
+      });
     } catch (err) {
       res.status(400).json({ error: err.message || 'Batch enrichment failed' });
     }

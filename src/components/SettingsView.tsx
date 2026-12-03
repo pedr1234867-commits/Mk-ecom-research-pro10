@@ -99,6 +99,15 @@ export const SettingsView: React.FC<Props> = ({
     keys: Array<{ label: string; status: number | null; ok: boolean; creditsLeft: number | null; ms: number; note: string }>;
   } | null>(null);
   const [keyHealthLoading, setKeyHealthLoading] = useState(false);
+  const [bsrSyncTarget, setBsrSyncTarget] = useState(20);
+  const [bsrSync, setBsrSync] = useState<{
+    running: boolean;
+    total: number;
+    done: number;
+    saved: number;
+    bsrFound: number;
+    log: string[];
+  } | null>(null);
   const [brightDataApiKey, setBrightDataApiKey] = useState('');
   const [rainforestApiKey, setRainforestApiKey] = useState('');
   const [cjApiKey, setCjApiKey] = useState('');
@@ -368,6 +377,67 @@ export const SettingsView: React.FC<Props> = ({
     const byokKey = getByokKey();
     if (byokKey) headers['x-user-scraperapi-key'] = byokKey;
     return headers;
+  };
+
+  /** OWNER BATCH SYNC — auto-fetch REAL Amazon /dp BSRs for N products in one click.
+   *  Reads the catalogue, targets Amazon products with NO real BSR, enriches them 6 at a
+   *  time in parallel, saves every real BSR permanently and reports the honest outcome. */
+  const runBatchBsrSync = async () => {
+    if (bsrSync?.running) return;
+    setBsrSync({ running: true, total: 0, done: 0, saved: 0, bsrFound: 0, log: [] });
+    const push = (line: string) =>
+      setBsrSync((cur) => (cur ? { ...cur, log: [...cur.log.slice(-6), line] } : cur));
+    try {
+      const catRes = await fetch('/api/catalog?platform=amazon&includeLive=false', { headers: getAdminHeaders() });
+      const cat = await catRes.json();
+      const all = Array.isArray(cat.items) ? cat.items : [];
+      const missing = all
+        .filter((p: any) => p.asin && (p.bsrDemand?.bsr?.value ?? p.bsr) == null)
+        .map((p: any) => p.asin);
+      const queue = missing.slice(0, bsrSyncTarget);
+      if (queue.length === 0) {
+        setBsrSync({ running: false, total: 0, done: 0, saved: 0, bsrFound: 0, log: ['Every Amazon product already has a real BSR. Nothing to sync.'] });
+        return;
+      }
+      setBsrSync({ running: true, total: queue.length, done: 0, saved: 0, bsrFound: 0, log: [`Queued ${queue.length} ASINs missing a real BSR…`] });
+
+      const CHUNK = 6;
+      for (let i = 0; i < queue.length; i += CHUNK) {
+        const chunk = queue.slice(i, i + CHUNK);
+        try {
+          const r = await fetch('/api/amazon/enrich-batch', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json', ...getAdminHeaders() },
+            body: JSON.stringify({ asins: chunk, limit: CHUNK }),
+          });
+          const data = await r.json();
+          const bsrRows = (data.results || []).filter((x: any) => x.bsr != null);
+          setBsrSync((cur) =>
+            cur
+              ? {
+                  ...cur,
+                  done: i + chunk.length,
+                  saved: cur.saved + (data.enrichedCount || 0),
+                  bsrFound: cur.bsrFound + bsrRows.length,
+                  log: [
+                    ...cur.log.slice(-6),
+                    `Chunk ${Math.ceil((i + chunk.length) / CHUNK)}: ${bsrRows.length}/${chunk.length} real BSRs${
+                      bsrRows.length ? ` (e.g. #${Number(bsrRows[0].bsr).toLocaleString()} · ${bsrRows[0].asin})` : ''
+                    }`,
+                  ],
+                }
+              : cur
+          );
+        } catch {
+          setBsrSync((cur) => (cur ? { ...cur, done: i + chunk.length, log: [...cur.log.slice(-6), 'Chunk failed — network error'] } : cur));
+        }
+      }
+      push('Sync finished — every fetched BSR was saved permanently to the database.');
+      setBsrSync((cur) => (cur ? { ...cur, running: false } : cur));
+      await onSettingsSaved();
+    } catch {
+      setBsrSync({ running: false, total: 0, done: 0, saved: 0, bsrFound: 0, log: ['Sync failed — could not read the catalogue.'] });
+    }
   };
 
   // Save public calculation preferences (no Admin PIN required)
@@ -1087,6 +1157,69 @@ export const SettingsView: React.FC<Props> = ({
                   ))}
                 </div>
               )}
+
+              {/* OWNER BATCH SYNC — real Amazon BSRs for 20–50 products in one click */}
+              <div className="rounded-xl bg-slate-950/70 border border-emerald-500/30 p-2.5 space-y-2">
+                <div className="flex items-center justify-between gap-2 flex-wrap">
+                  <span className="text-slate-100 font-bold text-[11.5px] flex items-center gap-1.5">
+                    <Download className="w-3.5 h-3.5 text-emerald-400" />
+                    Sync Real BSRs (Batch)
+                  </span>
+                  <div className="flex items-center gap-1.5">
+                    <select
+                      value={bsrSyncTarget}
+                      onChange={(e) => setBsrSyncTarget(Number(e.target.value))}
+                      disabled={bsrSync?.running}
+                      className="rounded-lg bg-slate-900 border border-slate-700 px-1.5 py-1 text-[10.5px] font-bold text-slate-200 focus:outline-none focus:border-emerald-500 disabled:opacity-60"
+                      title="How many Amazon products to sync in this run"
+                    >
+                      {[20, 30, 40, 50].map((n) => (
+                        <option key={n} value={n}>
+                          {n} products
+                        </option>
+                      ))}
+                    </select>
+                    <button
+                      type="button"
+                      disabled={bsrSync?.running}
+                      onClick={runBatchBsrSync}
+                      className="inline-flex items-center gap-1 rounded-lg bg-emerald-500 hover:bg-emerald-400 px-2.5 py-1 text-[10.5px] font-extrabold text-slate-950 transition-colors disabled:opacity-60"
+                      title="Fetches /dp/{asin} for every Amazon product missing a real BSR and saves it permanently"
+                    >
+                      {bsrSync?.running ? <Loader2 className="w-3 h-3 animate-spin" /> : <Download className="w-3 h-3" />}
+                      {bsrSync?.running ? 'Syncing…' : 'Sync Real BSRs'}
+                    </button>
+                  </div>
+                </div>
+                <p className="text-[10px] text-slate-400 leading-relaxed">
+                  Auto-fetches the real Amazon <code className="text-emerald-300">/dp/&lt;asin&gt;</code> page for Amazon products
+                  that have no verified BSR yet — real rank, seller, FBA &amp; ratings, saved permanently. Nothing is guessed.
+                </p>
+
+                {bsrSync && (
+                  <div className="rounded-lg border border-slate-700 bg-slate-900/80 p-2 space-y-1.5">
+                    <div className="flex items-center justify-between text-[10px] font-bold">
+                      <span className={bsrSync.running ? 'text-sky-300' : 'text-emerald-300'}>
+                        {bsrSync.running ? 'Syncing live Amazon pages…' : 'Sync complete'}
+                      </span>
+                      <span className="text-slate-300 tabular-nums">
+                        {bsrSync.done}/{bsrSync.total || 0} · real BSRs {bsrSync.bsrFound} · saved {bsrSync.saved}
+                      </span>
+                    </div>
+                    <div className="h-1.5 rounded-full bg-slate-800 overflow-hidden">
+                      <div
+                        className="h-full bg-emerald-500 transition-all"
+                        style={{ width: `${bsrSync.total ? Math.min(100, (bsrSync.done / bsrSync.total) * 100) : 0}%` }}
+                      />
+                    </div>
+                    {bsrSync.log.slice(-3).map((line, i) => (
+                      <div key={i} className="text-[9.5px] text-slate-400 leading-snug truncate" title={line}>
+                        {line}
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
 
               <div className="space-y-2">
                 <div>

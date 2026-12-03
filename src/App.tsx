@@ -622,18 +622,19 @@ export default function App() {
   /** Fetch the REAL Amazon product page (/dp/ASIN) — true BSR, category, seller/FBA, ratings.
    *  Nothing is guessed: if Amazon returns no rank, the card keeps showing "No real BSR yet". */
   const handleFetchAsinData = async (p: EnrichedProduct) => {
-    if (!p.asin) {
-      showToast('This product has no ASIN — open a real Amazon product to fetch /dp data.');
-      return;
-    }
     if (asinFetchingIds.includes(p.id)) return;
     setAsinFetchingIds((ids) => [...ids, p.id]);
-    showToast(`Fetching real Amazon product page for ${p.asin}…`);
+    showToast(
+      p.asin
+        ? `Fetching real Amazon product page for ${p.asin}…`
+        : `Resolving "${(p.title || '').slice(0, 40)}" on Amazon, then fetching its real /dp page…`
+    );
     try {
       const res = await fetch('/api/amazon/product-details', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', ...getRequestHeaders() },
-        body: JSON.stringify({ asin: p.asin, persist: true }),
+        // No ASIN on the card? The server resolves it from the live Amazon search by title.
+        body: JSON.stringify({ asin: p.asin || undefined, query: p.asin ? undefined : p.title, persist: true }),
       });
       const data = await res.json();
       if (res.status === 402 || data.requiresPro || data.requiresSignup) {
@@ -649,9 +650,9 @@ export default function App() {
       const v = data.verified || {};
       showToast(
         v.bsr
-          ? `Real data saved · BSR #${Number(v.bsr).toLocaleString()}${v.sellerName ? ` · Seller: ${v.sellerName}` : ''}${
-              v.isFba ? ' · FBA' : ''
-            }`
+          ? `Real data saved${data.resolvedFromTitle ? ` for ${data.resolvedFromTitle}` : ''} · BSR #${Number(
+              v.bsr
+            ).toLocaleString()}${v.sellerName ? ` · Seller: ${v.sellerName}` : ''}${v.isFba ? ' · FBA' : ''}`
           : data.note || 'Real page fetched and saved — Amazon did not publish a BSR for this ASIN.'
       );
     } catch {

@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { calculateFinancials } from '../server/engines/feeEngine.js';
-import { estimateBsrDemand } from '../server/engines/bsrEngine.js';
+import { estimateBsrDemand, estimateShopifyDemand } from '../server/engines/bsrEngine.js';
 import { fetchLiveProductFromUrl, parseAmazonHtmlFields } from '../server/engines/supplierEngine.js';
 
 /**
@@ -145,4 +145,39 @@ test('REAL page HTML parser: extracts BSR, category, seller, FBA and reviews —
   assert.equal(blank.bsr, null);
   assert.equal(blank.seller, null);
   assert.equal(blank.price, null);
+});
+
+test('SHOPIFY ESTIMATE: always returns a labelled store estimate, never a fake Amazon BSR', () => {
+  const est = estimateShopifyDemand({
+    category: 'home_kitchen',
+    sellingPrice: 29.99,
+    reviews: 1200,
+    rating: 4.5,
+    storeRank: 40,
+    netProfit: 8,
+  });
+  assert.ok(est.monthlyUnits.value > 0, 'Shopify cards must never be empty');
+  assert.equal(est.monthlyUnits.status, 'estimated');
+  assert.equal(est.isShopifyEstimate, true);
+  assert.equal(est.bsr.value, null, 'Shopify must NEVER carry an Amazon BSR');
+  assert.match(est.monthlyUnits.source, /Shopify Store Est\./);
+  assert.match(est.monthlyUnits.source, /reviews|store rank|price velocity/);
+  assert.ok(est.monthlyRevenue.value > 0);
+  assert.ok(est.monthlyProfit.value > 0);
+
+  // No signals at all → still a bounded, labelled estimate (never NaN / null / invented BSR)
+  const bare = estimateShopifyDemand({ category: 'unknown_cat', sellingPrice: 12 });
+  assert.ok(bare.monthlyUnits.value >= 5);
+  assert.equal(bare.bsr.value, null);
+  assert.equal(bare.monthlyUnits.status, 'estimated');
+});
+
+test('SHOPIFY vs AMAZON: Amazon stays strict (no BSR = no sales), Shopify never asks for a BSR', () => {
+  const amazon = estimateBsrDemand({ bsr: null, category: 'home_kitchen', sellingPrice: 25 });
+  assert.equal(amazon.monthlyUnits.value, null, 'Amazon with no real BSR must stay null');
+  assert.equal(amazon.monthlyUnits.status, 'missing');
+
+  const shopify = estimateShopifyDemand({ category: 'home_kitchen', sellingPrice: 25 });
+  assert.notEqual(shopify.monthlyUnits.value, null);
+  assert.equal(shopify.bsr.value, null);
 });

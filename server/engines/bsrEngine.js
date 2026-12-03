@@ -166,6 +166,110 @@ export function estimateBsrDemand({
   };
 }
 
+/**
+ * SHOPIFY STORE DEMAND ESTIMATOR
+ * --------------------------------------------------------------------------
+ * Shopify stores have NO Amazon Best Sellers Rank. Instead of (wrongly) asking for a BSR,
+ * we derive an *explicitly labelled estimate* from the signals a Shopify product actually has:
+ *   1. Shopify store best-seller position (store rank)  -> rank curve
+ *   2. Review count (lifetime social proof)             -> review curve
+ *   3. Price velocity (cheaper unit = faster repeat)    -> price elasticity
+ *   4. Star rating (conversion health)                  -> quality factor
+ * Every factor is bounded, deterministic and printed in `source`, so the number is auditable.
+ * Status is ALWAYS 'estimated' — a Shopify estimate is never passed off as verified data.
+ */
+const SHOPIFY_CATEGORY_BASE = {
+  home_kitchen: 380,
+  beauty_health: 440,
+  electronics: 300,
+  electronics_accessories: 320,
+  toys_games: 400,
+  sports_outdoors: 340,
+  pet_supplies: 460,
+  apparel: 380,
+  footwear: 260,
+  office_products: 240,
+  automotive: 200,
+  watches: 120,
+  general: 300,
+};
+
+const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
+
+export function estimateShopifyDemand({
+  category = 'general',
+  sellingPrice = null,
+  reviews = null,
+  rating = null,
+  storeRank = null,
+  netProfit = null,
+} = {}) {
+  const key = SHOPIFY_CATEGORY_BASE[category] ? category : 'general';
+  const base = SHOPIFY_CATEGORY_BASE[key];
+
+  const price = Number(sellingPrice) > 0 ? Number(sellingPrice) : null;
+  const priceFactor = price ? clamp(Math.pow(30 / price, 0.55), 0.3, 2.4) : 1;
+
+  const revCount = Number(reviews) > 0 ? Number(reviews) : null;
+  const reviewFactor = revCount ? clamp(0.6 + (0.4 * Math.log10(1 + revCount)) / 3.2, 0.6, 2.2) : 1;
+
+  const rank = Number(storeRank) > 0 ? Number(storeRank) : null;
+  const rankFactor = rank ? clamp(Math.pow(200 / rank, 0.3), 0.4, 2.5) : 1;
+
+  const stars = Number(rating) >= 3 && Number(rating) <= 5 ? Number(rating) : null;
+  const ratingFactor = stars ? clamp(0.72 + (stars - 4) * 0.28, 0.62, 1.15) : 1;
+
+  const monthlyUnitsVal = Math.max(
+    5,
+    Math.round(base * priceFactor * reviewFactor * rankFactor * ratingFactor)
+  );
+
+  const parts = [
+    `${key.replace(/_/g, ' ')} Shopify baseline ${base}/mo`,
+    price ? `price velocity $${price} (×${priceFactor.toFixed(2)})` : 'no price signal (×1.00)',
+    revCount ? `${revCount.toLocaleString()} reviews (×${reviewFactor.toFixed(2)})` : 'no review signal (×1.00)',
+    rank ? `store rank #${rank} (×${rankFactor.toFixed(2)})` : 'no store-rank signal (×1.00)',
+    stars ? `${stars}★ (×${ratingFactor.toFixed(2)})` : 'no rating signal (×1.00)',
+  ];
+
+  const source = `Shopify Store Est. — ${parts.join(' · ')} = ${monthlyUnitsVal.toLocaleString()} units/mo`;
+  const unitProfit = Number(netProfit) > 0 ? Number(netProfit) : null;
+
+  return {
+    bsr: {
+      value: null,
+      status: 'missing',
+      source: 'Shopify stores have no Amazon BSR — demand is estimated from store rank, reviews & price velocity',
+    },
+    dailyUnits: { value: round2(monthlyUnitsVal / 30), status: 'estimated', source },
+    monthlyUnits: { value: monthlyUnitsVal, status: 'estimated', source },
+    yearlyUnits: { value: Math.round(monthlyUnitsVal * 12), status: 'estimated', source },
+    monthlyRevenue: {
+      value: price ? round2(monthlyUnitsVal * price) : null,
+      status: price ? 'estimated' : 'missing',
+      source: price ? `Est. units × real selling price $${price}` : 'Selling price required',
+    },
+    yearlyRevenue: {
+      value: price ? round2(monthlyUnitsVal * 12 * price) : null,
+      status: price ? 'estimated' : 'missing',
+      source: price ? `Est. units × 12 × real selling price $${price}` : 'Selling price required',
+    },
+    monthlyProfit: {
+      value: unitProfit ? round2(monthlyUnitsVal * unitProfit) : null,
+      status: unitProfit ? 'estimated' : 'missing',
+      source: unitProfit ? 'Est. units × your real verified unit profit' : 'Add supplier cost for real unit profit',
+    },
+    yearlyProfit: {
+      value: unitProfit ? round2(monthlyUnitsVal * 12 * unitProfit) : null,
+      status: unitProfit ? 'estimated' : 'missing',
+      source: unitProfit ? 'Est. units × 12 × your real verified unit profit' : 'Add supplier cost for real unit profit',
+    },
+    demandTier: 'SHOPIFY STORE EST.',
+    curveNote: `Shopify store estimate (no Amazon BSR on this platform): ${parts.join('; ')}.`,
+    isShopifyEstimate: true,
+  };
+}
+
 export async function fetchKeepaHistory(asin, keepaApiKey) {
   const cleanAsin = String(asin || '').trim().toUpperCase();
   const externalLinks = cleanAsin
