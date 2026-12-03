@@ -33,6 +33,8 @@ const DEFAULT_STORE = {
   userSavedProducts: {},
   customShopifyStores: [],
   ownerSessions: {},
+  inviteCodes: [],
+  vipPasses: {},
   settings: {
     defaultPlatform: 'amazon',
     defaultShippingMode: 'sea_ddp',
@@ -125,6 +127,8 @@ function normalizeStore(parsed) {
       parsed.userSavedProducts && typeof parsed.userSavedProducts === 'object' ? parsed.userSavedProducts : {},
     customShopifyStores: Array.isArray(parsed.customShopifyStores) ? parsed.customShopifyStores : [],
     ownerSessions: parsed.ownerSessions && typeof parsed.ownerSessions === 'object' ? parsed.ownerSessions : {},
+    inviteCodes: Array.isArray(parsed.inviteCodes) ? parsed.inviteCodes : [],
+    vipPasses: parsed.vipPasses && typeof parsed.vipPasses === 'object' ? parsed.vipPasses : {},
     settings: {
       ...DEFAULT_STORE.settings,
       ...(parsed.settings || {}),

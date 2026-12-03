@@ -16,6 +16,12 @@ import {
   Unlock,
   Users,
   Crown,
+  Ticket,
+  Copy,
+  Plus,
+  XCircle,
+  Ban,
+  ChevronRight,
 } from 'lucide-react';
 import { AuthUser, MetaResponse } from '../types';
 import { ProvenanceBadge } from './ProvenanceBadge';
@@ -96,7 +102,111 @@ export const SettingsView: React.FC<Props> = ({
   const [testResult, setTestResult] = useState<{ ok: boolean; msg: string } | null>(null);
   const [clearingCache, setClearingCache] = useState(false);
 
+  // VIP Invite Codes (owner-only): friend / trial access without sharing the master password
+  const [inviteLabel, setInviteLabel] = useState('');
+  const [inviteDays, setInviteDays] = useState(30);
+  const [inviteMaxUses, setInviteMaxUses] = useState(1);
+  const [inviteCodes, setInviteCodes] = useState<
+    Array<{ code: string; label: string; days: number; maxUses: number; uses: number; revoked: boolean; createdAt: number; expiresAt: number; status: string }>
+  >([]);
+  const [inviteLoading, setInviteLoading] = useState(false);
+  const [inviteBusy, setInviteBusy] = useState(false);
+  const [inviteMsg, setInviteMsg] = useState<string | null>(null);
+  const [copiedCode, setCopiedCode] = useState<string | null>(null);
+
   const isAdminUnlocked = Boolean(verifiedAdminPin) || Boolean(ownerSessionUnlocked);
+
+  const adminHeaders = (): Record<string, string> => {
+    const h: Record<string, string> = { 'Content-Type': 'application/json', 'x-client-id': getOrCreateClientId() };
+    const pin = verifiedAdminPin || getOwnerPin();
+    if (pin) h['x-admin-pin'] = pin;
+    return h;
+  };
+
+  const loadInviteCodes = async () => {
+    setInviteLoading(true);
+    try {
+      const res = await fetch('/api/admin/invite-codes', {
+        headers: adminHeaders(),
+        credentials: 'same-origin',
+      });
+      if (res.ok) {
+        const d = await res.json();
+        setInviteCodes(Array.isArray(d.codes) ? d.codes : []);
+      }
+    } catch {
+      // ignore
+    }
+    setInviteLoading(false);
+  };
+
+  const handleCreateInvite = async () => {
+    if (inviteBusy) return;
+    setInviteBusy(true);
+    setInviteMsg(null);
+    try {
+      const res = await fetch('/api/admin/invite-codes', {
+        method: 'POST',
+        headers: adminHeaders(),
+        credentials: 'same-origin',
+        body: JSON.stringify({ label: inviteLabel, days: inviteDays, maxUses: inviteMaxUses }),
+      });
+      const d = await res.json().catch(() => ({}) as any);
+      if (res.ok && d.code?.code) {
+        setInviteMsg(`Created ${d.code.code} — copy it and send to your friend.`);
+        setInviteLabel('');
+        await loadInviteCodes();
+      } else {
+        setInviteMsg(d?.error || 'Could not create the code. Is the Owner console unlocked?');
+      }
+    } catch {
+      setInviteMsg('Network error — please try again.');
+    }
+    setInviteBusy(false);
+  };
+
+  const handleRevokeInvite = async (code: string) => {
+    try {
+      const res = await fetch('/api/admin/invite-codes/revoke', {
+        method: 'POST',
+        headers: adminHeaders(),
+        credentials: 'same-origin',
+        body: JSON.stringify({ code }),
+      });
+      if (res.ok) {
+        setInviteMsg(`${code} revoked — any friend using it is locked out immediately.`);
+        await loadInviteCodes();
+      }
+    } catch {
+      // ignore
+    }
+  };
+
+  const handleCopyInvite = async (code: string) => {
+    let ok = false;
+    try {
+      await navigator.clipboard.writeText(code);
+      ok = true;
+    } catch {
+      // Fallback for non-HTTPS / sandboxed contexts where the Clipboard API is blocked
+      try {
+        const ta = document.createElement('textarea');
+        ta.value = code;
+        ta.style.position = 'fixed';
+        ta.style.opacity = '0';
+        document.body.appendChild(ta);
+        ta.select();
+        ok = document.execCommand('copy');
+        document.body.removeChild(ta);
+      } catch {
+        ok = false;
+      }
+    }
+    if (ok) {
+      setCopiedCode(code);
+      setTimeout(() => setCopiedCode(null), 1600);
+    }
+  };
 
   const loadAdminUsers = async (pin: string) => {
     if (!pin) return;
@@ -116,6 +226,11 @@ export const SettingsView: React.FC<Props> = ({
       loadAdminUsers(verifiedAdminPin);
     }
   }, [verifiedAdminPin]);
+
+  useEffect(() => {
+    if (isAdminUnlocked) void loadInviteCodes();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isAdminUnlocked]);
 
   const handleToggleUserPlan = async (u: AuthUser) => {
     if (!verifiedAdminPin) return;
@@ -974,6 +1089,150 @@ export const SettingsView: React.FC<Props> = ({
           </div>
         )}
       </div>
+
+      {/* 5. VIP INVITE CODES (Owner only — friend / trial access, revocable, stored in Supabase) */}
+      {isAdminUnlocked && (
+        <div className="rounded-2xl border border-emerald-500/30 bg-slate-900/90 p-4 space-y-3">
+          <div className="flex items-start justify-between gap-2 flex-wrap">
+            <div className="flex items-center gap-2">
+              <div className="w-8 h-8 rounded-xl bg-emerald-500/15 border border-emerald-500/35 flex items-center justify-center">
+                <Ticket className="w-4 h-4 text-emerald-400" />
+              </div>
+              <div>
+                <h3 className="text-sm font-bold text-white">VIP Invite Codes</h3>
+                <p className="text-[11px] text-slate-400">
+                  Give friends, clients or trial users full Pro access — without sharing your master owner password.
+                </p>
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={() => void loadInviteCodes()}
+              disabled={inviteLoading}
+              className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-slate-950 border border-slate-700 text-[10px] font-semibold text-slate-300 hover:text-white"
+            >
+              <RefreshCw className={`w-3 h-3 ${inviteLoading ? 'animate-spin' : ''}`} /> Refresh
+            </button>
+          </div>
+
+          {/* generator */}
+          <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-xs">
+            <div className="col-span-2">
+              <label className="block text-[10px] font-semibold text-slate-400 mb-1">Label / who is it for</label>
+              <input
+                type="text"
+                value={inviteLabel}
+                onChange={(e) => setInviteLabel(e.target.value)}
+                placeholder="e.g. Ahmed trial"
+                className="w-full rounded-xl bg-slate-950 border border-slate-800 px-3 py-2 text-white placeholder-slate-500 focus:outline-none focus:border-emerald-500"
+              />
+            </div>
+            <div>
+              <label className="block text-[10px] font-semibold text-slate-400 mb-1">Valid days</label>
+              <input
+                type="number"
+                min={1}
+                max={365}
+                value={inviteDays}
+                onChange={(e) => setInviteDays(Math.max(1, Math.min(365, Number(e.target.value) || 1)))}
+                className="w-full rounded-xl bg-slate-950 border border-slate-800 px-3 py-2 text-white focus:outline-none focus:border-emerald-500"
+              />
+            </div>
+            <div>
+              <label className="block text-[10px] font-semibold text-slate-400 mb-1">Max uses</label>
+              <input
+                type="number"
+                min={1}
+                max={50}
+                value={inviteMaxUses}
+                onChange={(e) => setInviteMaxUses(Math.max(1, Math.min(50, Number(e.target.value) || 1)))}
+                className="w-full rounded-xl bg-slate-950 border border-slate-800 px-3 py-2 text-white focus:outline-none focus:border-emerald-500"
+              />
+            </div>
+          </div>
+
+          <button
+            type="button"
+            onClick={() => void handleCreateInvite()}
+            disabled={inviteBusy}
+            className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-emerald-500 hover:bg-emerald-400 disabled:opacity-50 text-slate-950 text-xs font-extrabold transition-colors"
+          >
+            {inviteBusy ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Plus className="w-3.5 h-3.5" />}
+            {inviteBusy ? 'Generating…' : 'Generate VIP Invite Code'}
+          </button>
+
+          {inviteMsg && (
+            <div className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-emerald-300">
+              <CheckCircle2 className="w-3.5 h-3.5" /> {inviteMsg}
+            </div>
+          )}
+
+          {/* existing codes */}
+          {inviteCodes.length > 0 && (
+            <div className="space-y-1.5 pt-1">
+              {inviteCodes.map((c) => {
+                const statusStyles: Record<string, string> = {
+                  active: 'bg-emerald-500/15 border-emerald-500/40 text-emerald-300',
+                  used: 'bg-slate-700/40 border-slate-600/50 text-slate-400',
+                  expired: 'bg-amber-500/10 border-amber-500/35 text-amber-300',
+                  revoked: 'bg-rose-500/10 border-rose-500/35 text-rose-300',
+                };
+                return (
+                  <div
+                    key={c.code}
+                    className="flex items-center justify-between gap-2 rounded-xl bg-slate-950/70 border border-slate-800 px-3 py-2"
+                  >
+                    <div className="min-w-0">
+                      <div className="flex items-center gap-1.5 flex-wrap">
+                        <code className="text-[11.5px] font-extrabold text-white tracking-wider">{c.code}</code>
+                        <span
+                          className={`rounded-full border px-1.5 py-0.5 text-[9px] font-bold uppercase ${
+                            statusStyles[c.status] || statusStyles.used
+                          }`}
+                        >
+                          {c.status}
+                        </span>
+                      </div>
+                      <div className="text-[10px] text-slate-400 truncate">
+                        {c.label || 'VIP Invite'} · {c.uses}/{c.maxUses} used · {c.days}d · expires{' '}
+                        {new Date(c.expiresAt).toLocaleDateString()}
+                      </div>
+                    </div>
+                    <div className="flex items-center gap-1 shrink-0">
+                      <button
+                        type="button"
+                        onClick={() => void handleCopyInvite(c.code)}
+                        title="Copy code"
+                        className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-slate-900 border border-slate-700 text-[10px] font-bold text-slate-200 hover:text-white"
+                      >
+                        {copiedCode === c.code ? <CheckCircle2 className="w-3 h-3 text-emerald-400" /> : <Copy className="w-3 h-3" />}
+                        {copiedCode === c.code ? 'Copied' : 'Copy'}
+                      </button>
+                      {!c.revoked && c.status === 'active' && (
+                        <button
+                          type="button"
+                          onClick={() => void handleRevokeInvite(c.code)}
+                          title="Revoke immediately"
+                          className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-rose-500/10 border border-rose-500/40 text-[10px] font-bold text-rose-300 hover:text-rose-200"
+                        >
+                          <Ban className="w-3 h-3" /> Revoke
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+
+          <p className="text-[10px] text-slate-500 leading-relaxed">
+            Codes are stored in your persistent database (Supabase) and survive redeploys. A friend opens{' '}
+            <button type="button" onClick={() => onOpenVipAccess?.()} className="text-amber-300 hover:underline">VIP Access</button>{' '}
+            → <span className="text-slate-300">Invite Code</span>, pastes the code, and gets the full database on that
+            device until it expires or you revoke it.
+          </p>
+        </div>
+      )}
     </div>
   );
 };

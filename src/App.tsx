@@ -35,6 +35,8 @@ import { AuthModal } from './components/AuthModal';
 import { OwnerUnlockModal } from './components/OwnerUnlockModal';
 import { VipAccessModal } from './components/VipAccessModal';
 import { LockedProductCard } from './components/LockedProductCard';
+import { Footer } from './components/Footer';
+import { getVipPass, setVipPass, clearVipPass, isVipPassActive } from './utils/vipPass';
 import { verifyOwnerPin, ownerUnlockUrl } from './utils/ownerUnlock';
 import { UpgradeModal } from './components/UpgradeModal';
 import {
@@ -88,6 +90,7 @@ export default function App() {
 
   const [allCatalog, setAllCatalog] = useState<EnrichedProduct[]>([]);
   const [lockedCatalogCount, setLockedCatalogCount] = useState<number>(0);
+  const [curatedCatalogCount, setCuratedCatalogCount] = useState<number>(0);
   const [serverTotals, setServerTotals] = useState<{ total: number; amazon: number; shopify: number }>({
     total: 0,
     amazon: 0,
@@ -153,7 +156,12 @@ export default function App() {
   const [hasByokKey, setHasByokKey] = useState<boolean>(() => Boolean(getByokKey()));
   const [isAdminUnlocked, setIsAdminUnlocked] = useState<boolean>(() => Boolean(getOwnerPin()));
 
-  const isPro = authUser?.plan === 'pro' || isAdminUnlocked;
+  // VIP invite pass (friend / trial access) — server-validated, cached locally for instant UI
+  const [vipPassActive, setVipPassActive] = useState<boolean>(() => isVipPassActive());
+  const [vipPassLabel, setVipPassLabel] = useState<string | null>(() => getVipPass()?.label || null);
+  const [vipPassExpiry, setVipPassExpiry] = useState<number | null>(() => getVipPass()?.expiresAt ?? null);
+
+  const isPro = authUser?.plan === 'pro' || isAdminUnlocked || vipPassActive;
   const canFetchLive = isPro || hasByokKey;
   const FREE_TOP_PER_CATEGORY = meta?.settings?.saas?.freeTopPerCategory ?? 15;
   const FREE_CARDS_LIMIT = meta?.security?.freeCardsLimit ?? 5;
@@ -213,12 +221,24 @@ export default function App() {
       if (c) {
         setAllCatalog(c.items || []);
         setLockedCatalogCount(Number(c.lockedCount || 0));
+        setCuratedCatalogCount(Number(c.curatedCount || 0));
         setServerTotals({
           total: Number(c.total || 0),
           amazon: Number(c.countsByPlatform?.amazon || 0),
           shopify: Number(c.countsByPlatform?.shopify || 0),
         });
         setLockedPreviews(Array.isArray(c.lockedPreviews) ? c.lockedPreviews : []);
+        // Server is the source of truth for VIP invite passes (revoked/expired passes drop instantly)
+        if (c.vipActive) {
+          setVipPassActive(true);
+          const local = getVipPass();
+          if (local?.label) setVipPassLabel(local.label);
+        } else if (isVipPassActive()) {
+          clearVipPass();
+          setVipPassActive(false);
+          setVipPassLabel(null);
+          setVipPassExpiry(null);
+        }
         setDailyPick(c.dailyPick || null);
         setLiveFeedMeta(c.liveFeedMeta || null);
         setActiveProduct((prev) => prev || c.items?.[0] || null);
@@ -1638,22 +1658,24 @@ export default function App() {
                               />
                             ))}
 
-                            {/* Cards #6 onwards → blurred real-product teasers for public visitors */}
-                            {!isPro &&
-                              (lockedPreviews.length > 0 ? lockedPreviews.slice(0, 4) : [null, null, null]).map(
-                                (preview, i) => (
-                                  <LockedProductCard
-                                    key={`locked-${preview?.id || i}`}
-                                    preview={preview}
-                                    currency={currency}
-                                    onUnlock={() =>
-                                      openUpgradeModal(
-                                        `Unlock all ${filteredSectionProducts.length + lockedCatalogCount}+ winning products — you are seeing the first ${FREE_CARDS_LIMIT} free cards.`
-                                      )
-                                    }
-                                  />
-                                )
-                              )}
+                            {/* Cards #6 onwards → max 2 distinct blurred rows + ONE glass unlock card */}
+                            {!isPro && (
+                              <LockedProductCard
+                                previews={lockedPreviews}
+                                currency={currency}
+                                totalLocked={(() => {
+                                  // Curated catalogue size → clean marketing figure (331 → "330+")
+                                  const n = Math.max(curatedCatalogCount || 0, serverTotals.total || 0, lockedCatalogCount || 0);
+                                  return n > 20 ? Math.floor(n / 10) * 10 : n;
+                                })()}
+                                onUnlock={() =>
+                                  openUpgradeModal(
+                                    `Unlock all ${filteredSectionProducts.length + lockedCatalogCount}+ winning products — you are seeing the first ${FREE_CARDS_LIMIT} free cards.`
+                                  )
+                                }
+                                onRedeem={() => setVipModalOpen(true)}
+                              />
+                            )}
                           </div>
                         )}
                       </ErrorBoundary>
@@ -1885,6 +1907,9 @@ export default function App() {
               )}
             </>
           )}
+
+          {/* Paddle-ready legal footer: Terms, Privacy, Refund, Contact (modal views) */}
+          <Footer />
         </main>
       </div>
 
@@ -1931,6 +1956,26 @@ export default function App() {
       <VipAccessModal
         open={vipModalOpen}
         onClose={() => setVipModalOpen(false)}
+        vipPassLabel={vipPassLabel}
+        vipPassExpiry={vipPassExpiry}
+        onVipPassActivated={(pass) => {
+          setVipPass({ code: pass.code, label: pass.label, plan: 'pro', expiresAt: pass.expiresAt ?? null });
+          setVipPassActive(true);
+          setVipPassLabel(pass.label || 'VIP Invite');
+          setVipPassExpiry(pass.expiresAt ?? null);
+          setToast(`VIP access activated${pass.label ? ` — ${pass.label}` : ''}! All products unlocked.`);
+          setTimeout(() => setToast(null), 4600);
+          refreshAll();
+        }}
+        onVipPassCleared={() => {
+          clearVipPass();
+          setVipPassActive(false);
+          setVipPassLabel(null);
+          setVipPassExpiry(null);
+          setToast('VIP pass removed from this device.');
+          setTimeout(() => setToast(null), 3600);
+          refreshAll();
+        }}
         onUnlocked={() => {
           setIsAdminUnlocked(true);
           setToast('Owner VIP Mode activated — unlimited everything unlocked!');

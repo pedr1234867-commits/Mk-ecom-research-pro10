@@ -115,9 +115,42 @@ function getAuthUser(req) {
   return findUserById(payload.sub);
 }
 
+// ==================== VIP INVITE PASSES (friend / trial access) ====================
+const INVITE_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+
+function randomInviteSegment(len = 4) {
+  const bytes = crypto.randomBytes(len);
+  let out = '';
+  for (let i = 0; i < len; i++) out += INVITE_ALPHABET[bytes[i] % INVITE_ALPHABET.length];
+  return out;
+}
+
+export function generateInviteCode() {
+  return `VIP-${randomInviteSegment(4)}-${randomInviteSegment(4)}`;
+}
+
+/** Active (non-expired) VIP pass bound to this device, if any. */
+function getActiveVipPass(req) {
+  const store = readStore();
+  const pass = (store.vipPasses || {})[getClientIdentity(req)];
+  if (!pass) return null;
+  if (pass.revoked) return null;
+  if (pass.expiresAt && Number(pass.expiresAt) < Date.now()) return null;
+  return pass;
+}
+
+function inviteCodeStatus(code, now = Date.now()) {
+  if (!code) return 'invalid';
+  if (code.revoked) return 'revoked';
+  if (code.expiresAt && Number(code.expiresAt) < now) return 'expired';
+  if (Number(code.uses || 0) >= Number(code.maxUses || 1)) return 'used';
+  return 'active';
+}
+
 function isProMember(req, user) {
   if (isAdminRequest(req)) return true;
   if (user && user.plan === 'pro') return true;
+  if (getActiveVipPass(req)) return true;
   return false;
 }
 
@@ -504,6 +537,140 @@ export function createApp() {
     res.json({ updated: true, user: sanitizeUser(updated) });
   });
 
+  // ==================== OWNER: VIP INVITE CODES ====================
+  app.get('/api/admin/invite-codes', (req, res) => {
+    if (!isAdminRequest(req)) return res.status(403).json({ error: 'Owner access required.' });
+    const store = readStore();
+    const now = Date.now();
+    const codes = (store.inviteCodes || [])
+      .slice()
+      .sort((a, b) => Number(b.createdAt || 0) - Number(a.createdAt || 0))
+      .map((c) => ({ ...c, status: inviteCodeStatus(c, now) }));
+    res.json({ total: codes.length, codes });
+  });
+
+  app.post('/api/admin/invite-codes', (req, res) => {
+    if (!isAdminRequest(req)) return res.status(403).json({ error: 'Owner access required.' });
+    const store = readStore();
+    store.inviteCodes = store.inviteCodes || [];
+
+    const label = String(req.body?.label || '').trim().slice(0, 60) || 'Friend / Trial';
+    const days = Math.max(1, Math.min(365, Number(req.body?.days) || 30));
+    const maxUses = Math.max(1, Math.min(50, Number(req.body?.maxUses) || 1));
+
+    let code = generateInviteCode();
+    let guard = 0;
+    while (store.inviteCodes.some((c) => c.code === code) && guard++ < 20) code = generateInviteCode();
+
+    const entry = {
+      code,
+      label,
+      days,
+      maxUses,
+      uses: 0,
+      usedBy: [],
+      revoked: false,
+      createdAt: Date.now(),
+      expiresAt: Date.now() + days * 24 * 60 * 60 * 1000,
+    };
+    store.inviteCodes.unshift(entry);
+    if (store.inviteCodes.length > 200) store.inviteCodes = store.inviteCodes.slice(0, 200);
+    writeStore(store);
+
+    console.log(`[invite] created ${code} (${label}, ${days}d, maxUses=${maxUses})`);
+    res.json({ created: true, code: entry, status: inviteCodeStatus(entry) });
+  });
+
+  app.post('/api/admin/invite-codes/revoke', (req, res) => {
+    if (!isAdminRequest(req)) return res.status(403).json({ error: 'Owner access required.' });
+    const target = String(req.body?.code || '').trim().toUpperCase();
+    const store = readStore();
+    const entry = (store.inviteCodes || []).find((c) => c.code === target);
+    if (!entry) return res.status(404).json({ error: 'Invite code not found.' });
+    entry.revoked = true;
+    entry.revokedAt = Date.now();
+    // kill any live VIP passes created by this code
+    store.vipPasses = store.vipPasses || {};
+    for (const [cid, pass] of Object.entries(store.vipPasses)) {
+      if (pass && pass.code === target) store.vipPasses[cid] = { ...pass, revoked: true };
+    }
+    writeStore(store);
+    console.log(`[invite] revoked ${target}`);
+    res.json({ revoked: true, code: entry });
+  });
+
+  app.post('/api/admin/invite-codes/delete', (req, res) => {
+    if (!isAdminRequest(req)) return res.status(403).json({ error: 'Owner access required.' });
+    const target = String(req.body?.code || '').trim().toUpperCase();
+    const store = readStore();
+    const before = (store.inviteCodes || []).length;
+    store.inviteCodes = (store.inviteCodes || []).filter((c) => c.code !== target);
+    writeStore(store);
+    res.json({ deleted: before !== store.inviteCodes.length });
+  });
+
+  // ==================== REDEEM A VIP INVITE CODE (friend / trial) ====================
+  app.post('/api/vip/redeem', (req, res) => {
+    const raw = String(req.body?.code || '').trim().toUpperCase();
+    if (!raw) return res.status(400).json({ error: 'Enter your invite code.' });
+
+    const store = readStore();
+    store.inviteCodes = store.inviteCodes || [];
+    const entry = store.inviteCodes.find((c) => c.code === raw);
+    if (!entry) return res.status(404).json({ error: 'Invalid invite code. Please check with the owner.' });
+
+    const status = inviteCodeStatus(entry);
+    if (status === 'revoked') return res.status(410).json({ error: 'This invite code has been revoked.' });
+    if (status === 'expired') return res.status(410).json({ error: 'This invite code has expired.' });
+    if (status === 'used') return res.status(410).json({ error: 'This invite code has already been fully used.' });
+
+    const cid = getClientIdentity(req);
+    const expiresAt = Math.min(
+      Number(entry.expiresAt) || Date.now() + 30 * 86400000,
+      Date.now() + (Number(entry.days) || 30) * 86400000
+    );
+
+    store.vipPasses = store.vipPasses || {};
+    store.vipPasses[cid] = {
+      code: entry.code,
+      label: entry.label || 'VIP Invite',
+      plan: 'pro',
+      createdAt: Date.now(),
+      expiresAt,
+      revoked: false,
+    };
+
+    entry.uses = Number(entry.uses || 0) + 1;
+    entry.usedBy = [...(entry.usedBy || []), { cid, at: Date.now(), expiresAt }].slice(-50);
+    entry.lastUsedAt = Date.now();
+    writeStore(store);
+
+    console.log(`[vip-redeem] ${entry.code} → cid=${cid} until ${new Date(expiresAt).toISOString()}`);
+    res.json({
+      verified: true,
+      vipMode: true,
+      plan: 'pro',
+      label: entry.label,
+      code: entry.code,
+      expiresAt,
+      days: entry.days,
+    });
+  });
+
+  // Is this device currently on an active VIP invite pass? (used to restore UI on reload)
+  app.get('/api/vip/pass', (req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    const pass = getActiveVipPass(req);
+    if (!pass) return res.json({ active: false });
+    res.json({
+      active: true,
+      plan: pass.plan || 'pro',
+      label: pass.label || 'VIP Invite',
+      code: pass.code,
+      expiresAt: pass.expiresAt || null,
+    });
+  });
+
   app.get('/api/health', (_req, res) => {
     res.setHeader('Cache-Control', 'no-store');
     res.json({
@@ -837,6 +1004,8 @@ export function createApp() {
       lockedPreviews,
       freeCardsLimit: FREE_CARDS_LIMIT,
       freePlanLocked: !isUnlocked,
+      vipActive: Boolean(getActiveVipPass(req)),
+      curatedCount: SEED_PRODUCTS.length,
       countsByPlatform,
       countsByCategory,
       dailyPick: dailyPick
