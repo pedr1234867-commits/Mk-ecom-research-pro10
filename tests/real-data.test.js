@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { calculateFinancials } from '../server/engines/feeEngine.js';
-import { estimateBsrDemand, estimateShopifyDemand } from '../server/engines/bsrEngine.js';
+import { estimateBsrDemand, estimateShopifyDemand, categoryKeyFromAmazonLabel } from '../server/engines/bsrEngine.js';
 import { fetchLiveProductFromUrl, fetchAmazonDpDirect, parseAmazonHtmlFields } from '../server/engines/supplierEngine.js';
 import { readFileSync } from 'node:fs';
 
@@ -219,4 +219,13 @@ test('BSR PARSER: every real Amazon rank layout works, and a "#1 Best Seller" ba
   assert.equal(badge.bsr, null, 'a Best Seller badge is not a Best Sellers Rank');
   const empty = parseAmazonHtmlFields(wrap('<div>Free delivery on this item</div>'));
   assert.equal(empty.bsr, null);
+});
+
+test('BSR→SALES CURVE uses the REAL Amazon rank category, not a title guess', () => {
+  assert.equal(categoryKeyFromAmazonLabel('Home & Kitchen'), 'home_kitchen');
+  assert.equal(categoryKeyFromAmazonLabel('Beauty & Personal Care'), 'beauty_health');
+  assert.equal(categoryKeyFromAmazonLabel('Pet Supplies'), 'pet_supplies');
+  assert.equal(categoryKeyFromAmazonLabel('Electronics'), 'electronics');
+  assert.equal(categoryKeyFromAmazonLabel('Clothing, Shoes & Jewelry'), 'apparel');
+  assert.equal(categoryKeyFromAmazonLabel('Nonsense Category'), null);
 });

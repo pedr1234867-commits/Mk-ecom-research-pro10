@@ -13,7 +13,7 @@ import {
 } from './engines/feeEngine.js';
 import { analyzeAuthenticityRisk } from './engines/authenticityEngine.js';
 import { generateProductReview } from './engines/reviewEngine.js';
-import { estimateBsrDemand, estimateShopifyDemand, fetchKeepaHistory } from './engines/bsrEngine.js';
+import { estimateBsrDemand, estimateShopifyDemand, categoryKeyFromAmazonLabel, fetchKeepaHistory } from './engines/bsrEngine.js';
 import { analyzeWinningAndSaturation, selectDailyWinningPick } from './engines/winningEngine.js';
 import { getLiveShopifyFeed, LIVE_SHOPIFY_STORES } from './engines/liveFeedEngine.js';
 import {
@@ -1486,9 +1486,36 @@ export function createApp() {
         ],
       };
 
+      // Use the category Amazon ACTUALLY ranks this product in (from the real BSR line)
+      // so the BSR→sales curve always matches reality instead of a title guess.
+      const realRankCategory = df.bsrCategory || (freshUsable && fresh.bsrCategory) || null;
+      const mappedCategory = realRankCategory ? categoryKeyFromAmazonLabel(realRankCategory) : null;
+      if (mappedCategory) merged.category = mappedCategory;
+
       // Ships from Amazon + sold by a 3P seller ⇒ FBA (only when Amazon actually said so).
       if (merged.isFba == null && df.shipsFrom && /amazon/i.test(df.shipsFrom) && merged.sellerName && !/^amazon/i.test(merged.sellerName)) {
         merged.isFba = true;
+      }
+
+      const noRealDataAtAll =
+        merged.bsr == null &&
+        merged.sellingPrice?.value == null &&
+        !merged.sellerName &&
+        merged.ratingsTotal == null &&
+        /^Amazon Product \(/i.test(String(merged.title || ''));
+
+      if (noRealDataAtAll) {
+        return res.status(404).json({
+          error:
+            'Amazon returned no product page for this ASIN — BSR not listed on Amazon for this item. Nothing was invented or guessed.',
+          reason: direct.blocked
+            ? 'Amazon served a bot-check page instead of the product page.'
+            : 'The /dp page returned no BSR, price, seller or ratings.',
+          attempts: merged.scrapeAttempts,
+          provider: 'none',
+          asin: extracted,
+          diagnosticsUrl: '/api/diagnostics/scraper-key',
+        });
       }
 
       if (!byokScraperApiKey && !isAdminRequest(req)) {

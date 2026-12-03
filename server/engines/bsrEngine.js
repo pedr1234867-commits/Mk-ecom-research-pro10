@@ -196,6 +196,29 @@ const SHOPIFY_CATEGORY_BASE = {
 
 const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
 
+/**
+ * Map a REAL Amazon category label (from the /dp Best Sellers Rank line) to the internal
+ * curve key, so the sales forecast always uses the curve of the category Amazon actually
+ * ranks the product in — never a title guess.
+ */
+export function categoryKeyFromAmazonLabel(label = '') {
+  const t = String(label || '').toLowerCase();
+  if (!t) return null;
+  if (/home & kitchen|kitchen|dining|furniture|bedding|bath/.test(t)) return 'home_kitchen';
+  if (/beauty|personal care|health|household/.test(t)) return 'beauty_health';
+  if (/electronics accessory|camera & photo|cell phone|computer accessory/.test(t)) return 'electronics_accessories';
+  if (/electronics|computers|tv & video|audio/.test(t)) return 'electronics';
+  if (/toys|games/.test(t)) return 'toys_games';
+  if (/sports|outdoors|fitness/.test(t)) return 'sports_outdoors';
+  if (/pet supplies/.test(t)) return 'pet_supplies';
+  if (/clothing|apparel|fashion/.test(t)) return 'apparel';
+  if (/shoes|footwear|jewelry/.test(t)) return 'footwear';
+  if (/office products|office/.test(t)) return 'office_products';
+  if (/automotive|industrial/.test(t)) return 'automotive';
+  if (/watch/.test(t)) return 'watches';
+  return null;
+}
+
 export function estimateShopifyDemand({
   category = 'general',
   sellingPrice = null,
