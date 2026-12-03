@@ -35,6 +35,8 @@ interface Props {
   onFetchAsinData?: (p: EnrichedProduct) => void;
   /** True while this card's real-ASIN fetch is running. */
   asinFetching?: boolean;
+  /** Exact failure reason for THIS card (shown in amber so nothing fails silently). */
+  fetchError?: string | null;
 }
 
 const CX = '121A22';
@@ -62,6 +64,7 @@ export const ProductGridCard: React.FC<Props> = ({
   onOpenDetail,
   onFetchAsinData,
   asinFetching = false,
+  fetchError = null,
 }) => {
   const [supplierOpen, setSupplierOpen] = useState(false);
   const dropdownRef = useRef<HTMLDivElement>(null);
@@ -340,6 +343,7 @@ export const ProductGridCard: React.FC<Props> = ({
                 title={product.bsrDemand?.bsr?.source || 'Real Amazon Best Sellers Rank'}
               >
                 <Check className="w-2.5 h-2.5" /> BSR #{Number(realBsr).toLocaleString()}
+                {monthlyUnits != null ? <span className="text-emerald-200/80">• {Math.round(monthlyUnits).toLocaleString()}/mo</span> : null}
               </span>
             ) : (
               <span className="inline-flex items-center gap-1 rounded-md border border-slate-700/70 bg-[#0E141B] px-1.5 py-0.5 text-[9.5px] font-semibold text-slate-400">
@@ -359,6 +363,16 @@ export const ProductGridCard: React.FC<Props> = ({
                 {product.sellerName}
               </span>
             )}
+          </div>
+        )}
+
+        {/* ---------- Per-card failure reason: never fail silently ---------- */}
+        {fetchError && (
+          <div
+            className="mt-1.5 rounded-md border border-amber-500/35 bg-amber-500/10 px-2 py-1 text-[9.5px] font-semibold text-amber-200 leading-snug"
+            title={fetchError}
+          >
+            ⚠ {fetchError.length > 130 ? `${fetchError.slice(0, 130)}…` : fetchError}
           </div>
         )}
 

@@ -119,6 +119,7 @@ export default function App() {
   const [searchQuery, setSearchQuery] = useState('');
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [asinFetchingIds, setAsinFetchingIds] = useState<string[]>([]);
+  const [asinFetchErrors, setAsinFetchErrors] = useState<Record<string, string>>({});
   const [serverSearch, setServerSearch] = useState<{ key: string; total: number; items: EnrichedProduct[] }>({
     key: '',
     total: 0,
@@ -624,6 +625,11 @@ export default function App() {
   const handleFetchAsinData = async (p: EnrichedProduct) => {
     if (asinFetchingIds.includes(p.id)) return;
     setAsinFetchingIds((ids) => [...ids, p.id]);
+    setAsinFetchErrors((prev) => {
+      const next = { ...prev };
+      delete next[p.id];
+      return next;
+    });
     showToast(
       p.asin
         ? `Fetching real Amazon product page for ${p.asin}…`
@@ -637,22 +643,39 @@ export default function App() {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', ...getRequestHeaders() },
         // No ASIN on the card? The server resolves it from the live Amazon search by title.
-        body: JSON.stringify({ asin: p.asin || undefined, query: p.asin ? undefined : p.title, persist: true }),
+        // ASIN → product URL → title, in that order. The server also extracts /dp/([A-Z0-9]{10}).
+        body: JSON.stringify({
+          asin: p.asin || undefined,
+          url: p.asin ? undefined : (p as any).url || (p as any).productUrl || (p as any).amazonUrl || undefined,
+          query: p.asin ? undefined : p.title,
+          persist: true,
+        }),
         signal: controller.signal,
       });
       const data = await res.json();
       if (res.status === 402 || data.requiresPro || data.requiresSignup) {
-        openUpgradeModal(data.error);
+        const msg = data.error || 'Free real-ASIN fetches used up for today.';
+        setAsinFetchErrors((m) => ({ ...m, [p.id]: msg }));
+        showToast(msg);
+        openUpgradeModal(msg);
         return;
       }
       if (!res.ok) {
-        setFetchError(data.reason || data.error || 'Could not fetch real Amazon data for this ASIN.');
-        showToast(`${data.error || 'Real /dp fetch failed — nothing was invented.'} Tap Settings → “Test live key”.`);
+        const msg = data.error || data.reason || `Real /dp fetch failed (HTTP ${res.status}).`;
+        setAsinFetchErrors((m) => ({ ...m, [p.id]: msg }));
+        setFetchError(msg);
+        showToast(msg);
         return;
       }
       clearTimeout(timer);
       await refreshAll();
       const v = data.verified || {};
+      if (v.bsr == null) {
+        setAsinFetchErrors((m) => ({
+          ...m,
+          [p.id]: data.note || 'BSR not listed on Amazon for this item — nothing was invented.',
+        }));
+      }
       showToast(
         v.bsr
           ? `Real data saved${data.resolvedFromTitle ? ` for ${data.resolvedFromTitle}` : ''} · BSR #${Number(
@@ -662,11 +685,11 @@ export default function App() {
       );
     } catch (err) {
       const aborted = err instanceof DOMException && err.name === 'AbortError';
-      showToast(
-        aborted
-          ? 'Fetch timed out after 30s — Amazon did not answer. Nothing was invented; try again.'
-          : 'Network error while fetching real Amazon data — nothing was invented.'
-      );
+      const msg = aborted
+        ? 'Fetch timed out after 30s — Amazon did not answer. Nothing was invented; try again.'
+        : 'Network error while fetching real Amazon data — nothing was invented.';
+      setAsinFetchErrors((m) => ({ ...m, [p.id]: msg }));
+      showToast(msg);
     } finally {
       clearTimeout(timer);
       setAsinFetchingIds((ids) => ids.filter((id) => id !== p.id));
@@ -2053,6 +2076,7 @@ export default function App() {
                                 onOpenDetail={handleInspectProduct}
                                 onFetchAsinData={handleFetchAsinData}
                                 asinFetching={asinFetchingIds.includes(p.id)}
+                                fetchError={asinFetchErrors[p.id] || null}
                               />
                             ))}
 

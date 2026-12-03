@@ -229,3 +229,12 @@ test('BSR→SALES CURVE uses the REAL Amazon rank category, not a title guess', 
   assert.equal(categoryKeyFromAmazonLabel('Clothing, Shoes & Jewelry'), 'apparel');
   assert.equal(categoryKeyFromAmazonLabel('Nonsense Category'), null);
 });
+
+test('GUEST ACCESS: the /dp route no longer blocks guests behind an instant 402 signup wall', () => {
+  const src = readFileSync(new URL('../server/index.js', import.meta.url), 'utf8');
+  const route = src.slice(src.indexOf("app.post('/api/amazon/product-details'"), src.indexOf("app.post('/api/amazon/enrich-batch'"));
+  assert.ok(!/requiresSignup:\s*true/.test(route), 'guests must not be walled off from the free quota');
+  assert.ok(/quota\.exhausted/.test(route), 'quota exhaustion is still enforced');
+  assert.ok(/ok:\s*true/.test(route), 'the response exposes an explicit ok flag');
+  assert.ok(/maxDuration/.test(readFileSync(new URL('../vercel.json', import.meta.url), 'utf8')), 'Vercel function budget must be raised');
+});

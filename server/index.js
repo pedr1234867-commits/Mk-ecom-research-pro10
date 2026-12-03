@@ -1354,22 +1354,14 @@ export function createApp() {
       const isPro = isProMember(req, authUser);
       let quota = getDailyQuotaStatus(clientKey);
 
-      if (!isPro && !byokScraperApiKey) {
-        if (!authUser) {
-          return res.status(402).json({
-            requiresSignup: true,
-            requiresPro: true,
-            dailyQuota: quota,
-            error: 'Create a free account to get 3 free live credits, or upgrade to Pro ($19/mo) for unlimited real ASIN lookups.',
-          });
-        }
-        if (quota.exhausted) {
-          return res.status(402).json({
-            requiresPro: true,
-            dailyQuota: quota,
-            error: `You have used all ${quota.limit} free live credits for today. Upgrade to Pro ($19/mo) for unlimited real ASIN data.`,
-          });
-        }
+      // NOTE: guests (not signed in) and VIP passes are ALLOWED to use the free daily quota —
+      // the button must never die on an instant 402. Only an exhausted quota stops a fetch.
+      if (!isPro && !byokScraperApiKey && quota.exhausted) {
+        return res.status(402).json({
+          requiresPro: true,
+          dailyQuota: quota,
+          error: `You've used your ${quota.limit} free real-ASIN fetches for today. Add your own free ScraperAPI key in Settings (or go Pro) for unlimited real BSR data.`,
+        });
       }
 
       const target = asinInput || urlInput || '';
@@ -1557,6 +1549,11 @@ export function createApp() {
       };
 
       res.json({
+        ok: true,
+        asin: extracted,
+        bsr: verified.bsr,
+        monthlySales: verified.monthlyUnits,
+        category: verified.category,
         product: enriched,
         verified,
         savedToDatabase: didPersist,
@@ -1576,6 +1573,96 @@ export function createApp() {
       });
     } catch (err) {
       res.status(400).json({ error: err.message || 'Failed to fetch real Amazon ASIN data' });
+    }
+  });
+
+  // GET /api/amazon/bsr?asin=B000809QN4 — the same real /dp fetch, shaped for direct curl tests.
+  // Returns { ok, asin, bsr, monthlySales, category } with REAL Amazon numbers (or an honest reason).
+  app.get('/api/amazon/bsr', async (req, res) => {
+    try {
+      const asin = extractAsin(String(req.query.asin || req.query.url || ''));
+      if (!asin) {
+        return res.status(400).json({ ok: false, error: 'Pass ?asin=<10-char Amazon ASIN> or ?url=<amazon /dp link>.' });
+      }
+
+      const store = readStore();
+      const byokScraperApiKey = String(req.headers['x-user-scraperapi-key'] || '').trim();
+      const isAdmin = isAdminRequest(req);
+      const isPro = isProMember(req, getAuthUser(req));
+      const clientKey = getClientIdentity(req);
+      let quota = getDailyQuotaStatus(clientKey);
+      if (!isPro && !byokScraperApiKey && quota.exhausted) {
+        return res.status(402).json({ ok: false, requiresPro: true, dailyQuota: quota, error: 'Free real-ASIN fetches used up for today.' });
+      }
+
+      const effectiveKeys = { ...store.settings.apiKeys, ...(byokScraperApiKey ? { byokScraperApiKey } : {}) };
+      const direct = await fetchAmazonDpDirect(asin, effectiveKeys, { timeoutMs: 8000 });
+      const df = direct.fields || {};
+
+      let fresh = null;
+      if (df.bsr == null) {
+        fresh = await withTimeout(
+          fetchLiveProductFromUrl(`https://www.amazon.com/dp/${asin}`, effectiveKeys, { ignoreCache: true }),
+          18000,
+          null
+        );
+      }
+      const freshUsable = fresh && !fresh.cameFromLocalDb && !fresh.requiresManualEntry;
+      const cachedCard = getCachedAsin(asin) || {};
+
+      const merged = {
+        ...cachedCard,
+        ...(freshUsable ? fresh : {}),
+        title: df.title || (freshUsable && fresh.title) || cachedCard.title,
+        bsr: df.bsr ?? (freshUsable ? fresh.bsr : null) ?? cachedCard.bsr ?? null,
+        bsrCategory: df.bsrCategory || (freshUsable ? fresh.bsrCategory : null) || cachedCard.bsrCategory || null,
+        sellerName: df.seller || (freshUsable ? fresh.sellerName : null) || cachedCard.sellerName || null,
+        rating: df.rating ?? (freshUsable ? fresh.rating : null) ?? cachedCard.rating ?? null,
+        ratingsTotal: df.reviews ?? (freshUsable ? fresh.ratingsTotal : null) ?? cachedCard.ratingsTotal ?? null,
+        sellingPrice:
+          df.price != null
+            ? { value: df.price, status: 'verified', source: `Amazon /dp buy box (live · ${direct.label})` }
+            : (freshUsable && fresh.sellingPrice?.value != null ? fresh.sellingPrice : cachedCard.sellingPrice),
+        fetchedVia: df.bsr != null ? `ScraperAPI Direct /dp · ${direct.label}` : (freshUsable && fresh.fetchedVia) || cachedCard.fetchedVia,
+      };
+
+      const mappedCategory = merged.bsrCategory ? categoryKeyFromAmazonLabel(merged.bsrCategory) : null;
+      if (mappedCategory) merged.category = mappedCategory;
+
+      const enriched = enrichProduct(merged, store.settings);
+      const bsr = enriched.bsrDemand?.bsr?.value ?? null;
+      const monthlySales = enriched.bsrDemand?.monthlyUnits?.value ?? null;
+
+      if (!byokScraperApiKey && !isAdmin) quota = incrementDailyQuotaUsage(clientKey);
+
+      const saved = bsr != null || merged.sellingPrice?.value != null || merged.sellerName || merged.ratingsTotal != null;
+      if (saved) {
+        if (monthlySales != null) merged.monthlyUnits = enriched.bsrDemand.monthlyUnits;
+        setCachedAsin(asin, merged, merged.fetchedVia || 'Amazon /dp ScraperAPI', { permanent: true });
+      }
+
+      res.json({
+        ok: bsr != null,
+        asin,
+        bsr,
+        monthlySales,
+        category: enriched.bsrDemand?.bsr?.source || merged.bsrCategory || null,
+        categoryLabel: merged.bsrCategory || null,
+        seller: merged.sellerName || null,
+        rating: merged.rating ?? null,
+        reviews: merged.ratingsTotal ?? null,
+        price: merged.sellingPrice?.value ?? null,
+        savedToDatabase: saved,
+        provider: merged.fetchedVia || null,
+        attempts: [
+          { endpoint: 'direct /dp (8s abort)', status: direct.status, ms: direct.ms, bytes: direct.bytes, tier: direct.tier },
+          ...((freshUsable && fresh.scrapeAttempts) || []),
+        ],
+        reason: bsr != null ? null : 'BSR not listed on Amazon for this item — nothing was invented.',
+        dailyQuota: quota,
+      });
+    } catch (err) {
+      res.status(500).json({ ok: false, error: err.message || 'BSR lookup failed' });
     }
   });
 
