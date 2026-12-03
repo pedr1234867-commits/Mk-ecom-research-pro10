@@ -672,7 +672,19 @@ export function parseAmazonHtmlFields(rawHtml) {
   return out;
 }
 
-export async function fetchLiveProductFromUrl(rawInput, apiKeys = {}) {
+/** A cached ASIN record only counts if it holds REAL data (never serve an empty shell from cache). */
+function cachedAsinHasRealData(cached) {
+  if (!cached) return false;
+  const hasBsr = cached.bsr !== null && cached.bsr !== undefined;
+  const hasPrice = cached.sellingPrice?.value != null;
+  const hasRatings = cached.ratingsTotal != null;
+  const hasSeller = Boolean(cached.sellerName);
+  const hasTitle = Boolean(cached.title) && !/^Amazon Product \(/i.test(String(cached.title));
+  return hasBsr || hasPrice || hasRatings || hasSeller || hasTitle;
+}
+
+export async function fetchLiveProductFromUrl(rawInput, apiKeys = {}, options = {}) {
+  const { ignoreCache = false } = options;
   const input = String(rawInput || '').trim();
   if (!input) {
     throw new Error('Please enter a Shopify product/store URL, Amazon URL, or ASIN.');
@@ -684,10 +696,11 @@ export async function fetchLiveProductFromUrl(rawInput, apiKeys = {}) {
   if (asin || /amazon\./i.test(input)) {
     const productUrl = asin ? `https://www.amazon.com/dp/${asin}` : input;
 
-    // A0: Check 24-Hour Persistent Database Cache FIRST (0 free API credits spent!)
-    if (asin) {
+    // A0: Check the persistent database cache FIRST (0 free API credits spent!) —
+    // but skip it for an explicit "Fetch real data" click, and never serve an empty record.
+    if (asin && !ignoreCache) {
       const cached = getCachedAsin(asin);
-      if (cached) {
+      if (cachedAsinHasRealData(cached)) {
         return cached;
       }
     }
@@ -1126,6 +1139,8 @@ export async function fetchLiveProductFromUrl(rawInput, apiKeys = {}) {
 
     const title = scrapedTitle || `Amazon Product (${asin || 'URL'})`;
     const category = inferCategoryFromText(title);
+    // NOTE: this honest-but-empty result is deliberately NOT cached — a blocked fetch must be
+    // retried next time instead of poisoning the database with an empty record.
 
     return {
       fetchedVia: scrapedTitle ? 'Amazon Public Page Parse' : 'Amazon ASIN Detected (Bot Protection Active)',

@@ -1369,7 +1369,8 @@ export function createApp() {
 
       const fresh = await fetchLiveProductFromUrl(
         String(target).includes('amazon') ? String(target) : `https://www.amazon.com/dp/${extracted}`,
-        effectiveKeys
+        effectiveKeys,
+        { ignoreCache: true }
       );
 
       if (!fresh || fresh.cameFromLocalDb || fresh.requiresManualEntry) {
@@ -1401,7 +1402,13 @@ export function createApp() {
         quota = incrementDailyQuotaUsage(clientKey);
       }
 
-      if (persist) {
+      const producedRealData =
+        merged.bsr != null ||
+        merged.sellingPrice?.value != null ||
+        merged.sellerName ||
+        merged.ratingsTotal != null ||
+        (merged.verifiedFields || []).length > 0;
+      if (persist && producedRealData) {
         setCachedAsin(extracted, merged, fresh.fetchedVia || 'Amazon /dp ScraperAPI', { permanent: true });
       }
 
@@ -1451,8 +1458,8 @@ export function createApp() {
       for (const asin of list) {
         try {
           const fresh = await withTimeout(
-            fetchLiveProductFromUrl(`https://www.amazon.com/dp/${asin}`, effectiveKeys),
-            20000,
+            fetchLiveProductFromUrl(`https://www.amazon.com/dp/${asin}`, effectiveKeys, { ignoreCache: true }),
+            45000,
             null
           );
           if (!fresh || fresh.cameFromLocalDb) {
@@ -1461,7 +1468,15 @@ export function createApp() {
           }
           const cachedCard = getCachedAsin(asin) || {};
           const merged = { ...cachedCard, ...fresh, supplierCost: cachedCard.supplierCost || fresh.supplierCost };
-          setCachedAsin(asin, merged, fresh.fetchedVia || 'Amazon /dp ScraperAPI', { permanent: true });
+          const hasReal =
+            merged.bsr != null ||
+            merged.sellingPrice?.value != null ||
+            merged.sellerName ||
+            merged.ratingsTotal != null ||
+            (merged.verifiedFields || []).length > 0;
+          if (hasReal) {
+            setCachedAsin(asin, merged, fresh.fetchedVia || 'Amazon /dp ScraperAPI', { permanent: true });
+          }
           const enriched = enrichProduct(merged, store.settings);
           results.push({
             asin,
