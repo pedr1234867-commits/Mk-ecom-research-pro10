@@ -272,7 +272,9 @@ export function enrichProduct(product, settings = {}) {
 
   // Shopify stores have NO Amazon BSR — never leave a Shopify card empty or asking for one.
   // Derive an explicitly-labelled Shopify Store Est. from store rank, reviews & price velocity.
-  if (merged.platform === 'shopify' && bsrDemand.monthlyUnits?.value == null) {
+  // A Shopify product can NEVER carry an Amazon BSR — so Shopify always uses the labelled
+  // store estimate (unless the user typed their own real monthly-units figure).
+  if (merged.platform === 'shopify' && merged.monthlyEstSales == null) {
     bsrDemand = estimateShopifyDemand({
       category: merged.category,
       sellingPrice: financials.inputs.sellingPrice?.value ?? merged.sellingPrice?.value ?? null,
@@ -1497,6 +1499,13 @@ export function createApp() {
 
       const store = readStore();
       const byokScraperApiKey = String(req.headers['x-user-scraperapi-key'] || '').trim();
+      const isAdmin = isAdminRequest(req);
+      const isPro = isProMember(req, getAuthUser(req));
+      if (!isAdmin && !byokScraperApiKey && !isPro) {
+        return res.status(403).json({
+          error: 'Batch BSR sync needs the Owner PIN (Settings → Admin Console) or your own free ScraperAPI key.',
+        });
+      }
       const effectiveKeys = { ...store.settings.apiKeys, ...(byokScraperApiKey ? { byokScraperApiKey } : {}) };
 
       // Run the whole chunk in parallel — a 6-ASIN chunk lands in one ScraperAPI round-trip window
