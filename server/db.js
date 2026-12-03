@@ -24,6 +24,8 @@ const DEFAULT_STORE = {
   compareIds: [],
   asinCache: {},
   amazonSearchCache: {},
+  // Permanently saved product changes with REAL user-entered inputs (supplier cost → real margin).
+  productOverrides: {},
   cacheStats: {
     hits: 0,
     savedCredits: 0,
@@ -130,6 +132,8 @@ function normalizeStore(parsed) {
     savedProducts: hydratedSaved,
     compareIds: Array.isArray(parsed.compareIds) ? parsed.compareIds : [],
     asinCache: parsed.asinCache && typeof parsed.asinCache === 'object' ? parsed.asinCache : {},
+    productOverrides:
+      parsed.productOverrides && typeof parsed.productOverrides === 'object' ? parsed.productOverrides : {},
     amazonSearchCache:
       parsed.amazonSearchCache && typeof parsed.amazonSearchCache === 'object' ? parsed.amazonSearchCache : {},
     cacheStats: {
@@ -250,8 +254,9 @@ export function getCachedAsin(asin) {
   if (!entry || !entry.cachedAt || !entry.data) return null;
 
   const ageMs = Date.now() - Number(entry.cachedAt);
-  if (ageMs > ASIN_CACHE_TTL_MS) {
-    // Expired (>24h)
+  if (!entry.permanent && ageMs > ASIN_CACHE_TTL_MS) {
+    // Expired (>24h) — only non-permanent entries expire. Real /dp verified data
+    // (BSR, category, seller, ratings) is kept forever in the database.
     delete store.asinCache[key];
     writeStore(store);
     return null;
@@ -271,14 +276,18 @@ export function getCachedAsin(asin) {
   };
 }
 
-export function setCachedAsin(asin, data, provider = 'Amazon API') {
+export function setCachedAsin(asin, data, provider = 'Amazon API', options = {}) {
   if (!asin || !data) return;
   const key = String(asin).toUpperCase().trim();
   const store = readStore();
   store.asinCache = store.asinCache || {};
+  const previous = store.asinCache[key];
   store.asinCache[key] = {
     cachedAt: Date.now(),
     provider,
+    // permanent = real /dp page verified data — kept forever (never TTL-expired)
+    permanent: Boolean(options.permanent) || Boolean(previous?.permanent),
+    verifiedAt: options.permanent ? new Date().toISOString() : previous?.verifiedAt || null,
     data,
   };
   writeStore(store);
@@ -296,6 +305,8 @@ export function getAsinCacheSummary() {
       asin,
       provider: v.provider || 'Amazon API',
       cachedAt: new Date(v.cachedAt).toISOString(),
+      permanent: Boolean(v.permanent),
+      verifiedAt: v.verifiedAt || null,
     })),
     hits: store.cacheStats?.hits || 0,
     savedCredits: store.cacheStats?.savedCredits || 0,
@@ -348,6 +359,38 @@ export function setCachedAmazonSearch(query, items, provider = 'Amazon ScraperAP
     items,
   };
   writeStore(store);
+}
+
+/**
+ * Persist a product's REAL inputs permanently (supplier cost entered by the user → real margin,
+ * or a verified /dp fetch). Nothing is invented; we store exactly what was provided.
+ */
+export function saveProductOverride(product) {
+  if (!product || !product.id) return null;
+  const store = readStore();
+  store.productOverrides = store.productOverrides || {};
+  const entries = store.productOverrides;
+  entries[product.id] = {
+    savedAt: new Date().toISOString(),
+    data: product,
+  };
+  // keep the map bounded and predictable
+  const keys = Object.keys(entries);
+  if (keys.length > 600) {
+    keys
+      .sort((a, b) => String(entries[a].savedAt).localeCompare(String(entries[b].savedAt)))
+      .slice(0, keys.length - 600)
+      .forEach((k) => delete entries[k]);
+  }
+  writeStore(store);
+  return { id: product.id, savedAt: entries[product.id].savedAt };
+}
+
+export function getAllProductOverrides() {
+  const store = readStore();
+  return Object.values(store.productOverrides || {})
+    .map((entry) => entry?.data)
+    .filter(Boolean);
 }
 
 export function getAllCachedAmazonProducts() {

@@ -20,9 +20,10 @@ export const ProvenanceBadge: React.FC<Props> = ({ status, source, compact = fal
       label: compact ? 'EST' : 'Estimated',
       Icon: AlertTriangle,
     },
+    // Nothing alarming: a calm, helpful prompt instead of a red "MISS" error.
     missing: {
-      cls: 'bg-rose-500/15 text-rose-300 border-rose-500/30',
-      label: compact ? 'MISS' : 'Missing',
+      cls: 'bg-slate-500/12 text-slate-300 border-slate-500/30',
+      label: compact ? 'ADD' : 'Add real data',
       Icon: HelpCircle,
     },
   };

@@ -1,0 +1,124 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { calculateFinancials } from '../server/engines/feeEngine.js';
+import { estimateBsrDemand } from '../server/engines/bsrEngine.js';
+import { fetchLiveProductFromUrl } from '../server/engines/supplierEngine.js';
+
+/**
+ * STRICT ZERO-FAKE-DATA RULES
+ * 1. Monthly sales exist ONLY when a real BSR (or user-entered units) exists.
+ * 2. Profit margin exists ONLY when a real supplier cost exists.
+ * 3. Real Amazon /dp page data (BSR, seller, FBA, ratings) is parsed verbatim — never guesswork.
+ */
+
+test('ZERO-FAKE: no BSR and no user units ⇒ monthly/daily/yearly sales stay null', () => {
+  const r = estimateBsrDemand({ bsr: null, monthlyEstSales: null, category: 'home_kitchen', sellingPrice: null });
+  assert.equal(r.monthlyUnits.value, null);
+  assert.equal(r.dailyUnits.value, null);
+  assert.equal(r.yearlyUnits.value, null);
+  assert.equal(r.bsr.value, null);
+  assert.equal(r.bsr.status, 'missing');
+  assert.ok(/BSR/i.test(r.monthlyUnits.source));
+});
+
+test('ZERO-FAKE: a real BSR produces a sales forecast labelled from the real rank', () => {
+  const r = estimateBsrDemand({ bsr: 1200, category: 'home_kitchen' });
+  assert.ok(typeof r.monthlyUnits.value === 'number' && r.monthlyUnits.value > 0);
+  assert.equal(r.bsr.status, 'verified');
+  assert.match(String(r.bsr.source), /BSR #1,200/);
+});
+
+test('ZERO-FAKE: no supplier cost ⇒ net profit / margin / ROI are null, never 0 or invented', () => {
+  const fin = calculateFinancials({
+    platform: 'amazon',
+    category: 'home_kitchen',
+    sellingPrice: { value: 29.99, status: 'verified', source: 'Amazon buybox' },
+    supplierCost: { value: null, status: 'missing', source: 'Not entered' },
+    weightLb: { value: 1, status: 'verified', source: 'Amazon specs' },
+    inboundShipping: { value: null, status: 'missing', source: 'Not entered' },
+    customsDutyRate: 0.03,
+    adTacosRate: 0.1,
+  });
+  assert.equal(fin.active.netProfit.value, null);
+  assert.equal(fin.active.marginPct.value, null);
+  assert.equal(fin.active.roiPct.value, null);
+});
+
+test('ZERO-FAKE: a real supplier cost produces a real margin and is labelled verified', () => {
+  const fin = calculateFinancials({
+    platform: 'amazon',
+    category: 'home_kitchen',
+    sellingPrice: { value: 29.99, status: 'verified', source: 'Amazon buybox' },
+    supplierCost: { value: 6.5, status: 'verified', source: 'Real Alibaba quote' },
+    weightLb: { value: 1, status: 'verified', source: 'Amazon specs' },
+    inboundShipping: { value: 1.2, status: 'verified', source: 'Freight quote' },
+    customsDutyRate: 0.03,
+    adTacosRate: 0.1,
+  });
+  assert.ok(fin.active.netProfit.value > 0);
+  assert.ok(fin.active.marginPct.value > 0);
+  assert.equal(fin.inputs.supplierCost.status, 'verified');
+});
+
+test('REAL /dp page: ScraperAPI product payload is parsed into real BSR, seller, FBA and ratings', async () => {
+  const realFetch = globalThis.fetch;
+  globalThis.fetch = async () =>
+    new Response(
+      JSON.stringify({
+        name: 'REAL TEST PRODUCT — Stainless Vacuum Bottle 32oz',
+        brand: 'RealBrand',
+        pricing: '$34.99',
+        average_rating: 4.6,
+        total_reviews: 18432,
+        sold_by: 'Sold by RealBrand Official',
+        ships_from: 'Amazon',
+        product_information: {
+          item_weight: '1.2 pounds',
+          best_sellers_rank: ['#1,432 in Home & Kitchen (See Top 100)', '#12 in Tumblers & Water Glasses'],
+        },
+        high_res_images: ['https://m.media-amazon.com/images/I/realtest.jpg'],
+      }),
+      { status: 200, headers: { 'Content-Type': 'application/json' } }
+    );
+  try {
+    const product = await fetchLiveProductFromUrl('https://www.amazon.com/dp/B0REALTEST', {
+      scraperApiKey: 'test-key-1',
+    });
+    assert.equal(product.bsr, 1432, 'real BSR must be parsed from the /dp page');
+    assert.equal(product.sellerName, 'RealBrand Official');
+    assert.equal(product.isFba, true, 'ships from Amazon ⇒ FBA');
+    assert.equal(product.ratingsTotal, 18432);
+    assert.equal(product.rating, 4.6);
+    assert.equal(product.sellingPrice.value, 34.99);
+    assert.match(String(product.bsrCategory), /Home & Kitchen/);
+    assert.ok(product.verifiedFields.includes('bsr'));
+    assert.ok(product.verifiedFields.includes('seller'));
+  } finally {
+    globalThis.fetch = realFetch;
+  }
+});
+
+test('REAL /dp page: when Amazon publishes no rank, BSR stays null (no invented values)', async () => {
+  const realFetch = globalThis.fetch;
+  globalThis.fetch = async () =>
+    new Response(
+      JSON.stringify({
+        name: 'NO RANK PRODUCT',
+        pricing: '$19.99',
+        average_rating: null,
+        total_reviews: 0,
+        product_information: { item_weight: '8 ounces' },
+      }),
+      { status: 200, headers: { 'Content-Type': 'application/json' } }
+    );
+  try {
+    const product = await fetchLiveProductFromUrl('https://www.amazon.com/dp/B0NORANK01', {
+      scraperApiKey: 'test-key-1',
+    });
+    assert.equal(product.bsr, null);
+    assert.equal(product.sellerName, null);
+    assert.equal(product.isFba, null);
+  } finally {
+    globalThis.fetch = realFetch;
+  }
+});

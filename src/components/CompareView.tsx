@@ -334,7 +334,7 @@ export const CompareView: React.FC<Props> = ({
                         </div>
                       </div>
                     ) : (
-                      <span className="text-slate-500">Missing Cost / Vol</span>
+                      <span className="text-slate-500">Add cost / volume</span>
                     )}
                   </td>
                 ))}

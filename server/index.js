@@ -22,6 +22,7 @@ import {
   searchLiveAmazonProducts,
   lookupSupplierCost,
   getLiveExchangeRates,
+  extractAsin,
 } from './engines/supplierEngine.js';
 import { REFERENCE_CATALOG } from '../api/_data/catalog.js';
 import { SEED_PRODUCTS, SEED_COUNTS } from '../api/_data/seedCatalog.js';
@@ -36,6 +37,10 @@ import {
   clearAsinCache,
   getAllCachedAmazonProducts,
   getCachedAmazonSearch,
+  getCachedAsin,
+  setCachedAsin,
+  saveProductOverride,
+  getAllProductOverrides,
   searchLocalAmazonDatabase,
   verifyAdminPin,
   getDailyQuotaStatus,
@@ -998,6 +1003,8 @@ export function createApp() {
       for (const item of customStore.products || []) map.set(item.id, item);
     }
     for (const item of userSavedList) map.set(item.id, item);
+    // Products a user/owner saved with REAL inputs (e.g. real supplier cost → real margin)
+    for (const item of getAllProductOverrides()) if (item?.id) map.set(item.id, item);
 
     const allEnriched = Array.from(map.values()).map((p) => enrichProduct(p, store.settings));
 
@@ -1280,6 +1287,190 @@ export function createApp() {
       });
     } catch (err) {
       res.status(400).json({ error: err.message || 'Live Amazon search failed' });
+    }
+  });
+
+  // ==================== SAVE REAL USER INPUTS (zero fake data) ====================
+  // Persists a product exactly as the user entered it (real supplier cost → real profit margin)
+  // so the verified margin appears on the card and survives restarts / other devices.
+  app.post('/api/products/save-real-inputs', async (req, res) => {
+    try {
+      const { product } = req.body || {};
+      if (!product || !product.id) return res.status(400).json({ error: 'A full product object is required.' });
+
+      const store = readStore();
+      const enriched = enrichProduct(product, store.settings);
+      const saved = saveProductOverride(enriched);
+      if (product.asin) {
+        setCachedAsin(product.asin, { ...enriched, id: `live-amz-${product.asin}` }, 'User verified inputs', {
+          permanent: true,
+        });
+      }
+      res.json({
+        saved: true,
+        savedAt: saved?.savedAt || null,
+        product: enriched,
+        marginPct: enriched.financials?.active?.marginPct?.value ?? null,
+        monthlyUnits: enriched.bsrDemand?.monthlyUnits?.value ?? null,
+        realInputs: {
+          supplierCost: enriched.financials?.inputs?.supplierCost?.value ?? null,
+          sellingPrice: enriched.financials?.inputs?.sellingPrice?.value ?? null,
+          bsr: enriched.bsrDemand?.bsr?.value ?? null,
+        },
+      });
+    } catch (err) {
+      res.status(400).json({ error: err.message || 'Could not save real inputs' });
+    }
+  });
+
+  // ==================== REAL AMAZON /dp/{asin} PRODUCT PAGE DATA ====================
+  // Fetches the ACTUAL product detail page (not the shallow search card) via ScraperAPI
+  // (SCRAPERAPI_KEY_1 auto-rotation) and extracts REAL BSR, category, seller/FBA status and
+  // ratings — then saves them PERMANENTLY to the database. Zero guessed numbers.
+  app.post('/api/amazon/product-details', async (req, res) => {
+    try {
+      const { asin: asinInput, url: urlInput, query: queryInput, persist = true } = req.body || {};
+      const store = readStore();
+      const authUser = getAuthUser(req);
+      const clientKey = getClientIdentity(req);
+      const byokScraperApiKey = String(req.headers['x-user-scraperapi-key'] || '').trim();
+      const isPro = isProMember(req, authUser);
+      let quota = getDailyQuotaStatus(clientKey);
+
+      if (!isPro && !byokScraperApiKey) {
+        if (!authUser) {
+          return res.status(402).json({
+            requiresSignup: true,
+            requiresPro: true,
+            dailyQuota: quota,
+            error: 'Create a free account to get 3 free live credits, or upgrade to Pro ($19/mo) for unlimited real ASIN lookups.',
+          });
+        }
+        if (quota.exhausted) {
+          return res.status(402).json({
+            requiresPro: true,
+            dailyQuota: quota,
+            error: `You have used all ${quota.limit} free live credits for today. Upgrade to Pro ($19/mo) for unlimited real ASIN data.`,
+          });
+        }
+      }
+
+      const target = asinInput || urlInput || '';
+      const extracted = extractAsin(String(target));
+      if (!extracted) {
+        return res.status(400).json({ error: 'Enter a valid Amazon ASIN or /dp/ product URL.' });
+      }
+
+      const effectiveKeys = {
+        ...store.settings.apiKeys,
+        ...(byokScraperApiKey ? { byokScraperApiKey } : {}),
+      };
+
+      const fresh = await fetchLiveProductFromUrl(
+        String(target).includes('amazon') ? String(target) : `https://www.amazon.com/dp/${extracted}`,
+        effectiveKeys
+      );
+
+      if (!fresh || fresh.cameFromLocalDb || fresh.requiresManualEntry) {
+        return res.status(404).json({
+          error:
+            'Amazon did not return a real product page for this ASIN right now. Nothing was invented — try again later or add your own free ScraperAPI key.',
+        });
+      }
+
+      // Keep the real data ALREADY known from the search card (price/title/image) when /dp omits it.
+      const cachedCard = getCachedAsin(extracted) || {};
+      const merged = {
+        ...cachedCard,
+        ...fresh,
+        title: fresh.title || cachedCard.title,
+        brand: fresh.brand || cachedCard.brand,
+        imageUrl: fresh.imageUrl || cachedCard.imageUrl,
+        rating: fresh.rating ?? cachedCard.rating ?? null,
+        ratingsTotal: fresh.ratingsTotal ?? cachedCard.ratingsTotal ?? null,
+        bsr: fresh.bsr ?? cachedCard.bsr ?? null,
+        supplierCost: cachedCard.supplierCost || fresh.supplierCost,
+        monthlyEstSales: cachedCard.monthlyEstSales ?? fresh.monthlyEstSales ?? null,
+      };
+
+      if (!byokScraperApiKey && !isAdminRequest(req)) {
+        quota = incrementDailyQuotaUsage(clientKey);
+      }
+
+      if (persist) {
+        setCachedAsin(extracted, merged, fresh.fetchedVia || 'Amazon /dp ScraperAPI', { permanent: true });
+      }
+
+      const enriched = enrichProduct(merged, store.settings);
+      const verified = {
+        bsr: enriched.bsrDemand?.bsr?.value ?? null,
+        bsrSource: enriched.bsrDemand?.bsr?.source || null,
+        category: enriched.financials?.categoryLabel || null,
+        sellerName: merged.sellerName || null,
+        isFba: merged.isFba ?? null,
+        rating: merged.rating ?? null,
+        ratingsTotal: merged.ratingsTotal ?? null,
+        sellingPrice: enriched.financials?.inputs?.sellingPrice?.value ?? null,
+        monthlyUnits: enriched.bsrDemand?.monthlyUnits?.value ?? null,
+        fields: merged.verifiedFields || [],
+      };
+
+      res.json({
+        product: enriched,
+        verified,
+        savedToDatabase: Boolean(persist),
+        hasRealBsr: verified.bsr !== null,
+        provider: merged.fetchedVia || 'Amazon /dp page',
+        dailyQuota: quota,
+      });
+    } catch (err) {
+      res.status(400).json({ error: err.message || 'Failed to fetch real Amazon ASIN data' });
+    }
+  });
+
+  // Bulk enrichment of freshly pulled live-search products (top N only — real /dp calls).
+  app.post('/api/amazon/enrich-batch', async (req, res) => {
+    try {
+      const { asins } = req.body || {};
+      const list = Array.isArray(asins) ? asins.filter(Boolean).slice(0, 3) : [];
+      if (list.length === 0) return res.status(400).json({ error: 'Send an array of ASINs to enrich.' });
+
+      const store = readStore();
+      const byokScraperApiKey = String(req.headers['x-user-scraperapi-key'] || '').trim();
+      const effectiveKeys = { ...store.settings.apiKeys, ...(byokScraperApiKey ? { byokScraperApiKey } : {}) };
+
+      const results = [];
+      for (const asin of list) {
+        try {
+          const fresh = await withTimeout(
+            fetchLiveProductFromUrl(`https://www.amazon.com/dp/${asin}`, effectiveKeys),
+            20000,
+            null
+          );
+          if (!fresh || fresh.cameFromLocalDb) {
+            results.push({ asin, enriched: false, reason: 'No real /dp response' });
+            continue;
+          }
+          const cachedCard = getCachedAsin(asin) || {};
+          const merged = { ...cachedCard, ...fresh, supplierCost: cachedCard.supplierCost || fresh.supplierCost };
+          setCachedAsin(asin, merged, fresh.fetchedVia || 'Amazon /dp ScraperAPI', { permanent: true });
+          const enriched = enrichProduct(merged, store.settings);
+          results.push({
+            asin,
+            enriched: true,
+            bsr: enriched.bsrDemand?.bsr?.value ?? null,
+            monthlyUnits: enriched.bsrDemand?.monthlyUnits?.value ?? null,
+            sellerName: merged.sellerName || null,
+            isFba: merged.isFba ?? null,
+          });
+        } catch (err) {
+          results.push({ asin, enriched: false, reason: err.message || 'failed' });
+        }
+      }
+
+      res.json({ enrichedCount: results.filter((r) => r.enriched).length, results });
+    } catch (err) {
+      res.status(400).json({ error: err.message || 'Batch enrichment failed' });
     }
   });
 

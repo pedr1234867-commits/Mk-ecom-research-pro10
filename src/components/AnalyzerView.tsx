@@ -16,6 +16,9 @@ import {
   RefreshCw,
   Flame,
   LineChart,
+  Download,
+  Check,
+  Info,
 } from 'lucide-react';
 import {
   EnrichedProduct,
@@ -28,6 +31,18 @@ import { ProvenanceBadge } from './ProvenanceBadge';
 import { RiskReportCard } from './RiskReportCard';
 import { ProductReviewCard } from './ProductReviewCard';
 import { formatMoney, formatCompactMoney } from '../utils/format';
+import { getAuthToken, getByokKey, getOrCreateClientId, getOwnerPin } from '../utils/storage';
+
+const requestHeaders = (): Record<string, string> => {
+  const headers: Record<string, string> = { 'x-client-id': getOrCreateClientId() };
+  const token = getAuthToken();
+  if (token) headers.Authorization = `Bearer ${token}`;
+  const byok = getByokKey();
+  if (byok) headers['x-user-scraperapi-key'] = byok;
+  const pin = getOwnerPin();
+  if (pin) headers['x-admin-pin'] = pin;
+  return headers;
+};
 
 interface Props {
   product: EnrichedProduct;
@@ -53,7 +68,48 @@ export const AnalyzerView: React.FC<Props> = ({
   const [lookupLoading, setLookupLoading] = useState(false);
   const [supplierLookup, setSupplierLookup] = useState<SupplierLookupResult | null>(null);
   const [keepaLoading, setKeepaLoading] = useState(false);
+  const [dpLoading, setDpLoading] = useState(false);
+  const [dpNotice, setDpNotice] = useState<string | null>(null);
   const [keepaData, setKeepaData] = useState<KeepaHistoryResult | null>(null);
+
+  const realBsr = draft.bsrDemand?.bsr?.value ?? draft.bsr ?? null;
+  const netProfitValue = draft.financials?.active?.netProfit?.value ?? null;
+
+  /** Fetch the REAL Amazon /dp page for this ASIN — BSR, seller, FBA, ratings. No guessing. */
+  const handleFetchDpData = async () => {
+    if (!draft.asin) {
+      setDpNotice('No ASIN on this product — open a real Amazon product to fetch /dp data.');
+      return;
+    }
+    setDpLoading(true);
+    setDpNotice(null);
+    try {
+      const res = await fetch('/api/amazon/product-details', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', ...requestHeaders() },
+        body: JSON.stringify({ asin: draft.asin, persist: true }),
+      });
+      const data = await res.json();
+      if (!res.ok || !data.product) {
+        setDpNotice(data.error || 'Amazon did not return a real page for this ASIN — nothing was invented.');
+        return;
+      }
+      setDraft(data.product);
+      onProductUpdated(data.product);
+      const v = data.verified || {};
+      setDpNotice(
+        v.bsr
+          ? `Verified from the live Amazon page and saved to the database · BSR #${Number(v.bsr).toLocaleString()}${
+              v.category ? ` in ${v.category}` : ''
+            }${v.isFba ? ' · FBA' : ''}`
+          : 'Live page saved — Amazon publishes no BSR for this ASIN, so sales stay blank (no fake numbers).'
+      );
+    } catch {
+      setDpNotice('Network error while fetching the real Amazon page.');
+    } finally {
+      setDpLoading(false);
+    }
+  };
 
   useEffect(() => {
     setDraft(product);
@@ -101,7 +157,9 @@ export const AnalyzerView: React.FC<Props> = ({
           enriched.isCompared = draft.isCompared;
           setDraft(enriched);
           onProductUpdated(enriched);
+          return enriched;
         }
+        return null;
       } finally {
         setRecalculating(false);
       }
@@ -126,7 +184,18 @@ export const AnalyzerView: React.FC<Props> = ({
       parsed === null || Number.isNaN(parsed)
         ? { value: null, status: 'missing' as ProvenanceStatus, source: 'Not entered — never invented' }
         : { value: parsed, status, source };
-    recalc({ [field]: nextMetric } as Partial<EnrichedProduct>);
+    recalc({ [field]: nextMetric } as Partial<EnrichedProduct>).then((updated) => {
+      if (!updated) return;
+      // REAL data only: once the user types a real supplier cost / price / weight, save it
+      // permanently so the verified margin shows on the product card (Supabase-backed store).
+      if (updated.financials?.inputs?.supplierCost?.value != null || updated.financials?.inputs?.sellingPrice?.value != null) {
+        fetch('/api/products/save-real-inputs', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', ...requestHeaders() },
+          body: JSON.stringify({ product: updated }),
+        }).catch(() => {});
+      }
+    });
   };
 
   const handleRunSupplierLookup = async () => {
@@ -243,6 +312,59 @@ export const AnalyzerView: React.FC<Props> = ({
                 >
                   Google Trends <ExternalLink className="w-2.5 h-2.5" />
                 </a>
+              </div>
+
+              {/* ============ REAL /dp/{asin} DATA — zero fake numbers ============ */}
+              <div className="rounded-xl border border-[#1E293B] bg-[#0E141B] px-2.5 py-2 space-y-1.5">
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="text-[10px] font-bold uppercase tracking-wider text-slate-500">Real Amazon data</span>
+                  {realBsr !== null ? (
+                    <span
+                      className="inline-flex items-center gap-1 rounded-md border border-emerald-500/25 bg-emerald-500/10 px-1.5 py-0.5 text-[10px] font-bold text-emerald-300"
+                      title={draft.bsrDemand?.bsr?.source || 'Real Amazon Best Sellers Rank'}
+                    >
+                      <Check className="w-2.5 h-2.5" /> BSR #{Number(realBsr).toLocaleString()}
+                    </span>
+                  ) : (
+                    <span className="inline-flex items-center gap-1 rounded-md border border-[#1E293B] bg-[#131A22] px-1.5 py-0.5 text-[10px] font-semibold text-slate-400">
+                      <Info className="w-2.5 h-2.5" /> BSR not published yet
+                    </span>
+                  )}
+                  {draft.isFba === true && (
+                    <span className="rounded-md border border-sky-500/25 bg-sky-500/10 px-1.5 py-0.5 text-[10px] font-bold text-sky-300">FBA</span>
+                  )}
+                  {draft.sellerName && (
+                    <span className="rounded-md border border-[#1E293B] bg-[#131A22] px-1.5 py-0.5 text-[10px] font-semibold text-slate-300 truncate max-w-[160px]" title="Real seller on the Amazon page">
+                      {draft.sellerName}
+                    </span>
+                  )}
+                  {draft.rating != null && (
+                    <span className="rounded-md border border-amber-500/25 bg-amber-500/10 px-1.5 py-0.5 text-[10px] font-bold text-amber-300">
+                      ★ {draft.rating}
+                      {draft.ratingsTotal ? ` · ${Number(draft.ratingsTotal).toLocaleString()} reviews` : ''}
+                    </span>
+                  )}
+                  <button
+                    type="button"
+                    onClick={handleFetchDpData}
+                    disabled={dpLoading || !draft.asin}
+                    className="ml-auto inline-flex items-center gap-1 rounded-lg bg-sky-500/15 border border-sky-500/40 hover:bg-sky-500/25 px-2.5 py-1.5 text-[10.5px] font-extrabold text-sky-300 transition-colors disabled:opacity-60"
+                    title="Fetch the real Amazon product page (/dp/ASIN) via ScraperAPI and save it permanently"
+                  >
+                    {dpLoading ? <Loader2 className="w-3 h-3 animate-spin" /> : <Download className="w-3 h-3" />}
+                    {dpLoading ? 'Fetching real page…' : 'Fetch Real BSR / Sales'}
+                  </button>
+                </div>
+                {dpNotice && <div className="text-[10px] text-slate-400">{dpNotice}</div>}
+                {netProfitValue === null && (
+                  <button
+                    type="button"
+                    onClick={() => document.getElementById('supplier-cost-input')?.focus()}
+                    className="inline-flex items-center gap-1 text-[10.5px] font-bold text-emerald-300 hover:text-emerald-200 underline decoration-dotted underline-offset-2"
+                  >
+                    <Info className="w-3 h-3" /> Enter supplier cost for real margin
+                  </button>
+                )}
               </div>
 
               <input
@@ -363,7 +485,7 @@ export const AnalyzerView: React.FC<Props> = ({
             <span className="text-slate-600">·</span>
             <span className="text-amber-300 font-semibold">{f.dataIntegrity.counts.estimated} Est.</span>
             <span className="text-slate-600">·</span>
-            <span className="text-rose-300 font-semibold">{f.dataIntegrity.counts.missing} Missing</span>
+            <span className="text-slate-400 font-semibold">{f.dataIntegrity.counts.missing} to add</span>
           </div>
         </div>
       </div>
@@ -571,7 +693,7 @@ export const AnalyzerView: React.FC<Props> = ({
                 >
                   {bsr.monthlyProfit.value !== null
                     ? formatCompactMoney(bsr.monthlyProfit.value, currency, rates)
-                    : 'Missing Cost'}
+                    : 'Add real cost'}
                 </div>
                 <div className="text-[10px] text-slate-500 mt-0.5">After FBA/fees</div>
               </div>
@@ -593,7 +715,7 @@ export const AnalyzerView: React.FC<Props> = ({
                 >
                   {bsr.yearlyProfit.value !== null
                     ? formatCompactMoney(bsr.yearlyProfit.value, currency, rates)
-                    : 'Missing Cost'}
+                    : 'Add real cost'}
                 </div>
                 <div className="text-[10px] text-slate-500 mt-0.5">12-month net</div>
               </div>
@@ -804,7 +926,7 @@ export const AnalyzerView: React.FC<Props> = ({
                 onBlur={(e) =>
                   handleMetricChange('sellingPrice', e.target.value, 'verified', 'User-verified selling price')
                 }
-                placeholder="Missing — enter price"
+                placeholder="Enter real selling price"
                 className="w-full rounded-xl bg-slate-950 border border-slate-800 px-3 py-2 text-sm text-white placeholder-rose-400/70 focus:outline-none focus:border-sky-500"
               />
               <p className="text-[10px] text-slate-500 truncate">{f.inputs.sellingPrice.source}</p>
@@ -816,6 +938,7 @@ export const AnalyzerView: React.FC<Props> = ({
                 <ProvenanceBadge status={f.inputs.supplierCost.status} source={f.inputs.supplierCost.source} compact />
               </div>
               <input
+                id="supplier-cost-input"
                 type="number"
                 step="0.01"
                 min="0"
@@ -824,7 +947,7 @@ export const AnalyzerView: React.FC<Props> = ({
                 onBlur={(e) =>
                   handleMetricChange('supplierCost', e.target.value, 'verified', 'Verified supplier quote (user entered)')
                 }
-                placeholder="Missing — enter quote"
+                placeholder="Enter real supplier cost"
                 className="w-full rounded-xl bg-slate-950 border border-slate-800 px-3 py-2 text-sm text-white placeholder-rose-400/70 focus:outline-none focus:border-sky-500"
               />
               <p className="text-[10px] text-slate-500 truncate">{f.inputs.supplierCost.source}</p>
@@ -863,8 +986,8 @@ export const AnalyzerView: React.FC<Props> = ({
                   defaultValue={f.inputs.weightLb.value ?? ''}
                   key={`wt-${draft.id}-${f.inputs.weightLb.value ?? 'empty'}`}
                   onBlur={(e) => handleMetricChange('weightLb', e.target.value, 'verified', 'User-verified packaged weight')}
-                  placeholder="Missing"
-                  className="w-full rounded-lg bg-slate-950 border border-slate-800 px-2.5 py-1.5 text-xs text-white placeholder-rose-400/70 focus:outline-none focus:border-sky-500"
+                  placeholder="Enter real weight"
+                  className="w-full rounded-lg bg-slate-950 border border-slate-800 px-2.5 py-1.5 text-xs text-white placeholder-slate-500 focus:outline-none focus:border-sky-500"
                 />
               </div>
 
@@ -1059,14 +1182,14 @@ export const AnalyzerView: React.FC<Props> = ({
                   <div
                     className={`font-mono text-xs sm:text-sm shrink-0 ${
                       row.metric.value === null
-                        ? 'text-rose-400'
+                        ? 'text-slate-500 italic text-[11px]'
                         : row.negative && row.metric.value > 0
                         ? 'text-slate-300'
                         : 'text-white font-semibold'
                     }`}
                   >
                     {row.metric.value === null
-                      ? 'MISSING'
+                      ? 'Add real data'
                       : `${row.negative && row.metric.value > 0 ? '-' : ''}${formatMoney(row.metric.value, currency, rates)}`}
                   </div>
                 </div>

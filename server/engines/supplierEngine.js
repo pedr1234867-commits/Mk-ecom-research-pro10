@@ -723,6 +723,39 @@ export async function fetchLiveProductFromUrl(rawInput, apiKeys = {}) {
               if (m) bsrVal = Number(m[1].replace(/,/g, ''));
             }
             const cleanedBrand = cleanAmazonBrand(p.brand || p.product_information?.manufacturer || '');
+            // ---------- REAL seller / fulfilment / rank-category extraction (no guessing) ----------
+            const sellerRaw =
+              p.sold_by ||
+              p.merchant_info?.name ||
+              p.buybox_seller ||
+              p.seller_name ||
+              p.product_information?.seller ||
+              '';
+            const sellerName = sellerRaw ? String(sellerRaw).replace(/^sold by\s*/i, '').trim() : null;
+            const shipsFromRaw = String(
+              p.ships_from || p.fulfillment?.ships_from || p.product_information?.ships_from || ''
+            );
+            const fbaFlag =
+              typeof p.is_fba === 'boolean'
+                ? p.is_fba
+                : typeof p.fulfillment?.is_fba === 'boolean'
+                ? p.fulfillment.is_fba
+                : /amazon/i.test(shipsFromRaw) || /fulfilled by amazon|fba/i.test(String(p.availability || ''))
+                ? true
+                : null;
+            const rankTexts = Array.isArray(p.product_information?.best_sellers_rank)
+              ? p.product_information.best_sellers_rank.map((r) => String(r))
+              : [];
+            const bsrCategory =
+              (rankTexts[0] || '').replace(/#[\d,]+\s*(?:in\s*)?/i, '').split(/\s*\(/)[0].trim() || null;
+            const realFields = [];
+            if (bsrVal !== null) realFields.push('bsr');
+            if (priceVal !== null) realFields.push('price');
+            if (weightLbVal !== null) realFields.push('weight');
+            if (sellerName) realFields.push('seller');
+            if (fbaFlag !== null) realFields.push('fba');
+            if (p.average_rating) realFields.push('rating');
+            if (p.total_reviews || p.total_ratings) realFields.push('reviews');
             const bestImage =
               (Array.isArray(p.high_res_images) && p.high_res_images[0]) ||
               (Array.isArray(p.images) && p.images[0]) ||
@@ -741,6 +774,12 @@ export async function fetchLiveProductFromUrl(rawInput, apiKeys = {}) {
               imageUrl: bestImage,
               rating: p.average_rating ? Number(p.average_rating) : null,
               ratingsTotal: Number(p.total_reviews || p.total_ratings || 0) || null,
+              sellerName,
+              isFba: fbaFlag,
+              bsrCategory,
+              bsrSource: bsrVal !== null ? `${label} real /dp page (BSR #${bsrVal.toLocaleString()})` : null,
+              verifiedFields: realFields,
+              dpVerifiedAt: new Date().toISOString(),
               sellingPrice:
                 priceVal !== null
                   ? { value: priceVal, status: 'verified', source: `${label} (Live US)` }
@@ -883,6 +922,12 @@ export async function fetchLiveProductFromUrl(rawInput, apiKeys = {}) {
     // A2: Attempt lightweight safe public HTML metadata fetch (Amazon often rate-limits bots -> NEVER invent missing fields!)
     let scrapedTitle = null;
     let scrapedPrice = null;
+    let scrapedBsr = null;
+    let scrapedBsrCategory = null;
+    let scrapedSeller = null;
+    let scrapedShipsFrom = null;
+    let scrapedRating = null;
+    let scrapedReviews = null;
     try {
       const controller = new AbortController();
       const timer = setTimeout(() => controller.abort(), 5000);
@@ -909,6 +954,41 @@ export async function fetchLiveProductFromUrl(rawInput, apiKeys = {}) {
             const pVal = Number(priceMatch[1].replace(/,/g, ''));
             if (!Number.isNaN(pVal) && pVal > 0) scrapedPrice = pVal;
           }
+
+          // ---- REAL product-page data straight from the HTML (only when actually present) ----
+          const rankMatch =
+            html.match(/#([\d,]{1,12})\s+in\s+([A-Za-z][A-Za-z &,'’\-]{2,60})/i) ||
+            html.match(/Best Sellers Rank[\s\S]{0,400}?#([\d,]{1,12})\s+in\s+([A-Za-z][A-Za-z &,'’\-]{2,60})/i);
+          if (rankMatch) {
+            const n = Number(String(rankMatch[1]).replace(/,/g, ''));
+            if (Number.isFinite(n) && n > 0) {
+              scrapedBsr = n;
+              scrapedBsrCategory = String(rankMatch[2]).replace(/\s+/g, ' ').trim().slice(0, 60);
+            }
+          }
+          const sellerMatch =
+            html.match(/id="sellerProfileTriggerId"[^>]*>([^<]{2,60})</i) ||
+            html.match(/Sold by[\s\S]{0,80}?>([A-Za-z0-9][^<>]{1,60})</i) ||
+            html.match(/"merchantName"\s*:\s*"([^"]{2,60})"/i);
+          if (sellerMatch) {
+            const v = sellerMatch[1].replace(/\s+/g, ' ').trim();
+            if (v && !/^(see|details|amazon)$/i.test(v)) scrapedSeller = v;
+          }
+          const shipsFromMatch = html.match(/Ships from[\s\S]{0,120}?>\s*([A-Za-z0-9][^<>]{1,40})</i);
+          if (shipsFromMatch) {
+            const v = shipsFromMatch[1].replace(/\s+/g, ' ').trim();
+            if (v) scrapedShipsFrom = v;
+          }
+          const ratingMatch = html.match(/"ratingValue"\s*:\s*"?([\d.]+)/i) || html.match(/([\d.]+)\s+out of\s+5\s+stars/i);
+          if (ratingMatch) {
+            const r = Number(ratingMatch[1]);
+            if (r > 0 && r <= 5) scrapedRating = r;
+          }
+          const reviewsMatch = html.match(/id="acrCustomerReviewText"[^>]*>\s*([\d,]+)/i) || html.match(/"reviewCount"\s*:\s*"?([\d,]+)/i);
+          if (reviewsMatch) {
+            const rv = Number(String(reviewsMatch[1]).replace(/,/g, ''));
+            if (Number.isFinite(rv) && rv > 0) scrapedReviews = rv;
+          }
         }
       }
     } catch {
@@ -927,6 +1007,19 @@ export async function fetchLiveProductFromUrl(rawInput, apiKeys = {}) {
       brand: '',
       category,
       imageUrl: '',
+      bsr: scrapedBsr,
+      sellerName: scrapedSeller,
+      isFba: scrapedShipsFrom ? /amazon/i.test(scrapedShipsFrom) : null,
+      bsrCategory: scrapedBsrCategory,
+      rating: scrapedRating,
+      ratingsTotal: scrapedReviews,
+      verifiedFields: [
+        scrapedPrice !== null ? 'price' : null,
+        scrapedBsr !== null ? 'bsr' : null,
+        scrapedSeller ? 'seller' : null,
+        scrapedRating !== null ? 'rating' : null,
+        scrapedReviews !== null ? 'reviews' : null,
+      ].filter(Boolean),
       sellingPrice:
         scrapedPrice !== null
           ? { value: scrapedPrice, status: 'verified', source: 'Fetched from live Amazon page' }

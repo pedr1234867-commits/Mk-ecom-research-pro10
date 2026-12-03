@@ -118,6 +118,7 @@ export default function App() {
 
   const [searchQuery, setSearchQuery] = useState('');
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const [asinFetchingIds, setAsinFetchingIds] = useState<string[]>([]);
   const [serverSearch, setServerSearch] = useState<{ key: string; total: number; items: EnrichedProduct[] }>({
     key: '',
     total: 0,
@@ -569,6 +570,29 @@ export default function App() {
       await refreshAll();
       setLiveAmazonQuery(keyword);
       setLiveAmazonPage(page);
+
+      // AUTO-ENRICH: pull the REAL /dp page for the top live products so BSR / seller / FBA /
+      // ratings are genuine instead of blank. Only when real API keys are available — and we
+      // never fabricate a value if Amazon publishes none.
+      const asinsToEnrich = (data.items || [])
+        .filter((it: EnrichedProduct) => it.platform === 'amazon' && it.asin && (it.bsrDemand?.bsr?.value ?? it.bsr) == null)
+        .slice(0, 2)
+        .map((it: EnrichedProduct) => it.asin as string);
+      if (asinsToEnrich.length > 0 && (isPro || hasByokKey)) {
+        fetch('/api/amazon/enrich-batch', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', ...getRequestHeaders() },
+          body: JSON.stringify({ asins: asinsToEnrich }),
+        })
+          .then((r) => (r.ok ? r.json() : null))
+          .then((res) => {
+            if (res?.enrichedCount > 0) {
+              refreshAll();
+              showToast(`Real /dp data saved for ${res.enrichedCount} product(s) — BSR & seller verified.`);
+            }
+          })
+          .catch(() => {});
+      }
       setSelectedCategory('all');
       setVisibleCount((v) => Math.max(v, 48));
       showToast(
@@ -592,6 +616,48 @@ export default function App() {
     } finally {
       clearTimeout(timeoutId);
       setFetchingUrl(false);
+    }
+  };
+
+  /** Fetch the REAL Amazon product page (/dp/ASIN) — true BSR, category, seller/FBA, ratings.
+   *  Nothing is guessed: if Amazon returns no rank, the card keeps showing "No real BSR yet". */
+  const handleFetchAsinData = async (p: EnrichedProduct) => {
+    if (!p.asin) {
+      showToast('This product has no ASIN — open a real Amazon product to fetch /dp data.');
+      return;
+    }
+    if (asinFetchingIds.includes(p.id)) return;
+    setAsinFetchingIds((ids) => [...ids, p.id]);
+    showToast(`Fetching real Amazon product page for ${p.asin}…`);
+    try {
+      const res = await fetch('/api/amazon/product-details', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', ...getRequestHeaders() },
+        body: JSON.stringify({ asin: p.asin, persist: true }),
+      });
+      const data = await res.json();
+      if (res.status === 402 || data.requiresPro || data.requiresSignup) {
+        openUpgradeModal(data.error);
+        return;
+      }
+      if (!res.ok) {
+        setFetchError(data.error || 'Could not fetch real Amazon data for this ASIN.');
+        showToast(data.error || 'Real /dp fetch failed — nothing was invented.');
+        return;
+      }
+      await refreshAll();
+      const v = data.verified || {};
+      showToast(
+        v.bsr
+          ? `Real data saved · BSR #${Number(v.bsr).toLocaleString()}${v.sellerName ? ` · Seller: ${v.sellerName}` : ''}${
+              v.isFba ? ' · FBA' : ''
+            }`
+          : 'Real page fetched and saved — Amazon did not publish a BSR for this ASIN.'
+      );
+    } catch {
+      showToast('Network error while fetching real Amazon data.');
+    } finally {
+      setAsinFetchingIds((ids) => ids.filter((id) => id !== p.id));
     }
   };
 
@@ -986,16 +1052,21 @@ export default function App() {
     };
   }, [trimmedSearch, isSearching]);
 
-  // Searching from Dashboard / Compare / Saved etc. → land on the results grid automatically.
+  // Typing a query auto-jumps ONCE to the results grid (never fights the user's later tab
+  // choice — e.g. opening the Profit Calculator while a query is still in the box).
   useEffect(() => {
     if (!isSearching) return;
-    if (tab !== 'amazon' && tab !== 'shopify') setTab('amazon');
+    setTab((currentTab) => {
+      const gridTabs: Tab[] = ['amazon', 'shopify', 'calculator', 'settings', 'blackbox', 'stores', 'compare', 'saved'];
+      return gridTabs.includes(currentTab) ? currentTab : 'amazon';
+    });
     const t = setTimeout(() => {
       const el = document.getElementById('product-results-section');
       if (el) el.scrollIntoView({ behavior: 'smooth', block: 'start' });
     }, 220);
     return () => clearTimeout(t);
-  }, [isSearching, tab]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [trimmedSearch]);
 
   return (
     <div className="min-h-screen bg-[#0B0F14] text-slate-100 flex flex-col lg:flex-row">
@@ -1968,6 +2039,8 @@ export default function App() {
                                 onToggleCompare={handleToggleCompare}
                                 onCalculateProfit={handleInspectProduct}
                                 onOpenDetail={handleInspectProduct}
+                                onFetchAsinData={handleFetchAsinData}
+                                asinFetching={asinFetchingIds.includes(p.id)}
                               />
                             ))}
 

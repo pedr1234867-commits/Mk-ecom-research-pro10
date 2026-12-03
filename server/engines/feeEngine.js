@@ -171,7 +171,7 @@ export function calculateAmazonFbaFulfillment(weightField, dimensionsIn, selling
       value: null,
       status: 'missing',
       source: 'Weight required to compute Amazon FBA fulfillment fee',
-      sizeTier: 'Unknown (weight missing)',
+      sizeTier: 'Add weight for exact size tier',
       billableWeightLb: null,
       cubicFeet: null,
     };
@@ -448,7 +448,7 @@ export function calculateFinancials(input = {}) {
       ? {
           value: null,
           status: 'missing',
-          source: `Missing: ${landedMissingDeps.join(', ')}`,
+          source: `Add real data: ${landedMissingDeps.join(', ')}`,
           missingDependencies: landedMissingDeps,
         }
       : {
@@ -585,7 +585,7 @@ export function calculateFinancials(input = {}) {
     }
   } else {
     const uniqueMissing = [...new Set(amazonMissing)];
-    const msg = `Incomplete — Missing: ${uniqueMissing.join(', ')}`;
+    const msg = `To finish the real numbers, add: ${uniqueMissing.join(', ')}`;
     amazonNetProfit = { value: null, status: 'missing', source: msg, missingDependencies: uniqueMissing };
     amazonMarginPct = { value: null, status: 'missing', source: msg, missingDependencies: uniqueMissing };
     amazonRoiPct = { value: null, status: 'missing', source: msg, missingDependencies: uniqueMissing };
@@ -688,7 +688,7 @@ export function calculateFinancials(input = {}) {
     }
   } else {
     const uniqueMissing = [...new Set(shopifyMissing)];
-    const msg = `Incomplete — Missing: ${uniqueMissing.join(', ')}`;
+    const msg = `To finish the real numbers, add: ${uniqueMissing.join(', ')}`;
     shopifyNetProfit = { value: null, status: 'missing', source: msg, missingDependencies: uniqueMissing };
     shopifyMarginPct = { value: null, status: 'missing', source: msg, missingDependencies: uniqueMissing };
     shopifyRoiPct = { value: null, status: 'missing', source: msg, missingDependencies: uniqueMissing };

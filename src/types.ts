@@ -188,6 +188,16 @@ export interface EnrichedProduct {
   asin?: string;
   sku?: string;
   bsr?: number | null;
+  /** Real seller shown on the Amazon /dp page (verified fetch only). */
+  sellerName?: string | null;
+  /** Real fulfilment: true = sold & shipped via Amazon FBA. */
+  isFba?: boolean | null;
+  /** Real category from the Amazon Best Sellers Rank line. */
+  bsrCategory?: string | null;
+  bsrSource?: string | null;
+  /** Which fields this product's real /dp page actually returned. */
+  verifiedFields?: string[];
+  dpVerifiedAt?: string | null;
   url?: string;
   imageUrl?: string;
   title: string;

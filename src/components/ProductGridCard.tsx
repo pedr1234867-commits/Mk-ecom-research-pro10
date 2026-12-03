@@ -12,6 +12,9 @@ import {
   ShieldAlert,
   ShieldQuestion,
   Check,
+  Loader2,
+  Download,
+  Info,
 } from 'lucide-react';
 import { EnrichedProduct } from '../types';
 import { formatMoney } from '../utils/format';
@@ -28,6 +31,10 @@ interface Props {
   onCalculateProfit: (p: EnrichedProduct) => void;
   /** Opens the full product detail / analyzer view. */
   onOpenDetail?: (p: EnrichedProduct) => void;
+  /** Fetches REAL /dp/{asin} page data (BSR, seller, FBA, ratings) and saves it permanently. */
+  onFetchAsinData?: (p: EnrichedProduct) => void;
+  /** True while this card's real-ASIN fetch is running. */
+  asinFetching?: boolean;
 }
 
 const CX = '121A22';
@@ -53,11 +60,16 @@ export const ProductGridCard: React.FC<Props> = ({
   onToggleCompare,
   onCalculateProfit,
   onOpenDetail,
+  onFetchAsinData,
+  asinFetching = false,
 }) => {
   const [supplierOpen, setSupplierOpen] = useState(false);
   const dropdownRef = useRef<HTMLDivElement>(null);
   const f = product.financials.active;
   const price = product.financials.inputs.sellingPrice.value;
+  const realBsr = product.bsrDemand?.bsr?.value ?? product.bsr ?? null;
+  const supplierCostValue = product.financials?.inputs?.supplierCost?.value ?? null;
+  const landedDeps: string[] = product.financials?.inputs?.landedUnitCost?.missingDependencies || [];
   const monthlyUnits = product.bsrDemand?.monthlyUnits?.value ?? null;
   const netProfit = f.netProfit?.value ?? null;
   const marginPct =
@@ -216,9 +228,22 @@ export const ProductGridCard: React.FC<Props> = ({
               </span>
               Profit Margin:
             </span>
-            <span className="text-[12.5px] font-bold text-emerald-400 tabular-nums">
-              {marginPct != null ? `${Math.round(marginPct)}%` : '—'}
-            </span>
+            {marginPct != null ? (
+              <span className="text-[12.5px] font-bold text-emerald-400 tabular-nums">{Math.round(marginPct)}%</span>
+            ) : (
+              <button
+                type="button"
+                onClick={() => onCalculateProfit(product)}
+                className="text-[10.5px] font-bold text-emerald-300/90 hover:text-emerald-200 underline decoration-dotted underline-offset-2"
+                title="Profit margin is only calculated from YOUR real supplier cost — no fake estimates"
+              >
+                {supplierCostValue == null
+                  ? 'Enter supplier cost'
+                  : landedDeps.length
+                  ? 'Add inbound shipping'
+                  : 'Complete margin inputs'}
+              </button>
+            )}
           </div>
 
           <div className="flex items-center justify-between gap-2">
@@ -228,9 +253,24 @@ export const ProductGridCard: React.FC<Props> = ({
               </span>
               Monthly Sales:
             </span>
-            <span className="text-[12.5px] font-bold text-white tabular-nums">
-              {monthlyUnits != null ? Math.round(monthlyUnits).toLocaleString() : '—'}
-            </span>
+            {monthlyUnits != null ? (
+              <span className="text-[12.5px] font-bold text-white tabular-nums">
+                {Math.round(monthlyUnits).toLocaleString()}
+              </span>
+            ) : product.asin && onFetchAsinData ? (
+              <button
+                type="button"
+                onClick={() => onFetchAsinData(product)}
+                disabled={asinFetching}
+                className="inline-flex items-center gap-1 text-[10.5px] font-bold text-sky-300 hover:text-sky-200 underline decoration-dotted underline-offset-2 disabled:opacity-60"
+                title="Monthly sales are only computed from a REAL Amazon BSR — fetch it from the live product page"
+              >
+                {asinFetching ? <Loader2 className="w-3 h-3 animate-spin" /> : null}
+                {asinFetching ? 'Fetching…' : 'Fetch real BSR'}
+              </button>
+            ) : (
+              <span className="text-[10.5px] font-semibold text-slate-500">Needs real BSR</span>
+            )}
           </div>
         </div>
 
@@ -280,6 +320,49 @@ export const ProductGridCard: React.FC<Props> = ({
             Calculate Profit
           </button>
         </div>
+
+        {/* ---------- Real /dp data row: fetch real BSR / sales / seller ---------- */}
+        {product.platform === 'amazon' && (
+          <div className="mt-2 flex flex-wrap items-center gap-1.5">
+            {realBsr !== null ? (
+              <span
+                className="inline-flex items-center gap-1 rounded-md border border-emerald-500/25 bg-emerald-500/10 px-1.5 py-0.5 text-[9.5px] font-bold text-emerald-300"
+                title={product.bsrDemand?.bsr?.source || 'Real Amazon Best Sellers Rank'}
+              >
+                <Check className="w-2.5 h-2.5" /> BSR #{Number(realBsr).toLocaleString()}
+              </span>
+            ) : (
+              <span className="inline-flex items-center gap-1 rounded-md border border-[#1E293B] bg-[#0E141B] px-1.5 py-0.5 text-[9.5px] font-semibold text-slate-400">
+                <Info className="w-2.5 h-2.5" /> No real BSR yet
+              </span>
+            )}
+            {product.isFba === true && (
+              <span className="rounded-md border border-sky-500/25 bg-sky-500/10 px-1.5 py-0.5 text-[9.5px] font-bold text-sky-300">
+                FBA
+              </span>
+            )}
+            {product.sellerName && (
+              <span
+                className="rounded-md border border-[#1E293B] bg-[#0E141B] px-1.5 py-0.5 text-[9.5px] font-semibold text-slate-400 truncate max-w-[120px]"
+                title={`Real seller: ${product.sellerName}`}
+              >
+                {product.sellerName}
+              </span>
+            )}
+            {product.asin && onFetchAsinData && realBsr === null && (
+              <button
+                type="button"
+                onClick={() => onFetchAsinData(product)}
+                disabled={asinFetching}
+                className="ml-auto inline-flex items-center gap-1 rounded-md border border-sky-500/30 bg-sky-500/10 hover:bg-sky-500/20 px-2 py-1 text-[9.5px] font-extrabold text-sky-300 transition-colors disabled:opacity-60"
+                title="Fetch the real Amazon product page (/dp/ASIN) for true BSR, seller, FBA & ratings"
+              >
+                {asinFetching ? <Loader2 className="w-2.5 h-2.5 animate-spin" /> : <Download className="w-2.5 h-2.5" />}
+                {asinFetching ? 'Fetching real data…' : 'Fetch Real BSR / Sales'}
+              </button>
+            )}
+          </div>
+        )}
 
         {/* ---------- Verify live (independent fact-check) ---------- */}
         <div className="mt-2 flex items-center justify-between gap-1 text-[9.5px]">

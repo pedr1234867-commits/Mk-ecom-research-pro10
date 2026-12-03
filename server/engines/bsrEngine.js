@@ -65,14 +65,14 @@ export function estimateBsrDemand({
   if (monthlyUnitsVal === null) {
     return {
       bsr: bsrMetric,
-      dailyUnits: { value: null, status: 'missing', source: 'BSR or monthly units required' },
+      dailyUnits: { value: null, status: 'missing', source: 'Add a real BSR (or your own monthly units) to forecast sales' },
       monthlyUnits: { value: null, status: 'missing', source: unitsSource },
-      yearlyUnits: { value: null, status: 'missing', source: 'BSR or monthly units required' },
+      yearlyUnits: { value: null, status: 'missing', source: 'Add a real BSR (or your own monthly units) to forecast sales' },
       monthlyRevenue: { value: null, status: 'missing', source: 'Volume and selling price required' },
       yearlyRevenue: { value: null, status: 'missing', source: 'Volume and selling price required' },
       monthlyProfit: { value: null, status: 'missing', source: 'Volume and complete unit profit required' },
       yearlyProfit: { value: null, status: 'missing', source: 'Volume and complete unit profit required' },
-      demandTier: 'UNKNOWN (VOLUME MISSING)',
+      demandTier: 'VOLUME NOT VERIFIED',
       curveNote: `${curve.label} BSR curve ready — enter Amazon BSR or expected monthly units.`,
     };
   }
