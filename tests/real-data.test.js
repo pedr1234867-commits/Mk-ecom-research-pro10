@@ -238,3 +238,11 @@ test('GUEST ACCESS: the /dp route no longer blocks guests behind an instant 402 
   assert.ok(/ok:\s*true/.test(route), 'the response exposes an explicit ok flag');
   assert.ok(/maxDuration/.test(readFileSync(new URL('../vercel.json', import.meta.url), 'utf8')), 'Vercel function budget must be raised');
 });
+
+test('PERSISTENCE: real /dp writes are flushed to Supabase before the response (no lost saves)', () => {
+  const src = readFileSync(new URL('../server/index.js', import.meta.url), 'utf8');
+  const dp = src.slice(src.indexOf("app.post('/api/amazon/product-details'"), src.indexOf("app.post('/api/amazon/enrich-batch'"));
+  assert.ok(/await waitForPendingWrites\(\)/.test(dp), 'the /dp route must flush pending Supabase writes');
+  const bsr = src.slice(src.indexOf("app.get('/api/amazon/bsr'"), src.indexOf("app.post('/api/amazon/enrich-batch'"));
+  assert.ok(/await waitForPendingWrites\(\)/.test(bsr), 'the /bsr route must flush pending Supabase writes');
+});

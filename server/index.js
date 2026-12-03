@@ -1588,6 +1588,10 @@ export function createApp() {
         fields: merged.verifiedFields || [],
       };
 
+      // Serverless rule: flush the queued Supabase write BEFORE responding, otherwise the
+      // 400ms debounce never fires and the "permanent" save is silently lost.
+      await waitForPendingWrites();
+
       res.json({
         ok: true,
         asin: extracted,
@@ -1682,6 +1686,8 @@ export function createApp() {
         setCachedAsin(asin, merged, merged.fetchedVia || 'Amazon /dp ScraperAPI', { permanent: true });
       }
 
+      await waitForPendingWrites();
+
       res.json({
         ok: bsr != null,
         asin,
@@ -1767,6 +1773,8 @@ export function createApp() {
           }
         })
       );
+
+      await waitForPendingWrites();
 
       res.json({
         requested: list.length,

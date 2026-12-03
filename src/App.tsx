@@ -669,6 +669,12 @@ export default function App() {
         return;
       }
       clearTimeout(timer);
+      // Optimistic in-place update: the card shows the REAL freshly-fetched numbers immediately,
+      // even before the catalogue refetch lands.
+      if (data.product?.id) {
+        const updated = data.product as EnrichedProduct;
+        setAllCatalog((items) => items.map((it) => (it.id === updated.id ? { ...it, ...updated } : it)));
+      }
       await refreshAll();
       const v = data.verified || {};
       if (v.bsr == null) {
