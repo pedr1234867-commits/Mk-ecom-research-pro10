@@ -1,4 +1,5 @@
 import React from 'react';
+import { BrandBadge, type BrandKind } from './BrandLogos';
 import {
   ArrowRight,
   ShoppingBag,
@@ -48,32 +49,18 @@ const fmtMoney = (n: number, currency: string) => {
   return `${sign}${n.toFixed(0)}`;
 };
 
-/** Marketplace chips — no external assets, pure CSS badges so the preview never breaks. */
-const MarketplaceIcon: React.FC<{ kind: 'amazon' | 'shopify' | 'aliexpress' | 'alibaba' }> = ({ kind }) => {
-  if (kind === 'amazon')
-    return (
-      <div className="w-11 h-11 rounded-xl bg-white flex items-center justify-center shadow-lg shrink-0">
-        <span className="text-[26px] font-black text-[#131A22] leading-none">a</span>
-      </div>
-    );
-  if (kind === 'shopify')
-    return (
-      <div className="w-11 h-11 rounded-xl bg-[#95BF47] flex items-center justify-center shadow-lg shrink-0">
-        <span className="text-[24px] font-black text-white leading-none">S</span>
-      </div>
-    );
-  if (kind === 'aliexpress')
-    return (
-      <div className="w-11 h-11 rounded-xl bg-[#E62E04] flex items-center justify-center shadow-lg shrink-0">
-        <span className="text-[17px] font-black text-white leading-none">Ali</span>
-      </div>
-    );
-  return (
-    <div className="w-11 h-11 rounded-xl bg-[#FF6A00] flex items-center justify-center shadow-lg shrink-0">
-      <span className="text-[22px] font-black text-white leading-none">A</span>
-    </div>
-  );
-};
+/** Marketplace chips — official brand logos framed in clean glass badges. */
+const MarketplaceIcon: React.FC<{ kind: BrandKind }> = ({ kind }) => (
+  <BrandBadge
+    kind={kind}
+    w={86}
+    h={48}
+    sizeClass="w-[62px] h-[36px] sm:w-[86px] sm:h-[48px]"
+    surface="bg-white"
+    rounded="rounded-xl"
+    className="ring-1 ring-white/40 shadow-[0_6px_18px_-8px_rgba(0,0,0,0.9)]"
+  />
+);
 
 export const DashboardView: React.FC<Props> = ({
   products,
@@ -137,11 +124,18 @@ export const DashboardView: React.FC<Props> = ({
     },
   ];
 
-  const quickTools = [
-    { label: 'Amazon FBA', sub: 'Research', Icon: ShoppingBag, tab: 'amazon' as Tab, tone: 'text-orange-400' },
-    { label: 'Shopify Live', sub: 'Products', Icon: Store, tab: 'shopify' as Tab, tone: 'text-emerald-400' },
-    { label: 'AliExpress', sub: 'Research', Icon: Boxes, tab: 'calculator' as Tab, tone: 'text-rose-400' },
-    { label: 'Alibaba', sub: 'Sourcing', Icon: RefreshCcw, tab: 'calculator' as Tab, tone: 'text-amber-400' },
+  const quickTools: {
+    label: string;
+    sub: string;
+    Icon?: React.ElementType;
+    brand?: BrandKind;
+    tab: Tab;
+    tone: string;
+  }[] = [
+    { label: 'Amazon FBA', sub: 'Research', brand: 'amazon', tab: 'amazon' as Tab, tone: 'text-orange-400' },
+    { label: 'Shopify Live', sub: 'Products', brand: 'shopify', tab: 'shopify' as Tab, tone: 'text-emerald-400' },
+    { label: 'AliExpress', sub: 'Research', brand: 'aliexpress', tab: 'calculator' as Tab, tone: 'text-rose-400' },
+    { label: 'Alibaba', sub: 'Sourcing', brand: 'alibaba', tab: 'calculator' as Tab, tone: 'text-amber-400' },
     { label: 'Black Box', sub: 'Finder', Icon: Sparkles, tab: 'blackbox' as Tab, tone: 'text-sky-400' },
     { label: 'Profit', sub: 'Calculator', Icon: Calculator, tab: 'calculator' as Tab, tone: 'text-emerald-300' },
   ];
@@ -192,13 +186,13 @@ export const DashboardView: React.FC<Props> = ({
             </button>
           </div>
 
-          <div className="flex items-center gap-3 sm:gap-5 shrink-0 lg:pr-2">
+          <div className="flex flex-wrap items-center gap-2 sm:gap-4 lg:pr-2 shrink-0">
             <MarketplaceIcon kind="amazon" />
-            <span className="text-slate-600">|</span>
+            <span className="hidden sm:inline text-slate-600">|</span>
             <MarketplaceIcon kind="shopify" />
-            <span className="text-slate-600">|</span>
+            <span className="hidden sm:inline text-slate-600">|</span>
             <MarketplaceIcon kind="aliexpress" />
-            <span className="text-slate-600">|</span>
+            <span className="hidden sm:inline text-slate-600">|</span>
             <MarketplaceIcon kind="alibaba" />
           </div>
         </div>
@@ -239,14 +233,18 @@ export const DashboardView: React.FC<Props> = ({
         </div>
 
         <div className="grid grid-cols-2 sm:grid-cols-3 xl:grid-cols-6 gap-2.5">
-          {quickTools.map(({ label, sub, Icon, tab, tone }) => (
+          {quickTools.map(({ label, sub, Icon, brand, tab, tone }) => (
             <button
               key={`${label}-${sub}`}
               type="button"
               onClick={() => onNavigate(tab)}
               className="flex items-center gap-2.5 rounded-xl border border-[#1E293B] bg-[#131A22] hover:border-[#2A3A4D] hover:bg-[#182430] px-3 py-3 text-left transition-colors"
             >
-              <Icon className={`w-[18px] h-[18px] shrink-0 ${tone}`} />
+              {brand ? (
+                <BrandBadge kind={brand} w={46} h={28} rounded="rounded-md" />
+              ) : Icon ? (
+                <Icon className={`w-[18px] h-[18px] shrink-0 ${tone}`} />
+              ) : null}
               <span className="min-w-0">
                 <span className="block text-[11.5px] font-bold text-white leading-tight truncate">{label}</span>
                 <span className="block text-[10px] text-slate-500 leading-tight truncate">{sub}</span>

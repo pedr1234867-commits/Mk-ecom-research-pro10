@@ -11,7 +11,7 @@ import {
   Shirt,
   ArrowRight,
 } from 'lucide-react';
-import { AmazonLogo, ShopifyLogo } from './BrandLogos';
+import { BrandBadge } from './BrandLogos';
 
 export const CATEGORY_SECTIONS = [
   { key: 'all', label: 'All Categories', short: 'All', Icon: LayoutGrid, accent: 'text-emerald-400' },
@@ -53,7 +53,7 @@ const Tile: React.FC<{
         : 'bg-[#131A22] border-[#1E293B] hover:border-[#2A3A4D] hover:bg-[#182430]'
     }`}
   >
-    <span className="w-11 h-11 flex items-center justify-center">{icon}</span>
+    <span className="h-11 flex items-center justify-center">{icon}</span>
     <span
       className={`text-[10.5px] font-bold text-center leading-tight ${
         active ? 'text-white' : 'text-slate-300'
@@ -104,14 +104,14 @@ export const CategoryStrip: React.FC<Props> = ({
           active={platform === 'amazon'}
           onClick={() => onSelectPlatform?.('amazon')}
           label="Amazon FBA"
-          icon={<AmazonLogo className="w-11 h-11" />}
+          icon={<BrandBadge kind="amazon" w={62} h={40} rounded="rounded-lg" />}
         />
         {/* Shopify Products */}
         <Tile
           active={platform === 'shopify'}
           onClick={() => onSelectPlatform?.('shopify')}
           label="Shopify Products"
-          icon={<ShopifyLogo className="w-11 h-11" />}
+          icon={<BrandBadge kind="shopify" w={62} h={40} rounded="rounded-lg" />}
         />
         {/* Category tiles */}
         {visibleSections.map(({ key, label, Icon, accent }) => {

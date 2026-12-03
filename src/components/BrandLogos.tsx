@@ -1,89 +1,102 @@
 import React from 'react';
+import { AMAZON_SVG, SHOPIFY_SVG, ALIEXPRESS_SVG, ALIBABA_SVG } from './brandSvg';
 
 /**
- * Brand marks drawn as inline SVG so they stay crisp on every screen and never depend on
- * an external asset/CDN (the in-app preview has no network access).
+ * 100% authentic official brand marks.
+ *
+ * These are the real, official vector logos (not hand-drawn approximations):
+ *  • Amazon      — official wordmark + orange smile arrow
+ *  • Shopify     — official green shopping bag with the upright white "S"
+ *  • AliExpress  — official 2024 wordmark (red + yellow)
+ *  • Alibaba     — official English wordmark (Alibaba orange)
+ *
+ * They are inlined as SVG markup, so they stay razor-sharp at any size and render
+ * even when the preview sandbox has no network access (no CDN/external asset needed).
  */
 
-/** Amazon smile logo — white tile, dark "amazon" wordmark with the orange smile arrow. */
-export const AmazonLogo: React.FC<{ className?: string }> = ({ className = 'w-10 h-10' }) => (
-  <svg viewBox="0 0 64 64" className={className} role="img" aria-label="Amazon">
-    <rect width="64" height="64" rx="14" fill="#FFFFFF" />
-    <text
-      x="32"
-      y="35"
-      textAnchor="middle"
-      fontFamily="Helvetica, Arial, sans-serif"
-      fontSize="16"
-      fontWeight="800"
-      fill="#0F1111"
-      letterSpacing="0.2"
-    >
-      amazon
-    </text>
-    <path d="M17 40c8 4.6 22 5.6 31 1" stroke="#FF9900" strokeWidth="3.2" strokeLinecap="round" fill="none" />
-    <path d="M46 39.6l5.6.5-2.6 5z" fill="#FF9900" stroke="#FF9900" strokeWidth="1.2" strokeLinejoin="round" />
-  </svg>
+export type BrandKind = 'amazon' | 'shopify' | 'aliexpress' | 'alibaba';
+
+const SVGS: Record<BrandKind, string> = {
+  amazon: AMAZON_SVG,
+  shopify: SHOPIFY_SVG,
+  aliexpress: ALIEXPRESS_SVG,
+  alibaba: ALIBABA_SVG,
+};
+
+const LABELS: Record<BrandKind, string> = {
+  amazon: 'Amazon',
+  shopify: 'Shopify',
+  aliexpress: 'AliExpress',
+  alibaba: 'Alibaba',
+};
+
+interface MarkProps {
+  className?: string;
+  /** Tiny bit of inner breathing room so wordmarks never touch their frame. */
+  pad?: number;
+}
+
+/** Bare logo, no frame — parent supplies the surface (used inside already-light surfaces). */
+export const BrandMark: React.FC<{ kind: BrandKind } & MarkProps> = ({ kind, className = 'w-10 h-10', pad = 0 }) => (
+  <span
+    role="img"
+    aria-label={LABELS[kind]}
+    className={`inline-flex items-center justify-center overflow-hidden ${className}`}
+    style={pad ? { padding: pad } : undefined}
+    dangerouslySetInnerHTML={{ __html: SVGS[kind] }}
+  />
 );
 
-/** Shopify shopping bag logo — green bag with the white "S". */
-export const ShopifyLogo: React.FC<{ className?: string }> = ({ className = 'w-10 h-10' }) => (
-  <svg viewBox="0 0 64 64" className={className} role="img" aria-label="Shopify">
-    <rect width="64" height="64" rx="14" fill="#95BF47" />
-    <path
-      d="M22 22.5c2.2-1 4.4-1.6 5.6-1.6.9 0 1.3 2.2 1.7 2.2 1.6 0 3.1.3 4.6.9l3.4 22.3-11.2 1.9-4.9-23.1c-.4-1.6.2-2.4.8-2.6z"
-      fill="#FFFFFF"
-      fillOpacity="0.95"
-    />
-    <path
-      d="M28.7 20.9c.3-1.9-.4-3.3-1.8-3.5-1.5-.2-2.6 1.1-3 3.1"
-      stroke="#FFFFFF"
-      strokeWidth="2.4"
-      fill="none"
-      strokeLinecap="round"
-    />
-    <path
-      d="M27 27.6c1.1-.9 2.6-1.2 3.6-.7.8.4 1 1.3.5 1.9-.6.8-2 1-2.7 1.9-.7.8-.5 2 .6 2.5 1.2.6 2.8.1 3.8-.8"
-      stroke="#95BF47"
-      strokeWidth="1.9"
-      fill="none"
-      strokeLinecap="round"
-    />
-  </svg>
-);
-
-/** AliExpress mark — orange rounded tile with white "Ali". */
-export const AliExpressLogo: React.FC<{ className?: string }> = ({ className = 'w-10 h-10' }) => (
-  <svg viewBox="0 0 64 64" className={className} role="img" aria-label="AliExpress">
-    <rect width="64" height="64" rx="14" fill="#E62E04" />
-    <text
-      x="32"
-      y="39"
-      textAnchor="middle"
-      fontFamily="Helvetica, Arial, sans-serif"
-      fontSize="19"
-      fontWeight="800"
-      fill="#FFFFFF"
+/**
+ * Logo framed inside a clean rounded-square badge (white surface, perfectly padded,
+ * object-contain behaviour). Used on dark tiles, glass chips and menu rows.
+ */
+export const BrandBadge: React.FC<{
+  kind: BrandKind;
+  /** Square badge size (ignored when w/h are given). */
+  size?: number;
+  w?: number;
+  h?: number;
+  className?: string;
+  rounded?: string;
+  surface?: string;
+  pad?: number;
+  /** Responsive Tailwind width/height classes — takes priority over w/h (used in tight mobile layouts). */
+  sizeClass?: string;
+}> = ({ kind, size = 44, w, h, className = '', rounded = 'rounded-xl', surface = 'bg-white', pad, sizeClass }) => {
+  const width = w ?? size;
+  const height = h ?? size;
+  // Wordmarks stay wide, so they get horizontal padding only — the mark fills the badge edge to edge.
+  const boxH = sizeClass ? Math.min(height, 34) : height;
+  const inner = pad ?? (kind === 'shopify' ? Math.round(boxH * 0.1) : Math.round(boxH * 0.16));
+  return (
+    <span
+      className={`inline-flex items-center justify-center shrink-0 ${surface} ${rounded} border border-black/5 shadow-sm ${
+        sizeClass ?? ''
+      } ${className}`}
+      style={sizeClass ? undefined : { width, height }}
     >
-      Ali
-    </text>
-  </svg>
-);
+      <BrandMark kind={kind} className="w-full h-full" pad={inner} />
+    </span>
+  );
+};
 
-/** Alibaba mark — orange tile with the white "a" wordmark. */
-export const AlibabaLogo: React.FC<{ className?: string }> = ({ className = 'w-10 h-10' }) => (
-  <svg viewBox="0 0 64 64" className={className} role="img" aria-label="Alibaba">
-    <rect width="64" height="64" rx="14" fill="#FF6A00" />
-    <text
-      x="32"
-      y="41"
-      textAnchor="middle"
-      fontFamily="Georgia, serif"
-      fontSize="26"
-      fontWeight="700"
-      fill="#FFFFFF"
-    >
-      a
-    </text>
-  </svg>
+/* ---------- convenience exports (same names used across the app) ---------- */
+
+export const AmazonLogo: React.FC<MarkProps> = (p) => <BrandMark kind="amazon" {...p} />;
+export const ShopifyLogo: React.FC<MarkProps> = (p) => <BrandMark kind="shopify" {...p} />;
+export const AliExpressLogo: React.FC<MarkProps> = (p) => <BrandMark kind="aliexpress" {...p} />;
+export const AlibabaLogo: React.FC<MarkProps> = (p) => <BrandMark kind="alibaba" {...p} />;
+
+export const AmazonBadge: React.FC<Omit<React.ComponentProps<typeof BrandBadge>, 'kind'>> = (p) => (
+  <BrandBadge kind="amazon" {...p} />
+);
+export const ShopifyBadge: React.FC<Omit<React.ComponentProps<typeof BrandBadge>, 'kind'>> = (p) => (
+  <BrandBadge kind="shopify" {...p} />
+);
+export const AliExpressBadge: React.FC<Omit<React.ComponentProps<typeof BrandBadge>, 'kind'>> = (p) => (
+  <BrandBadge kind="aliexpress" {...p} />
+);
+export const AlibabaBadge: React.FC<Omit<React.ComponentProps<typeof BrandBadge>, 'kind'>> = (p) => (
+  <BrandBadge kind="alibaba" {...p} />
 );
