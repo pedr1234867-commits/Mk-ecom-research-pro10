@@ -1014,9 +1014,19 @@ export function createApp() {
 
     let items = allEnriched;
     if (query) {
-      items = items.filter((p) => {
-        const hay = `${p.title || ''} ${p.brand || ''} ${p.asin || ''} ${p.category || ''} ${p.financials.categoryLabel || ''} ${(p.tags || []).join(' ')} ${p.description || ''}`.toLowerCase();
-        return hay.includes(query);
+      // Token-aware search: "smart watch" matches "Smartwatch", "Watch - Smart", etc.
+      // Exact AND first, then a graceful OR fallback so a search never comes back empty
+      // just because the user typed an extra word.
+      const tokens = query.split(/\s+/).filter(Boolean);
+      const hayOf = (p) =>
+        `${p.title || ''} ${p.brand || ''} ${p.asin || ''} ${p.category || ''} ${p.financials?.categoryLabel || ''} ${(p.tags || []).join(' ')} ${p.description || ''}`.toLowerCase();
+      const allTokens = items.filter((p) => {
+        const hay = hayOf(p);
+        return tokens.every((t) => hay.includes(t));
+      });
+      items = allTokens.length ? allTokens : items.filter((p) => {
+        const hay = hayOf(p);
+        return tokens.some((t) => hay.includes(t));
       });
     }
     if (platform !== 'all') {

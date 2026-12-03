@@ -95,8 +95,12 @@ export const AuthModal: React.FC<Props> = ({
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/80 backdrop-blur-sm">
-      <div className="w-full max-w-md rounded-2xl border border-slate-800 bg-slate-900 shadow-2xl overflow-hidden">
+    <div
+      className="fixed inset-0 z-50 overflow-y-auto overscroll-contain bg-slate-950/80 backdrop-blur-sm flex items-start sm:items-center justify-center p-3 sm:p-4"
+      role="dialog"
+      aria-modal="true"
+    >
+      <div className="w-full max-w-md my-auto rounded-2xl border border-slate-800 bg-slate-900 shadow-2xl overflow-visible max-h-none">
         {/* Top Bar */}
         <div className="px-5 py-4 border-b border-slate-800 flex items-center justify-between gap-2 bg-slate-950/60">
           <div className="flex items-center gap-2">

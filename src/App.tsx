@@ -27,6 +27,8 @@ import {
   LogIn,
   LogOut,
   User,
+  Menu,
+  X,
 } from 'lucide-react';
 import { AuthUser, EnrichedProduct, MetaResponse, DailyWinningPick } from './types';
 import { ProductCard } from './components/ProductCard';
@@ -115,6 +117,12 @@ export default function App() {
   } | null>(null);
 
   const [searchQuery, setSearchQuery] = useState('');
+  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const [serverSearch, setServerSearch] = useState<{ key: string; total: number; items: EnrichedProduct[] }>({
+    key: '',
+    total: 0,
+    items: [],
+  });
   const [selectedCategory, setSelectedCategory] = useState<string>('all');
   const [riskFilter, setRiskFilter] = useState<'all' | 'LOW' | 'MODERATE' | 'HIGH' | 'CRITICAL'>('all');
   const [completeOnly, setCompleteOnly] = useState<boolean>(false);
@@ -533,19 +541,29 @@ export default function App() {
     }
     setFetchingUrl(true);
     setFetchError(null);
+    // Hard timeout — the spinner must never get stuck forever.
+    const controller = new AbortController();
+    const timeoutId = setTimeout(() => controller.abort(), 30000);
     try {
       const res = await fetch('/api/amazon/search', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', ...getRequestHeaders() },
         body: JSON.stringify({ query: keyword, page }),
+        signal: controller.signal,
       });
       const data = await res.json();
-      if (res.status === 402 || data.requiresPro) {
+      if (res.status === 402 || data.requiresPro || data.requiresSignup) {
         openUpgradeModal(data.error);
         return;
       }
       if (!res.ok) {
         setFetchError(data.error || 'Live Amazon search failed');
+        return;
+      }
+      // Graceful fallback: a live pull that returns nothing must never leave a blank screen —
+      // keep the cached catalogue visible and tell the user what happened.
+      if (!data.count) {
+        setFetchError(`No live Amazon results for "${keyword}" right now — showing your cached catalogue instead. Try another keyword or your own free ScraperAPI key.`);
         return;
       }
       await refreshAll();
@@ -564,9 +582,15 @@ export default function App() {
           ? `Loaded ${data.count} Amazon products for "${keyword}" (Page ${page})`
           : `Pulled ${data.count} live Amazon US products for "${keyword}" (Page ${page})!`
       );
-    } catch {
-      setFetchError('Network error during live Amazon search.');
+    } catch (err) {
+      const aborted = err instanceof DOMException && err.name === 'AbortError';
+      setFetchError(
+        aborted
+          ? `Live Amazon search timed out — showing cached matches for "${keyword}" instead. Try again or add your own free ScraperAPI key in Settings.`
+          : 'Network error during live Amazon search — cached catalogue is still available.'
+      );
     } finally {
+      clearTimeout(timeoutId);
       setFetchingUrl(false);
     }
   };
@@ -736,8 +760,67 @@ export default function App() {
     setVisibleCount(24);
   };
 
-  const filteredSectionProducts = sectionBaseProducts
+  // ---------- global product search (Amazon + Shopify, live as you type) ----------
+  const trimmedSearch = searchQuery.trim();
+  const isSearching = trimmedSearch.length >= 2;
+  const searchNeedle = trimmedSearch.toLowerCase();
+  const searchPool: EnrichedProduct[] = (() => {
+    if (!isSearching) return [];
+    const seen = new Set<string>();
+    const out: EnrichedProduct[] = [];
+    for (const p of [...amazonProducts, ...shopifyProducts]) {
+      if (!p || seen.has(p.id)) continue;
+      seen.add(p.id);
+      out.push(p);
+    }
+    return out;
+  })();
+  const searchTokens = searchNeedle.split(/\s+/).filter(Boolean);
+  const clientMatches = isSearching
+    ? (() => {
+        const hayOf = (p: EnrichedProduct) =>
+          [
+            p.title,
+            p.brand || '',
+            p.asin || '',
+            p.category || '',
+            p.financials?.categoryLabel || '',
+            (p.tags || []).join(' '),
+          ]
+            .join(' ')
+            .toLowerCase();
+        const every = searchPool.filter((p) => {
+          const hay = hayOf(p);
+          return searchTokens.every((t) => hay.includes(t));
+        });
+        // graceful OR fallback — an extra word must never blank the results
+        return every.length
+          ? every
+          : searchPool.filter((p) => {
+              const hay = hayOf(p);
+              return searchTokens.some((t) => hay.includes(t));
+            });
+      })()
+    : [];
+  // Merge the server-wide matches (full 350+ catalogue) with the instant client matches.
+  const searchMatches: EnrichedProduct[] = (() => {
+    if (!isSearching) return [];
+    const seen = new Set(clientMatches.map((p) => p.id));
+    const merged = [...clientMatches];
+    for (const p of serverSearch.items) {
+      if (p && !seen.has(p.id)) {
+        seen.add(p.id);
+        merged.push(p);
+      }
+    }
+    return merged;
+  })();
+  const searchTotal = Math.max(serverSearch.key === trimmedSearch ? serverSearch.total : 0, searchMatches.length);
+
+  const filteredSectionProducts = (isSearching ? searchMatches : sectionBaseProducts)
     .filter((p) => {
+      // when searching, the text match IS the filter — never hide a real match behind another filter
+      if (isSearching) return true;
       if (selectedCategory !== 'all' && p.category !== selectedCategory) return false;
       if (riskFilter !== 'all' && p.authenticity.level !== riskFilter) return false;
       if (completeOnly && p.financials.active.netProfit.value === null) return false;
@@ -853,7 +936,8 @@ export default function App() {
     { id: 'settings', label: 'Settings & APIs', Icon: Settings, accent: 'text-slate-400' },
   ];
 
-  const mobileNav = [desktopNav[0], desktopNav[1], desktopNav[2], desktopNav[3], desktopNav[6]];
+  // Phones: Dashboard · Amazon · Shopify · Calculator · Saved (Black Box / Trending Stores / Compare live in the ☰ drawer)
+  const mobileNav = [desktopNav[0], desktopNav[1], desktopNav[2], desktopNav[5], desktopNav[7]];
   const rates = meta?.fx.rates || { USD: 1 };
   const scraperCount = meta?.settings.apiKeys.scraperKeyCount ?? (meta?.settings.apiKeys.hasScraperApi ? 1 : 0);
   const activeAmazonProvider = hasByokKey
@@ -869,6 +953,49 @@ export default function App() {
     : meta?.settings.apiKeys.hasRainforest
     ? 'Rainforest'
     : null;
+
+  // Debounced server-side search — keeps search accurate across the WHOLE catalogue
+  // (including products the current plan hasn't loaded into the browser yet).
+  useEffect(() => {
+    if (!isSearching) {
+      setServerSearch({ key: '', total: 0, items: [] });
+      return;
+    }
+    let cancelled = false;
+    const handle = setTimeout(async () => {
+      try {
+        const res = await fetch(
+          `/api/catalog?q=${encodeURIComponent(trimmedSearch)}&platform=all&includeLive=false`,
+          { headers: getRequestHeaders(), credentials: 'same-origin' }
+        );
+        if (!res.ok) return;
+        const data = await res.json();
+        if (cancelled) return;
+        setServerSearch({
+          key: trimmedSearch,
+          total: Number(data.total) || (data.items?.length ?? 0),
+          items: Array.isArray(data.items) ? data.items : [],
+        });
+      } catch {
+        /* offline / blocked → the instant client matches still show */
+      }
+    }, 220);
+    return () => {
+      cancelled = true;
+      clearTimeout(handle);
+    };
+  }, [trimmedSearch, isSearching]);
+
+  // Searching from Dashboard / Compare / Saved etc. → land on the results grid automatically.
+  useEffect(() => {
+    if (!isSearching) return;
+    if (tab !== 'amazon' && tab !== 'shopify') setTab('amazon');
+    const t = setTimeout(() => {
+      const el = document.getElementById('product-results-section');
+      if (el) el.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }, 220);
+    return () => clearTimeout(t);
+  }, [isSearching, tab]);
 
   return (
     <div className="min-h-screen bg-[#0B0F14] text-slate-100 flex flex-col lg:flex-row">
@@ -1033,6 +1160,18 @@ export default function App() {
         {/* ==================== TOP HEADER BAR ==================== */}
         <header className="sticky top-0 z-30 bg-[#0B0F14]/95 backdrop-blur-md border-b border-[#1E293B]">
           <div className="flex items-center gap-2 px-3 sm:px-4 py-2.5">
+            {/* Hamburger — full navigation drawer on phones */}
+            <button
+              type="button"
+              onClick={() => setMobileMenuOpen(true)}
+              className="md:hidden -ml-1 p-2 rounded-xl text-slate-300 hover:text-white hover:bg-[#131A22] shrink-0"
+              aria-label="Open navigation menu"
+              aria-expanded={mobileMenuOpen}
+              title="Menu"
+            >
+              <Menu className="w-5 h-5" />
+            </button>
+
             {/* Brand (mobile / tablet) */}
             <div className="flex items-center gap-2 lg:hidden shrink-0">
               <img
@@ -1656,6 +1795,52 @@ export default function App() {
                     )}
                   </div>
 
+                  {/* ==================== SEARCH RESULTS HEADER ==================== */}
+                  {isSearching && (
+                    <div
+                      id="product-results-section"
+                      className="scroll-mt-32 rounded-2xl border border-emerald-500/30 bg-emerald-500/[0.07] px-3.5 py-3 flex flex-wrap items-center justify-between gap-3"
+                    >
+                      <div className="min-w-0">
+                        <div className="text-[13px] sm:text-[14px] font-extrabold text-white leading-tight">
+                          Showing <span className="text-emerald-300">{searchTotal}</span> result
+                          {searchTotal === 1 ? '' : 's'} for &ldquo;{trimmedSearch}&rdquo;
+                        </div>
+                        <div className="text-[10.5px] text-slate-400 mt-0.5">
+                          Searched all Amazon &amp; Shopify products — title, brand, ASIN, category and tags
+                        </div>
+                      </div>
+                      <div className="flex items-center gap-2 shrink-0">
+                        {tab === 'amazon' && activeAmazonProvider && (
+                          <button
+                            type="button"
+                            disabled={fetchingUrl}
+                            onClick={() => handleQuickLiveAmazonSearch(trimmedSearch, 1)}
+                            className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 text-[11.5px] font-extrabold transition-colors disabled:opacity-60"
+                          >
+                            {fetchingUrl ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Search className="w-3.5 h-3.5" />}
+                            Search LIVE Amazon
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          onClick={() => setSearchQuery('')}
+                          className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-[#131A22] border border-[#1E293B] hover:border-[#2A3A4D] text-slate-200 text-[11.5px] font-bold transition-colors"
+                        >
+                          <X className="w-3.5 h-3.5" />
+                          Clear Search
+                        </button>
+                      </div>
+                    </div>
+                  )}
+
+                  {isSearching && filteredSectionProducts.length === 0 && (
+                    <div className="rounded-xl border border-amber-500/30 bg-amber-500/10 px-3.5 py-3 text-[12px] font-semibold text-amber-200 flex items-center gap-2">
+                      <AlertCircle className="w-4 h-4 shrink-0" />
+                      No catalogue match for &ldquo;{trimmedSearch}&rdquo;. Try another keyword, or pull it live from Amazon.
+                    </div>
+                  )}
+
                   {/* Xray-style niche KPI summary bar */}
                   <XraySummaryBar
                     products={filteredSectionProducts}
@@ -1666,12 +1851,22 @@ export default function App() {
                   {/* Results count + view switcher (cards vs Xray table) */}
                   <div className="flex items-center justify-between gap-2 flex-wrap text-xs text-slate-400 px-0.5">
                     <span>
-                      Showing <strong className="text-white">{displayedProducts.length}</strong> of{' '}
-                      <strong className="text-white">
-                        {Math.max(filteredSectionProducts.length, fullSectionCount + lockedCatalogCount > 0 && !isPro ? fullSectionCount : filteredSectionProducts.length)}
-                      </strong>{' '}
-                      {tab === 'amazon' ? 'Amazon FBA' : 'Shopify Live'} product
-                      {filteredSectionProducts.length === 1 ? '' : 's'}
+                      {isSearching ? (
+                        <>
+                          Showing <strong className="text-white">{displayedProducts.length}</strong> of{' '}
+                          <strong className="text-white">{searchTotal}</strong> match
+                          {searchTotal === 1 ? '' : 'es'} for &ldquo;{trimmedSearch}&rdquo;
+                        </>
+                      ) : (
+                        <>
+                          Showing <strong className="text-white">{displayedProducts.length}</strong> of{' '}
+                          <strong className="text-white">
+                            {Math.max(filteredSectionProducts.length, fullSectionCount + lockedCatalogCount > 0 && !isPro ? fullSectionCount : filteredSectionProducts.length)}
+                          </strong>{' '}
+                          {tab === 'amazon' ? 'Amazon FBA' : 'Shopify Live'} product
+                          {filteredSectionProducts.length === 1 ? '' : 's'}
+                        </>
+                      )}
                     </span>
 
                     <div className="flex items-center gap-2">
@@ -2030,6 +2225,158 @@ export default function App() {
           <Footer />
         </main>
       </div>
+
+      {/* ==================== MOBILE FULL NAVIGATION DRAWER (☰) ==================== */}
+      {mobileMenuOpen && (
+        <div className="fixed inset-0 z-50 md:hidden" role="dialog" aria-modal="true" aria-label="Navigation menu">
+          <div
+            className="absolute inset-0 bg-black/70 backdrop-blur-sm"
+            onClick={() => setMobileMenuOpen(false)}
+          />
+          <aside className="absolute inset-y-0 left-0 w-[276px] max-w-[86vw] bg-[#0B0F14] border-r border-[#1E293B] flex flex-col overflow-y-auto">
+            {/* Drawer header */}
+            <div className="flex items-center gap-2.5 px-3.5 py-3.5 border-b border-[#1E293B] sticky top-0 bg-[#0B0F14] z-10">
+              <img
+                src="/logo-mark.png"
+                alt="Mk EcomResearch Pro logo"
+                width={36}
+                height={36}
+                className="w-9 h-9 rounded-full object-cover ring-2 ring-emerald-500/40 shrink-0"
+              />
+              <div className="min-w-0 flex-1">
+                <div className="text-[12px] font-extrabold text-white leading-tight truncate">
+                  Mk EcomResearch <span className="text-emerald-400">Pro</span>
+                </div>
+                <div className="text-[10px] text-slate-500 leading-tight">
+                  {isAdminUnlocked ? 'Owner · Unlimited' : isPro ? 'Pro Plan Active' : 'Free Plan'}
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setMobileMenuOpen(false)}
+                className="p-2 rounded-xl text-slate-400 hover:text-white hover:bg-[#131A22] shrink-0"
+                aria-label="Close navigation menu"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            {/* Every laptop menu item */}
+            <nav className="flex-1 px-2.5 py-3 space-y-1">
+              {desktopNav
+                .filter((entry) => entry.id !== 'settings')
+                .map(({ id, label, Icon, accent }) => {
+                const active = tab === id;
+                const display = id === 'compare' ? `Compare (${compareItems.length})` : id === 'saved' ? `Saved (${savedItems.length})` : label;
+                return (
+                  <button
+                    key={id}
+                    type="button"
+                    onClick={() => {
+                      setTab(id);
+                      if (id === 'amazon' || id === 'shopify') setSelectedCategory('all');
+                      setMobileMenuOpen(false);
+                    }}
+                    className={`w-full flex items-center gap-3 px-3 py-2.5 rounded-xl text-[13.5px] font-semibold transition-colors ${
+                      active ? 'bg-emerald-500/12 text-white' : 'text-slate-400 hover:text-white hover:bg-[#131A22]'
+                    }`}
+                  >
+                    <Icon className={`w-[18px] h-[18px] shrink-0 ${active ? 'text-emerald-400' : accent || 'text-slate-400'}`} />
+                    <span className="truncate">{display}</span>
+                  </button>
+                );
+              })}
+            </nav>
+
+            {/* Settings, currency, upgrade, account */}
+            <div className="px-2.5 pb-5 pt-2 border-t border-[#1E293B] space-y-2">
+              <button
+                type="button"
+                onClick={() => {
+                  setTab('settings');
+                  setMobileMenuOpen(false);
+                }}
+                className={`w-full flex items-center gap-3 px-3 py-2.5 rounded-xl text-[13.5px] font-semibold transition-colors ${
+                  tab === 'settings' ? 'bg-emerald-500/12 text-white' : 'text-slate-400 hover:text-white hover:bg-[#131A22]'
+                }`}
+              >
+                <Settings className={`w-[18px] h-[18px] shrink-0 ${tab === 'settings' ? 'text-emerald-400' : 'text-slate-400'}`} />
+                Settings &amp; APIs
+              </button>
+
+              <div>
+                <div className="text-[9.5px] uppercase tracking-wider text-slate-500 font-bold px-1 mb-1">Display Currency</div>
+                <select
+                  value={currency}
+                  onChange={(e) => setCurrency(e.target.value)}
+                  className="w-full rounded-xl bg-[#131A22] border border-[#1E293B] px-2.5 py-2 text-[12px] font-semibold text-white focus:outline-none focus:border-emerald-500"
+                >
+                  {Object.keys(rates).map((c) => (
+                    <option key={c} value={c}>
+                      {c} {c !== 'USD' ? `(1 USD = ${rates[c]})` : '(Base)'}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              {!isPro ? (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMobileMenuOpen(false);
+                    openUpgradeModal();
+                  }}
+                  className="w-full inline-flex items-center justify-center gap-1.5 px-3 py-2.5 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 text-[12.5px] font-extrabold transition-colors"
+                >
+                  <Crown className="w-3.5 h-3.5" />
+                  Upgrade to Pro ($19/mo)
+                </button>
+              ) : (
+                <div className="px-3 py-2 rounded-xl bg-emerald-500/10 border border-emerald-500/25 text-[11.5px] font-bold text-emerald-300 flex items-center gap-1.5">
+                  <ShieldCheck className="w-3.5 h-3.5 text-emerald-400" />
+                  {isAdminUnlocked ? 'Owner · Unlimited' : 'Pro Plan Active'}
+                </div>
+              )}
+
+              {authUser ? (
+                <div className="rounded-xl bg-[#131A22] border border-[#1E293B] px-2.5 py-2 flex items-center justify-between gap-2">
+                  <div className="min-w-0">
+                    <div className="text-[12px] font-bold text-white truncate flex items-center gap-1">
+                      <User className="w-3 h-3 text-emerald-400 shrink-0" />
+                      <span className="truncate">{authUser.name}</span>
+                    </div>
+                    <div className="text-[10px] text-slate-500 truncate">{authUser.email}</div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setMobileMenuOpen(false);
+                      handleSignOut();
+                    }}
+                    className="p-1.5 rounded-lg text-slate-400 hover:text-rose-300 hover:bg-[#1B2530] shrink-0"
+                    title="Sign Out"
+                  >
+                    <LogOut className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMobileMenuOpen(false);
+                    setAuthModalMode('login');
+                    setAuthModalOpen(true);
+                  }}
+                  className="w-full inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-xl bg-[#131A22] hover:bg-[#1B2530] border border-[#1E293B] text-[12px] font-bold text-slate-200 transition-colors"
+                >
+                  <LogIn className="w-3.5 h-3.5 text-emerald-400" />
+                  Log In / Sign Up Free
+                </button>
+              )}
+            </div>
+          </aside>
+        </div>
+      )}
 
       {/* Mobile Bottom Navigation Bar — ONLY shown on narrow phones (<640px) */}
       <nav className="sm:hidden fixed bottom-0 left-0 right-0 z-40 bg-[#0B0F14]/97 backdrop-blur-lg border-t border-[#1E293B] px-2 pt-1.5 safe-bottom">

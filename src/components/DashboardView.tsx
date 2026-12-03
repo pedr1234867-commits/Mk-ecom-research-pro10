@@ -83,12 +83,17 @@ export const DashboardView: React.FC<Props> = ({
 }) => {
   // ---------- live KPIs from the real catalogue ----------
   const total = totalProducts || products.length;
-  const priced = products.filter((p) => (p.financials?.inputs?.sellingPrice?.value ?? 0) > 0);
-  const margins = priced.map((p) => {
-    const price = p.financials.inputs.sellingPrice.value ?? 0;
-    const profit = p.financials.active.netProfit.value ?? 0;
-    return price > 0 ? (profit / price) * 100 : 0;
-  });
+  // Only products with a REAL selling price AND a REAL net profit feed this average —
+  // null / zero margins used to drag the whole KPI down to ~1%.
+  const margins = products
+    .map((p) => {
+      const price = p.financials?.inputs?.sellingPrice?.value ?? null;
+      const profit = p.financials?.active?.netProfit?.value ?? null;
+      if (price === null || price <= 0 || profit === null) return null;
+      const m = (profit / price) * 100;
+      return Number.isFinite(m) && m > 0 ? m : null;
+    })
+    .filter((m): m is number => m !== null);
   const avgMargin = margins.length ? margins.reduce((a, b) => a + b, 0) / margins.length : 0;
   const monthlyRevenue = products.reduce((sum, p) => sum + (p.bsrDemand?.monthlyRevenue?.value ?? 0), 0);
   const categories = new Set(
@@ -107,7 +112,9 @@ export const DashboardView: React.FC<Props> = ({
     {
       label: 'Avg Profit Margin',
       value: `${avgMargin.toFixed(1)}%`,
-      hint: 'Across the live catalogue',
+      hint: margins.length
+        ? `Across ${margins.length} product${margins.length === 1 ? '' : 's'} with verified profit`
+        : 'No verified profit yet',
       Icon: Percent,
     },
     {
