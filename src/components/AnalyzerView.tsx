@@ -91,7 +91,9 @@ export const AnalyzerView: React.FC<Props> = ({
       });
       const data = await res.json();
       if (!res.ok || !data.product) {
-        setDpNotice(data.error || 'Amazon did not return a real page for this ASIN — nothing was invented.');
+        setDpNotice(
+          `${data.reason || data.error || 'Amazon did not return a real page for this ASIN — nothing was invented.'} Check Settings → "Test live key" for the real key status.`
+        );
         return;
       }
       setDraft(data.product);
@@ -102,7 +104,7 @@ export const AnalyzerView: React.FC<Props> = ({
           ? `Verified from the live Amazon page and saved to the database · BSR #${Number(v.bsr).toLocaleString()}${
               v.category ? ` in ${v.category}` : ''
             }${v.isFba ? ' · FBA' : ''}`
-          : 'Live page saved — Amazon publishes no BSR for this ASIN, so sales stay blank (no fake numbers).'
+          : data.note || 'Live page saved — Amazon publishes no BSR for this ASIN, so sales stay blank (no fake numbers).'
       );
     } catch {
       setDpNotice('Network error while fetching the real Amazon page.');

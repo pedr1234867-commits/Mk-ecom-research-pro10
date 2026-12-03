@@ -93,6 +93,12 @@ export const SettingsView: React.FC<Props> = ({
   const [scraperApiKey, setScraperApiKey] = useState('');
   const [scraperApiKey2, setScraperApiKey2] = useState('');
   const [scraperApiKey3, setScraperApiKey3] = useState('');
+  const [keyHealth, setKeyHealth] = useState<{
+    ok: boolean;
+    message: string;
+    keys: Array<{ label: string; status: number | null; ok: boolean; creditsLeft: number | null; ms: number; note: string }>;
+  } | null>(null);
+  const [keyHealthLoading, setKeyHealthLoading] = useState(false);
   const [brightDataApiKey, setBrightDataApiKey] = useState('');
   const [rainforestApiKey, setRainforestApiKey] = useState('');
   const [cjApiKey, setCjApiKey] = useState('');
@@ -357,8 +363,12 @@ export const SettingsView: React.FC<Props> = ({
     }
   };
 
-  const getAdminHeaders = (): Record<string, string> =>
-    verifiedAdminPin ? { 'x-admin-pin': verifiedAdminPin } : {};
+  const getAdminHeaders = (): Record<string, string> => {
+    const headers: Record<string, string> = verifiedAdminPin ? { 'x-admin-pin': verifiedAdminPin } : {};
+    const byokKey = getByokKey();
+    if (byokKey) headers['x-user-scraperapi-key'] = byokKey;
+    return headers;
+  };
 
   // Save public calculation preferences (no Admin PIN required)
   const handleSavePublicPrefs = async (e: React.FormEvent) => {
@@ -1032,10 +1042,51 @@ export const SettingsView: React.FC<Props> = ({
                   <Zap className="w-3.5 h-3.5 text-sky-400" />
                   Amazon ScraperAPI — 3-Key Auto-Rotation Pool
                 </span>
-                <span className="text-[10px] font-bold text-emerald-400">
-                  {meta.settings.apiKeys.scraperKeyCount ?? (meta.settings.apiKeys.hasScraperApi ? 1 : 0)}/3 Keys Active
-                </span>
+                <div className="flex items-center gap-2">
+                  <span className="text-[10px] font-bold text-emerald-400">
+                    {meta.settings.apiKeys.scraperKeyCount ?? (meta.settings.apiKeys.hasScraperApi ? 1 : 0)}/3 Keys Active
+                  </span>
+                  <button
+                    type="button"
+                    disabled={keyHealthLoading}
+                    onClick={async () => {
+                      setKeyHealthLoading(true);
+                      try {
+                        const r = await fetch('/api/diagnostics/scraper-key', { headers: getAdminHeaders() });
+                        setKeyHealth(await r.json());
+                      } catch {
+                        setKeyHealth({ ok: false, message: 'Could not reach the diagnostics endpoint.', keys: [] });
+                      } finally {
+                        setKeyHealthLoading(false);
+                      }
+                    }}
+                    className="inline-flex items-center gap-1 rounded-lg border border-sky-500/40 bg-sky-500/10 hover:bg-sky-500/20 px-2 py-1 text-[10px] font-extrabold text-sky-300 transition-colors disabled:opacity-60"
+                    title="Ping ScraperAPI and show real credits / status for every key"
+                  >
+                    {keyHealthLoading ? <Loader2 className="w-3 h-3 animate-spin" /> : <Zap className="w-3 h-3" />}
+                    {keyHealthLoading ? 'Testing…' : 'Test live key'}
+                  </button>
+                </div>
               </div>
+
+              {keyHealth && (
+                <div
+                  className={`rounded-lg border px-2.5 py-2 text-[10.5px] ${
+                    keyHealth.ok
+                      ? 'border-emerald-500/30 bg-emerald-500/10 text-emerald-200'
+                      : 'border-amber-500/30 bg-amber-500/10 text-amber-200'
+                  }`}
+                >
+                  <div className="font-bold">{keyHealth.message}</div>
+                  {keyHealth.keys?.map((k, i) => (
+                    <div key={i} className="mt-1 text-slate-300">
+                      <span className="font-semibold">{k.label}</span> · HTTP {k.status ?? '—'} ·{' '}
+                      {k.creditsLeft !== null ? `${k.creditsLeft} credits left · ` : ''}
+                      {k.ms}ms — {k.note}
+                    </div>
+                  ))}
+                </div>
+              )}
 
               <div className="space-y-2">
                 <div>

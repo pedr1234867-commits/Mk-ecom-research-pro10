@@ -23,6 +23,7 @@ import {
   lookupSupplierCost,
   getLiveExchangeRates,
   extractAsin,
+  getOrderedScraperKeys,
 } from './engines/supplierEngine.js';
 import { REFERENCE_CATALOG } from '../api/_data/catalog.js';
 import { SEED_PRODUCTS, SEED_COUNTS } from '../api/_data/seedCatalog.js';
@@ -1375,6 +1376,9 @@ export function createApp() {
         return res.status(404).json({
           error:
             'Amazon did not return a real product page for this ASIN right now. Nothing was invented — try again later or add your own free ScraperAPI key.',
+          reason: fresh?.fetchNotice || 'No real product page could be fetched.',
+          provider: fresh?.fetchedVia || null,
+          diagnosticsUrl: '/api/diagnostics/scraper-key',
         });
       }
 
@@ -1421,6 +1425,10 @@ export function createApp() {
         savedToDatabase: Boolean(persist),
         hasRealBsr: verified.bsr !== null,
         provider: merged.fetchedVia || 'Amazon /dp page',
+        note:
+          merged.fetchedVia && /Bot Protection/i.test(String(merged.fetchedVia))
+            ? 'Amazon blocked the automated page fetch, so no BSR/seller could be read — nothing was invented. Check /api/diagnostics/scraper-key, or enter the real supplier cost manually.'
+            : merged.fetchNotice || null,
         dailyQuota: quota,
       });
     } catch (err) {
@@ -1633,6 +1641,89 @@ export function createApp() {
       });
     } catch (err) {
       res.status(400).json({ error: err.message || 'Failed to fetch URL' });
+    }
+  });
+
+  // ==================== LIVE-KEY HEALTH DIAGNOSTICS ====================
+  // Answers the only question that matters when live pulls return nothing:
+  // "is my ScraperAPI key actually working right now?" (credits, plan, status)
+  app.get('/api/diagnostics/scraper-key', async (req, res) => {
+    try {
+      const store = readStore();
+      const byokScraperApiKey = String(req.headers['x-user-scraperapi-key'] || '').trim();
+      const keys = [
+        ...(byokScraperApiKey ? [{ key: byokScraperApiKey, label: 'Your BYOK key' }] : []),
+        ...getOrderedScraperKeys(store.settings.apiKeys),
+      ];
+      if (keys.length === 0) {
+        return res.json({
+          ok: false,
+          keys: [],
+          message: 'No ScraperAPI key configured. Add SCRAPERAPI_KEY_1 in Vercel env vars or paste your own key in Settings.',
+        });
+      }
+
+      const results = [];
+      for (const { key, label } of keys) {
+        const started = Date.now();
+        try {
+          const controller = new AbortController();
+          const timer = setTimeout(() => controller.abort(), 12000);
+          const r = await fetch(
+            `https://api.scraperapi.com/account?api_key=${encodeURIComponent(key)}`,
+            { signal: controller.signal }
+          );
+          clearTimeout(timer);
+          const bodyText = await r.text();
+          let credits = null;
+          let concurrency = null;
+          try {
+            const j = JSON.parse(bodyText);
+            credits =
+              j.requestLimit != null && j.requestCount != null ? Number(j.requestLimit) - Number(j.requestCount) : null;
+            concurrency = j.concurrencyLimit ?? null;
+            if (j.isActive === false) credits = 0;
+          } catch {
+            /* non-JSON error page */
+          }
+          results.push({
+            label,
+            status: r.status,
+            ok: r.ok,
+            creditsLeft: credits,
+            concurrencyLimit: concurrency,
+            ms: Date.now() - started,
+            note: r.ok
+              ? credits !== null && credits <= 0
+                ? 'Key is valid but has 0 credits left — top up or add another key.'
+                : 'Key is valid and ready.'
+              : `ScraperAPI rejected the key (HTTP ${r.status}). Check the key in Vercel env vars.`,
+          });
+        } catch (err) {
+          results.push({
+            label,
+            status: null,
+            ok: false,
+            creditsLeft: null,
+            ms: Date.now() - started,
+            note:
+              err?.name === 'AbortError'
+                ? 'No response from ScraperAPI within 12s (network/timeout) — live pulls cannot work until this resolves.'
+                : `Network error: ${err?.message || 'unknown'}`,
+          });
+        }
+      }
+
+      const healthy = results.some((r) => r.ok && (r.creditsLeft === null || r.creditsLeft > 0));
+      res.json({
+        ok: healthy,
+        keys: results,
+        message: healthy
+          ? 'At least one ScraperAPI key is live — real Amazon data will flow.'
+          : 'No ScraperAPI key can serve live data right now. Nothing fake is shown meanwhile — cached/curated products only.',
+      });
+    } catch (err) {
+      res.status(500).json({ ok: false, error: err.message || 'Diagnostics failed' });
     }
   });
 

@@ -641,8 +641,8 @@ export default function App() {
         return;
       }
       if (!res.ok) {
-        setFetchError(data.error || 'Could not fetch real Amazon data for this ASIN.');
-        showToast(data.error || 'Real /dp fetch failed — nothing was invented.');
+        setFetchError(data.reason || data.error || 'Could not fetch real Amazon data for this ASIN.');
+        showToast(`${data.error || 'Real /dp fetch failed — nothing was invented.'} Tap Settings → “Test live key”.`);
         return;
       }
       await refreshAll();
@@ -652,7 +652,7 @@ export default function App() {
           ? `Real data saved · BSR #${Number(v.bsr).toLocaleString()}${v.sellerName ? ` · Seller: ${v.sellerName}` : ''}${
               v.isFba ? ' · FBA' : ''
             }`
-          : 'Real page fetched and saved — Amazon did not publish a BSR for this ASIN.'
+          : data.note || 'Real page fetched and saved — Amazon did not publish a BSR for this ASIN.'
       );
     } catch {
       showToast('Network error while fetching real Amazon data.');
