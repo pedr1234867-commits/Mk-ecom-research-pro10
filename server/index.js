@@ -36,6 +36,7 @@ import {
   writeStore,
   hydrateRemoteStore,
   getAsinCacheSummary,
+  getAllCachedAsinRecords,
   clearAsinCache,
   getAllCachedAmazonProducts,
   getCachedAmazonSearch,
@@ -260,6 +261,11 @@ export function enrichProduct(product, settings = {}) {
     isQ4Peak: Boolean(settings.isQ4Peak),
     ...product,
   };
+  // If the product carries a REAL Amazon rank category (parsed from the /dp BSR line), it defines
+  // the category everywhere — fees, labels and the BSR→sales curve — instead of a title guess.
+  const rankCategoryKey = merged.bsrCategory ? categoryKeyFromAmazonLabel(merged.bsrCategory) : null;
+  if (rankCategoryKey) merged.category = rankCategoryKey;
+
   const financials = calculateFinancials(merged);
   const authenticity = analyzeAuthenticityRisk(merged);
   const review = generateProductReview(merged, financials, authenticity);
@@ -1023,6 +1029,39 @@ export function createApp() {
     // Products a user/owner saved with REAL inputs (e.g. real supplier cost → real margin)
     for (const item of getAllProductOverrides()) if (item?.id) map.set(item.id, item);
 
+    // REAL /dp DATA WINS: a permanently verified ASIN record overrides the curated snapshot for
+    // that ASIN (BSR, price, seller, ratings). Curated rows WITHOUT a verified record must not
+    // claim an Amazon BSR — their seed rank is unverified, so it is dropped (honest, not fake).
+    const realByAsin = new Map(
+      getAllCachedAsinRecords()
+        .filter((r) => r.data?.asin)
+        .map((r) => [String(r.data.asin).toUpperCase(), r.data])
+    );
+    for (const [id, item] of Array.from(map.entries())) {
+      if (item.platform !== 'amazon' || !item.asin) continue;
+      const real = realByAsin.get(String(item.asin).toUpperCase());
+      if (real) {
+        map.set(id, {
+          ...item,
+          ...real,
+          id, // keep the catalogue identity so the SAME card updates in place
+          title: real.title || item.title,
+          imageUrl: item.imageUrl || real.imageUrl,
+          category: real.category || item.category,
+          bsr: real.bsr ?? null,
+          bsrVerifiedFromDp: real.bsr != null,
+          sellerName: real.sellerName ?? item.sellerName ?? null,
+          isFba: real.isFba ?? item.isFba ?? null,
+          rating: real.rating ?? item.rating ?? null,
+          ratingsTotal: real.ratingsTotal ?? item.ratingsTotal ?? null,
+          sellingPrice: real.sellingPrice?.value != null ? real.sellingPrice : item.sellingPrice,
+        });
+      } else if (item.bsr != null && !item.bsrVerifiedFromDp) {
+        // Seed rank with no verified /dp record behind it → never advertise it as a real BSR.
+        map.set(id, { ...item, bsr: null });
+      }
+    }
+
     const allEnriched = Array.from(map.values()).map((p) => enrichProduct(p, store.settings));
 
     // Compute counts per platform and per category before filtering so UI tabs show accurate counts
@@ -1346,7 +1385,7 @@ export function createApp() {
   // ratings — then saves them PERMANENTLY to the database. Zero guessed numbers.
   app.post('/api/amazon/product-details', async (req, res) => {
     try {
-      const { asin: asinInput, url: urlInput, query: queryInput, persist = true } = req.body || {};
+      const { asin: asinInput, url: urlInput, query: queryInput, productId = null, persist = true } = req.body || {};
       const store = readStore();
       const authUser = getAuthUser(req);
       const clientKey = getClientIdentity(req);
@@ -1445,6 +1484,7 @@ export function createApp() {
       const merged = {
         ...cachedCard,
         ...(freshUsable ? fresh : {}),
+        id: productId || cachedCard.id || `live-amz-${extracted}`,
         title: df.title || (freshUsable && fresh.title) || cachedCard.title,
         bsr: df.bsr ?? (freshUsable ? fresh.bsr : null) ?? cachedCard.bsr ?? null,
         bsrCategory: df.bsrCategory || (freshUsable ? fresh.bsrCategory : null) || cachedCard.bsrCategory || null,
@@ -1613,6 +1653,7 @@ export function createApp() {
       const merged = {
         ...cachedCard,
         ...(freshUsable ? fresh : {}),
+        id: String(req.query.productId || cachedCard.id || `live-amz-${asin}`),
         title: df.title || (freshUsable && fresh.title) || cachedCard.title,
         bsr: df.bsr ?? (freshUsable ? fresh.bsr : null) ?? cachedCard.bsr ?? null,
         bsrCategory: df.bsrCategory || (freshUsable ? fresh.bsrCategory : null) || cachedCard.bsrCategory || null,

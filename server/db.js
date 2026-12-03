@@ -393,6 +393,14 @@ export function getAllProductOverrides() {
     .filter(Boolean);
 }
 
+/** Every permanently-verified /dp record, keyed by ASIN — used to override stale seed rows. */
+export function getAllCachedAsinRecords() {
+  const store = readStore();
+  return Object.entries(store.asinCache || {})
+    .filter(([, v]) => v?.data)
+    .map(([asin, v]) => ({ asin, data: v.data, provider: v.provider || null, verifiedAt: v.verifiedAt || null, permanent: Boolean(v.permanent) }));
+}
+
 export function getAllCachedAmazonProducts() {
   const store = readStore();
   const map = new Map();

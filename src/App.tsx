@@ -648,6 +648,7 @@ export default function App() {
           asin: p.asin || undefined,
           url: p.asin ? undefined : (p as any).url || (p as any).productUrl || (p as any).amazonUrl || undefined,
           query: p.asin ? undefined : p.title,
+          productId: p.id, // save onto THIS card so it updates in place
           persist: true,
         }),
         signal: controller.signal,
