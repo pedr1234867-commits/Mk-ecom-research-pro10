@@ -1,0 +1,318 @@
+import React from 'react';
+import {
+  ArrowRight,
+  ShoppingBag,
+  Store,
+  Boxes,
+  RefreshCcw,
+  Calculator,
+  TrendingUp,
+  Percent,
+  DollarSign,
+  Layers,
+  Sparkles,
+  Flame,
+  Crown,
+} from 'lucide-react';
+import { EnrichedProduct } from '../types';
+import { ProductGridCard } from './ProductGridCard';
+import { ProUpgradeBanner } from './ProUpgradeBanner';
+
+type Tab = 'dashboard' | 'amazon' | 'shopify' | 'blackbox' | 'stores' | 'calculator' | 'compare' | 'saved' | 'settings';
+
+interface Props {
+  products: EnrichedProduct[];
+  currency: string;
+  rates: Record<string, number>;
+  isPro: boolean;
+  freeLimit: number;
+  lockedCount: number;
+  totalProducts: number;
+  amazonTotal?: number;
+  shopifyTotal?: number;
+  savedItems: EnrichedProduct[];
+  compareItems: EnrichedProduct[];
+  onNavigate: (tab: Tab) => void;
+  onSave: (p: EnrichedProduct) => void;
+  onToggleCompare: (p: EnrichedProduct) => void;
+  onCalculateProfit: (p: EnrichedProduct) => void;
+  onUpgrade: () => void;
+  onRedeem: () => void;
+}
+
+const fmtMoney = (n: number, currency: string) => {
+  const abs = Math.abs(n);
+  const sign = currency === 'USD' ? '$' : `${currency} `;
+  if (abs >= 1_000_000) return `${sign}${(n / 1_000_000).toFixed(2)}M`;
+  if (abs >= 1_000) return `${sign}${(n / 1_000).toFixed(1)}K`;
+  return `${sign}${n.toFixed(0)}`;
+};
+
+/** Marketplace chips — no external assets, pure CSS badges so the preview never breaks. */
+const MarketplaceIcon: React.FC<{ kind: 'amazon' | 'shopify' | 'aliexpress' | 'alibaba' }> = ({ kind }) => {
+  if (kind === 'amazon')
+    return (
+      <div className="w-11 h-11 rounded-xl bg-white flex items-center justify-center shadow-lg shrink-0">
+        <span className="text-[26px] font-black text-[#131A22] leading-none">a</span>
+      </div>
+    );
+  if (kind === 'shopify')
+    return (
+      <div className="w-11 h-11 rounded-xl bg-[#95BF47] flex items-center justify-center shadow-lg shrink-0">
+        <span className="text-[24px] font-black text-white leading-none">S</span>
+      </div>
+    );
+  if (kind === 'aliexpress')
+    return (
+      <div className="w-11 h-11 rounded-xl bg-[#E62E04] flex items-center justify-center shadow-lg shrink-0">
+        <span className="text-[17px] font-black text-white leading-none">Ali</span>
+      </div>
+    );
+  return (
+    <div className="w-11 h-11 rounded-xl bg-[#FF6A00] flex items-center justify-center shadow-lg shrink-0">
+      <span className="text-[22px] font-black text-white leading-none">A</span>
+    </div>
+  );
+};
+
+export const DashboardView: React.FC<Props> = ({
+  products,
+  currency,
+  rates,
+  isPro,
+  freeLimit,
+  lockedCount,
+  totalProducts,
+  amazonTotal,
+  shopifyTotal,
+  savedItems,
+  compareItems,
+  onNavigate,
+  onSave,
+  onToggleCompare,
+  onCalculateProfit,
+  onUpgrade,
+  onRedeem,
+}) => {
+  // ---------- live KPIs from the real catalogue ----------
+  const total = totalProducts || products.length;
+  const priced = products.filter((p) => (p.financials?.inputs?.sellingPrice?.value ?? 0) > 0);
+  const margins = priced.map((p) => {
+    const price = p.financials.inputs.sellingPrice.value ?? 0;
+    const profit = p.financials.active.netProfit.value ?? 0;
+    return price > 0 ? (profit / price) * 100 : 0;
+  });
+  const avgMargin = margins.length ? margins.reduce((a, b) => a + b, 0) / margins.length : 0;
+  const monthlyRevenue = products.reduce((sum, p) => sum + (p.bsrDemand?.monthlyRevenue?.value ?? 0), 0);
+  const categories = new Set(
+    products.map((p) => p.category || p.financials?.categoryLabel).filter((c): c is string => Boolean(c))
+  );
+
+  const kpis = [
+    {
+      label: 'Total Products Analyzed',
+      value: total.toLocaleString(),
+      hint: `${amazonTotal ?? products.filter((p) => p.platform === 'amazon').length} Amazon · ${
+        shopifyTotal ?? products.filter((p) => p.platform === 'shopify').length
+      } Shopify`,
+      Icon: Boxes,
+    },
+    {
+      label: 'Avg Profit Margin',
+      value: `${avgMargin.toFixed(1)}%`,
+      hint: 'Across the live catalogue',
+      Icon: Percent,
+    },
+    {
+      label: 'Potential Monthly Revenue',
+      value: fmtMoney(monthlyRevenue, currency),
+      hint: 'Sum of estimated monthly revenue',
+      Icon: DollarSign,
+    },
+    {
+      label: 'Active Categories',
+      value: String(categories.size),
+      hint: `${new Set(products.map((p) => p.brand).filter(Boolean)).size} brands tracked`,
+      Icon: Layers,
+    },
+  ];
+
+  const quickTools = [
+    { label: 'Amazon FBA', sub: 'Research', Icon: ShoppingBag, tab: 'amazon' as Tab, tone: 'text-orange-400' },
+    { label: 'Shopify Live', sub: 'Products', Icon: Store, tab: 'shopify' as Tab, tone: 'text-emerald-400' },
+    { label: 'AliExpress', sub: 'Research', Icon: Boxes, tab: 'calculator' as Tab, tone: 'text-rose-400' },
+    { label: 'Alibaba', sub: 'Sourcing', Icon: RefreshCcw, tab: 'calculator' as Tab, tone: 'text-amber-400' },
+    { label: 'Black Box', sub: 'Finder', Icon: Sparkles, tab: 'blackbox' as Tab, tone: 'text-sky-400' },
+    { label: 'Profit', sub: 'Calculator', Icon: Calculator, tab: 'calculator' as Tab, tone: 'text-emerald-300' },
+  ];
+
+  // ---------- trending winning products (highest winning score first) ----------
+  const trending = [...products]
+    .filter((p) => p.financials?.inputs?.sellingPrice?.value != null)
+    .sort((a, b) => (b.winning?.winningScore ?? 0) - (a.winning?.winningScore ?? 0))
+    .slice(0, isPro ? 9 : Math.max(3, Math.min(freeLimit, 6)));
+
+  return (
+    <div className="space-y-5">
+      {/* ==================== HERO ==================== */}
+      <section className="relative overflow-hidden rounded-2xl border border-emerald-500/25 bg-gradient-to-r from-[#08150F] via-[#0C2118] to-[#0B0F14] px-5 py-6 sm:px-8 sm:py-8">
+        {/* emerald wave */}
+        <svg
+          aria-hidden="true"
+          viewBox="0 0 800 220"
+          preserveAspectRatio="none"
+          className="pointer-events-none absolute inset-0 w-full h-full opacity-70"
+        >
+          <defs>
+            <linearGradient id="wave" x1="0" y1="0" x2="1" y2="1">
+              <stop offset="0%" stopColor="#10B981" stopOpacity="0.30" />
+              <stop offset="60%" stopColor="#10B981" stopOpacity="0.06" />
+              <stop offset="100%" stopColor="#10B981" stopOpacity="0" />
+            </linearGradient>
+          </defs>
+          <path d="M0,150 C160,60 320,200 480,110 C620,30 720,90 800,40 L800,220 L0,220 Z" fill="url(#wave)" />
+          <path d="M0,185 C180,120 340,215 520,150 C650,105 740,140 800,110 L800,220 L0,220 Z" fill="#10B981" fillOpacity="0.07" />
+        </svg>
+
+        <div className="relative flex flex-col lg:flex-row lg:items-center gap-6">
+          <div className="flex-1 min-w-0">
+            <h1 className="text-[22px] sm:text-[32px] font-extrabold tracking-tight text-white leading-tight">
+              Welcome to MkEcomResearch <span className="text-emerald-400">Pro</span>
+            </h1>
+            <p className="mt-2 text-[12.5px] sm:text-[14px] text-slate-300 max-w-xl leading-relaxed">
+              Discover winning products, analyze profits and find trusted suppliers — all in one powerful platform.
+            </p>
+            <button
+              type="button"
+              onClick={() => onNavigate('amazon')}
+              className="mt-4 inline-flex items-center gap-2 px-5 py-2.5 rounded-xl border border-emerald-400/50 bg-emerald-500/10 hover:bg-emerald-500/20 text-emerald-300 text-[12.5px] font-extrabold transition-colors"
+            >
+              Start Research
+              <ArrowRight className="w-4 h-4" />
+            </button>
+          </div>
+
+          <div className="flex items-center gap-3 sm:gap-5 shrink-0 lg:pr-2">
+            <MarketplaceIcon kind="amazon" />
+            <span className="text-slate-600">|</span>
+            <MarketplaceIcon kind="shopify" />
+            <span className="text-slate-600">|</span>
+            <MarketplaceIcon kind="aliexpress" />
+            <span className="text-slate-600">|</span>
+            <MarketplaceIcon kind="alibaba" />
+          </div>
+        </div>
+      </section>
+
+      {/* ==================== KPI CARDS ==================== */}
+      <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-3.5">
+        {kpis.map(({ label, value, hint, Icon }) => (
+          <div key={label} className="rounded-2xl border border-[#1E293B] bg-[#131A22] p-4">
+            <div className="flex items-start gap-3">
+              <div className="w-11 h-11 rounded-xl bg-emerald-500/10 border border-emerald-500/25 flex items-center justify-center shrink-0">
+                <Icon className="w-5 h-5 text-emerald-400" />
+              </div>
+              <div className="min-w-0">
+                <div className="text-[11px] font-semibold text-slate-400 leading-tight">{label}</div>
+                <div className="mt-1 text-xl sm:text-[22px] font-extrabold text-white leading-none tabular-nums">{value}</div>
+                <div className="mt-1 text-[10px] text-slate-500 truncate">{hint}</div>
+              </div>
+            </div>
+          </div>
+        ))}
+      </div>
+
+      {/* ==================== QUICK TOOLS ==================== */}
+      <section>
+        <div className="flex items-center justify-between gap-2 mb-2.5">
+          <h2 className="flex items-center gap-2 text-[15px] font-extrabold text-white">
+            <Sparkles className="w-4 h-4 text-emerald-400" />
+            Quick Tools
+          </h2>
+          <button
+            type="button"
+            onClick={() => onNavigate('blackbox')}
+            className="inline-flex items-center gap-1 text-[11.5px] font-semibold text-emerald-400 hover:text-emerald-300"
+          >
+            View All Tools <ArrowRight className="w-3.5 h-3.5" />
+          </button>
+        </div>
+
+        <div className="grid grid-cols-2 sm:grid-cols-3 xl:grid-cols-6 gap-2.5">
+          {quickTools.map(({ label, sub, Icon, tab, tone }) => (
+            <button
+              key={`${label}-${sub}`}
+              type="button"
+              onClick={() => onNavigate(tab)}
+              className="flex items-center gap-2.5 rounded-xl border border-[#1E293B] bg-[#131A22] hover:border-[#2A3A4D] hover:bg-[#182430] px-3 py-3 text-left transition-colors"
+            >
+              <Icon className={`w-[18px] h-[18px] shrink-0 ${tone}`} />
+              <span className="min-w-0">
+                <span className="block text-[11.5px] font-bold text-white leading-tight truncate">{label}</span>
+                <span className="block text-[10px] text-slate-500 leading-tight truncate">{sub}</span>
+              </span>
+            </button>
+          ))}
+        </div>
+      </section>
+
+      {/* ==================== TRENDING WINNING PRODUCTS ==================== */}
+      <section>
+        <div className="flex items-center justify-between gap-2 mb-2.5">
+          <div>
+            <h2 className="flex items-center gap-2 text-[15px] font-extrabold text-white">
+              <Flame className="w-4 h-4 text-orange-400" />
+              Trending Winning Products
+            </h2>
+            <p className="text-[11px] text-slate-500 mt-0.5">Handpicked products with high demand and profit potential.</p>
+          </div>
+          <button
+            type="button"
+            onClick={() => onNavigate('amazon')}
+            className="inline-flex items-center gap-1 text-[11.5px] font-semibold text-emerald-400 hover:text-emerald-300 shrink-0"
+          >
+            View All <ArrowRight className="w-3.5 h-3.5" />
+          </button>
+        </div>
+
+        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+          {trending.map((p) => (
+            <ProductGridCard
+              key={p.id}
+              product={p}
+              currency={currency}
+              rates={rates}
+              isSaved={savedItems.some((s) => s.id === p.id)}
+              isCompared={compareItems.some((c) => c.id === p.id)}
+              onSave={onSave}
+              onToggleCompare={onToggleCompare}
+              onCalculateProfit={onCalculateProfit}
+              onOpenDetail={onCalculateProfit}
+            />
+          ))}
+        </div>
+
+        {!isPro && (
+          <div className="mt-4">
+            <ProUpgradeBanner
+              freeLimit={freeLimit}
+              totalLocked={(() => {
+                const n = Math.max(total, 0);
+                return n > 20 ? Math.floor(n / 10) * 10 : n || 340;
+              })()}
+              onUpgrade={onUpgrade}
+              onRedeem={onRedeem}
+            />
+          </div>
+        )}
+
+        {!isPro && lockedCount > 0 && (
+          <p className="mt-2 text-center text-[11px] text-slate-500 inline-flex items-center justify-center gap-1 w-full">
+            <Crown className="w-3 h-3 text-amber-400" />
+            {lockedCount.toLocaleString()} more verified products are locked on the Free plan.
+          </p>
+        )}
+      </section>
+    </div>
+  );
+};

@@ -217,6 +217,34 @@ function sanitizeSettingsForPublic(settings) {
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
+/**
+ * Upgrade marketplace thumbnails to high-resolution (HD) variants so product photos
+ * are crisp on retina / mobile instead of small and blurry.
+ *  Amazon  : ..._AC_UL320_.jpg / _AC_SL1500_  → _AC_SL1000_
+ *  Shopify : ?width=300 / &width=300          → width=800
+ *  AliExpress/1688 CDN thumbs               → _800x800
+ */
+export function hiresImageUrl(url) {
+  if (!url || typeof url !== 'string') return url;
+  try {
+    if (/m\.media-amazon\.com|images-amazon\.com|ssl-images-amazon\.com/.test(url)) {
+      // replace any size modifier such as ._AC_UL320_. or ._SX300_. with a 1000px variant
+      const upgraded = url.replace(/\._[A-Z0-9_,]*(?:AC_)?[A-Z0-9_,]*_\.(jpg|jpeg|png|webp)$/i, '._AC_SL1000_.$1');
+      return upgraded === url && !/_AC_SL1000_/.test(url) ? url : upgraded;
+    }
+    if (/cdn\.shopify\.(com|net)|shopifycdn\.net/.test(url)) {
+      const base = url.replace(/([?&])width=\d+/, '$1width=800');
+      return /width=/.test(base) ? base : `${base}${base.includes('?') ? '&' : '?'}width=800`;
+    }
+    if (/alicdn\.com|aliexpress-media\.com|1688\.com/.test(url)) {
+      return url.replace(/_(\d+)x(\d+)(\.(?:jpg|jpeg|png|webp))$/i, '_800x800$3');
+    }
+    return url;
+  } catch {
+    return url;
+  }
+}
+
 export function enrichProduct(product, settings = {}) {
   const merged = {
     platform: settings.defaultPlatform || 'amazon',
@@ -239,6 +267,7 @@ export function enrichProduct(product, settings = {}) {
 
   return {
     ...merged,
+    imageUrl: hiresImageUrl(merged.imageUrl),
     financials,
     authenticity,
     review,

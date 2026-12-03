@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useCallback } from 'react';
 import {
+  LayoutDashboard,
   Search,
   Calculator,
   GitCompare,
@@ -29,6 +30,7 @@ import {
 import { AuthUser, EnrichedProduct, MetaResponse, DailyWinningPick } from './types';
 import { ProductCard } from './components/ProductCard';
 import { ProductGridCard } from './components/ProductGridCard';
+import { DashboardView } from './components/DashboardView';
 import { ProUpgradeBanner } from './components/ProUpgradeBanner';
 import { ProductTableView } from './components/ProductTableView';
 import { XraySummaryBar } from './components/XraySummaryBar';
@@ -60,7 +62,7 @@ import { SavedView } from './components/SavedView';
 import { SettingsView } from './components/SettingsView';
 import { ErrorBoundary } from './components/ErrorBoundary';
 
-type Tab = 'amazon' | 'shopify' | 'blackbox' | 'stores' | 'calculator' | 'compare' | 'saved' | 'settings';
+type Tab = 'dashboard' | 'amazon' | 'shopify' | 'blackbox' | 'stores' | 'calculator' | 'compare' | 'saved' | 'settings';
 
 // Instant fallback meta — the UI renders even if /api/meta is slow or unreachable
 const FALLBACK_META: MetaResponse = {
@@ -86,7 +88,7 @@ const FALLBACK_META: MetaResponse = {
 } as unknown as MetaResponse;
 
 export default function App() {
-  const [tab, setTab] = useState<Tab>('amazon');
+  const [tab, setTab] = useState<Tab>('dashboard');
   const [meta, setMeta] = useState<MetaResponse | null>(null);
   const [currency, setCurrency] = useState<string>('USD');
 
@@ -834,6 +836,7 @@ export default function App() {
     accent?: string;
     proOnly?: boolean;
   }> = [
+    { id: 'dashboard', label: 'Dashboard', Icon: LayoutDashboard, accent: 'text-emerald-400' },
     { id: 'amazon', label: 'Amazon FBA', Icon: ShoppingBag, badge: amazonCount, accent: 'text-orange-400' },
     { id: 'shopify', label: 'Shopify Live', Icon: Store, badge: shopifyCount, accent: 'text-emerald-400' },
     { id: 'blackbox', label: 'Black Box Finder', Icon: SlidersHorizontal, badge: allCatalog.length, accent: 'text-cyan-400', proOnly: true },
@@ -868,7 +871,7 @@ export default function App() {
         {/* Brand: logo DP + name */}
         <div className="flex items-center gap-2.5 px-1.5 pb-5">
           <img
-            src="/logo-192.png"
+            src="/logo-mark.png"
             alt="Mk EcomResearch Pro logo"
             width={40}
             height={40}
@@ -1027,7 +1030,7 @@ export default function App() {
             {/* Brand (mobile / tablet) */}
             <div className="flex items-center gap-2 lg:hidden shrink-0">
               <img
-                src="/logo-192.png"
+                src="/logo-mark.png"
                 alt="Mk EcomResearch Pro logo"
                 width={32}
                 height={32}
@@ -1228,6 +1231,34 @@ export default function App() {
             </div>
           ) : (
             <>
+              {/* ==================== DASHBOARD HOME ==================== */}
+              {tab === 'dashboard' && (
+                <ErrorBoundary sectionName="Dashboard">
+                  <DashboardView
+                    products={allCatalog}
+                    currency={currency}
+                    rates={rates}
+                    isPro={isPro}
+                    freeLimit={FREE_CARDS_LIMIT}
+                    lockedCount={lockedCatalogCount}
+                    totalProducts={Math.max(serverTotals.total || 0, allCatalog.length)}
+                    amazonTotal={serverTotals.amazon}
+                    shopifyTotal={serverTotals.shopify}
+                    savedItems={savedItems}
+                    compareItems={compareItems}
+                    onNavigate={(t) => {
+                      setTab(t as Tab);
+                      if (t === 'amazon' || t === 'shopify') setSelectedCategory('all');
+                    }}
+                    onSave={handleSaveProduct}
+                    onToggleCompare={handleToggleCompare}
+                    onCalculateProfit={handleInspectProduct}
+                    onUpgrade={() => openUpgradeModal()}
+                    onRedeem={() => setVipModalOpen(true)}
+                  />
+                </ErrorBoundary>
+              )}
+
               {/* ==================== DEDICATED AMAZON & SHOPIFY SECTIONS ==================== */}
               {(tab === 'amazon' || tab === 'shopify') && (
                 <div className="space-y-3">

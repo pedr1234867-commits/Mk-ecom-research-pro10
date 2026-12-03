@@ -102,11 +102,11 @@ export const ProductGridCard: React.FC<Props> = ({
   return (
     <div className="group flex flex-col rounded-2xl bg-[#131A22] border border-[#1E293B] hover:border-[#2A3A4D] transition-colors overflow-visible">
       {/* ---------- Image ---------- */}
-      <div className="relative rounded-t-2xl overflow-hidden bg-[#0E141B]">
+      <div className="relative rounded-t-2xl overflow-hidden bg-white">
         <button
           type="button"
           onClick={() => (onOpenDetail ? onOpenDetail(product) : onCalculateProfit(product))}
-          className="block w-full aspect-[16/10] overflow-hidden"
+          className="block w-full aspect-[16/10] overflow-hidden bg-white p-4"
           aria-label={`Open ${product.title}`}
         >
           {img ? (
@@ -114,11 +114,12 @@ export const ProductGridCard: React.FC<Props> = ({
               src={img}
               alt={product.title}
               loading="lazy"
-              className="w-full h-full object-cover group-hover:scale-[1.03] transition-transform duration-300"
+              decoding="async"
+              className="w-full h-full object-contain group-hover:scale-[1.02] transition-transform duration-300"
             />
           ) : (
-            <div className="w-full h-full flex items-center justify-center bg-gradient-to-br from-[#16202B] to-[#0E141B]">
-              <ShoppingCart className="w-8 h-8 text-slate-600" />
+            <div className="w-full h-full flex items-center justify-center bg-white">
+              <ShoppingCart className="w-8 h-8 text-slate-300" />
             </div>
           )}
         </button>
