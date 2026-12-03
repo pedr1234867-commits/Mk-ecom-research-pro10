@@ -1,0 +1,285 @@
+import React, { useState, useRef, useEffect } from 'react';
+import {
+  Bookmark,
+  BookmarkCheck,
+  GitCompareArrows,
+  ShoppingCart,
+  TrendingUp,
+  Percent,
+  ChevronDown,
+  ExternalLink,
+  ShieldCheck,
+  ShieldAlert,
+  ShieldQuestion,
+  Check,
+} from 'lucide-react';
+import { EnrichedProduct } from '../types';
+import { formatMoney } from '../utils/format';
+
+interface Props {
+  product: EnrichedProduct;
+  currency: string;
+  rates: Record<string, number>;
+  isSaved?: boolean;
+  isCompared?: boolean;
+  onSave: (p: EnrichedProduct) => void;
+  onToggleCompare: (p: EnrichedProduct) => void;
+  /** Opens the full profit calculator (pre-filled with this product's price & cost). */
+  onCalculateProfit: (p: EnrichedProduct) => void;
+  /** Opens the full product detail / analyzer view. */
+  onOpenDetail?: (p: EnrichedProduct) => void;
+}
+
+const CX = '121A22';
+
+function gatingBadge(product: EnrichedProduct) {
+  const level = product.authenticity?.level || 'LOW';
+  if (level === 'CRITICAL')
+    return { label: 'Counterfeit Risk', cls: 'text-rose-300 bg-rose-500/10 border-rose-500/30', Icon: ShieldAlert };
+  if (level === 'HIGH')
+    return { label: 'Gated / IP Risk', cls: 'text-orange-300 bg-orange-500/10 border-orange-500/30', Icon: ShieldAlert };
+  if (level === 'MODERATE')
+    return { label: 'IP Check', cls: 'text-amber-300 bg-amber-500/10 border-amber-500/30', Icon: ShieldQuestion };
+  return { label: 'Ungated', cls: 'text-emerald-300 bg-emerald-500/10 border-emerald-500/30', Icon: ShieldCheck };
+}
+
+export const ProductGridCard: React.FC<Props> = ({
+  product,
+  currency,
+  rates,
+  isSaved,
+  isCompared,
+  onSave,
+  onToggleCompare,
+  onCalculateProfit,
+  onOpenDetail,
+}) => {
+  const [supplierOpen, setSupplierOpen] = useState(false);
+  const dropdownRef = useRef<HTMLDivElement>(null);
+  const f = product.financials.active;
+  const price = product.financials.inputs.sellingPrice.value;
+  const monthlyUnits = product.bsrDemand?.monthlyUnits?.value ?? null;
+  const netProfit = f.netProfit?.value ?? null;
+  const marginPct =
+    price != null && price > 0 && netProfit != null ? (netProfit / price) * 100 : f.roiPct?.value ?? null;
+  const gating = gatingBadge(product);
+
+  // close the supplier dropdown on outside click / Escape
+  useEffect(() => {
+    if (!supplierOpen) return;
+    const onDown = (e: MouseEvent) => {
+      if (dropdownRef.current && !dropdownRef.current.contains(e.target as Node)) setSupplierOpen(false);
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setSupplierOpen(false);
+    };
+    document.addEventListener('mousedown', onDown);
+    document.addEventListener('keydown', onKey);
+    return () => {
+      document.removeEventListener('mousedown', onDown);
+      document.removeEventListener('keydown', onKey);
+    };
+  }, [supplierOpen]);
+
+  const keywords = encodeURIComponent(
+    `${product.brand && product.brand !== '—' ? product.brand : ''} ${product.title || ''}`
+      .replace(/[^a-zA-Z0-9\s]/g, ' ')
+      .split(/\s+/)
+      .filter((w) => w.length > 2)
+      .slice(0, 5)
+      .join(' ')
+      .trim()
+  );
+
+  const supplierLinks = [
+    { label: 'Alibaba', hint: 'Bulk factory quotes', url: `https://www.alibaba.com/trade/search?SearchText=${keywords}` },
+    { label: 'AliExpress', hint: 'Small MOQ / samples', url: `https://www.aliexpress.com/wholesale?SearchText=${keywords}` },
+    { label: '1688', hint: 'China domestic pricing', url: `https://s.1688.com/selloffer/offer_search.htm?keywords=${keywords}` },
+  ];
+
+  const img = product.imageUrl || '';
+
+  return (
+    <div className="group flex flex-col rounded-2xl bg-[#131A22] border border-[#1E293B] hover:border-[#2A3A4D] transition-colors overflow-visible">
+      {/* ---------- Image ---------- */}
+      <div className="relative rounded-t-2xl overflow-hidden bg-[#0E141B]">
+        <button
+          type="button"
+          onClick={() => (onOpenDetail ? onOpenDetail(product) : onCalculateProfit(product))}
+          className="block w-full aspect-[16/10] overflow-hidden"
+          aria-label={`Open ${product.title}`}
+        >
+          {img ? (
+            <img
+              src={img}
+              alt={product.title}
+              loading="lazy"
+              className="w-full h-full object-cover group-hover:scale-[1.03] transition-transform duration-300"
+            />
+          ) : (
+            <div className="w-full h-full flex items-center justify-center bg-gradient-to-br from-[#16202B] to-[#0E141B]">
+              <ShoppingCart className="w-8 h-8 text-slate-600" />
+            </div>
+          )}
+        </button>
+
+        {/* Save / Compare icon buttons */}
+        <div className="absolute top-2.5 right-2.5 flex items-center gap-1.5">
+          <button
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation();
+              onSave(product);
+            }}
+            title={isSaved ? 'Remove from Saved' : 'Save product'}
+            aria-label={isSaved ? 'Remove from Saved' : 'Save product'}
+            className={`w-8 h-8 rounded-lg flex items-center justify-center backdrop-blur-md border transition-colors ${
+              isSaved
+                ? 'bg-emerald-500 text-slate-950 border-emerald-400'
+                : 'bg-slate-950/70 text-slate-200 border-white/10 hover:bg-slate-900/90 hover:text-emerald-300'
+            }`}
+          >
+            {isSaved ? <BookmarkCheck className="w-4 h-4" /> : <Bookmark className="w-4 h-4" />}
+          </button>
+          <button
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation();
+              onToggleCompare(product);
+            }}
+            title={isCompared ? 'Remove from Compare' : 'Add to Compare'}
+            aria-label={isCompared ? 'Remove from Compare' : 'Add to Compare'}
+            className={`w-8 h-8 rounded-lg flex items-center justify-center backdrop-blur-md border transition-colors ${
+              isCompared
+                ? 'bg-emerald-500 text-slate-950 border-emerald-400'
+                : 'bg-slate-950/70 text-slate-200 border-white/10 hover:bg-slate-900/90 hover:text-emerald-300'
+            }`}
+          >
+            <GitCompareArrows className="w-4 h-4" />
+          </button>
+        </div>
+
+        {/* Platform chip */}
+        <div className="absolute top-2.5 left-2.5 inline-flex items-center gap-1 rounded-md bg-slate-950/75 backdrop-blur-md border border-white/10 px-2 py-0.5 text-[10px] font-bold text-slate-100">
+          {product.platform === 'shopify' ? 'Shopify' : 'Amazon FBA'}
+        </div>
+      </div>
+
+      {/* ---------- Body ---------- */}
+      <div className="flex flex-col flex-1 px-3.5 pt-3 pb-3.5">
+        <button
+          type="button"
+          onClick={() => (onOpenDetail ? onOpenDetail(product) : onCalculateProfit(product))}
+          className="text-left"
+        >
+          <h3 className="text-[13.5px] font-bold text-white leading-snug line-clamp-2 min-h-[2.5rem]">
+            {product.title}
+          </h3>
+        </button>
+
+        <div className="mt-1.5 flex flex-wrap items-center gap-1">
+          <span className={`inline-flex items-center gap-1 rounded-md border px-1.5 py-0.5 text-[9.5px] font-bold ${gating.cls}`}>
+            <gating.Icon className="w-2.5 h-2.5" />
+            {gating.label}
+          </span>
+          {product.brand && product.brand !== '—' && (
+            <span className="rounded-md bg-[#0E141B] border border-[#1E293B] px-1.5 py-0.5 text-[9.5px] font-semibold text-slate-400 truncate max-w-[110px]">
+              {product.brand}
+            </span>
+          )}
+          {product.winning?.winningScore != null && (
+            <span className="rounded-md bg-emerald-500/10 border border-emerald-500/25 px-1.5 py-0.5 text-[9.5px] font-bold text-emerald-300">
+              {product.winning.winningScore}/100
+            </span>
+          )}
+        </div>
+
+        {/* ---------- 3 metric rows ---------- */}
+        <div className="mt-3 space-y-2">
+          <div className="flex items-center justify-between gap-2">
+            <span className="inline-flex items-center gap-1.5 text-[11.5px] text-slate-400">
+              <span className="w-4 h-4 rounded-full bg-emerald-500/12 border border-emerald-500/25 flex items-center justify-center">
+                <span className="text-[9px] font-bold text-emerald-400">$</span>
+              </span>
+              Selling Price:
+            </span>
+            <span className="text-[12.5px] font-bold text-white tabular-nums">
+              {price != null ? formatMoney(price, currency, rates) : '—'}
+            </span>
+          </div>
+
+          <div className="flex items-center justify-between gap-2">
+            <span className="inline-flex items-center gap-1.5 text-[11.5px] text-slate-400">
+              <span className="w-4 h-4 rounded-full bg-emerald-500/12 border border-emerald-500/25 flex items-center justify-center">
+                <Percent className="w-2.5 h-2.5 text-emerald-400" />
+              </span>
+              Profit Margin:
+            </span>
+            <span className="text-[12.5px] font-bold text-emerald-400 tabular-nums">
+              {marginPct != null ? `${Math.round(marginPct)}%` : '—'}
+            </span>
+          </div>
+
+          <div className="flex items-center justify-between gap-2">
+            <span className="inline-flex items-center gap-1.5 text-[11.5px] text-slate-400">
+              <span className="w-4 h-4 rounded-full bg-emerald-500/12 border border-emerald-500/25 flex items-center justify-center">
+                <TrendingUp className="w-2.5 h-2.5 text-emerald-400" />
+              </span>
+              Monthly Sales:
+            </span>
+            <span className="text-[12.5px] font-bold text-white tabular-nums">
+              {monthlyUnits != null ? Math.round(monthlyUnits).toLocaleString() : '—'}
+            </span>
+          </div>
+        </div>
+
+        {/* ---------- Action buttons ---------- */}
+        <div className="mt-3.5 grid grid-cols-2 gap-2" ref={dropdownRef}>
+          <div className="relative">
+            <button
+              type="button"
+              onClick={() => setSupplierOpen((v) => !v)}
+              aria-expanded={supplierOpen}
+              className="w-full h-9 inline-flex items-center justify-center gap-1 rounded-lg border border-[#2A3A4D] bg-transparent hover:bg-[#182430] text-[11.5px] font-bold text-slate-100 transition-colors"
+            >
+              View Suppliers
+              <ChevronDown className={`w-3.5 h-3.5 transition-transform ${supplierOpen ? 'rotate-180' : ''}`} />
+            </button>
+
+            {supplierOpen && (
+              <div className="absolute z-30 left-0 right-0 bottom-full mb-1.5 rounded-xl border border-[#1E293B] bg-[#0F1720] shadow-2xl shadow-black/60 overflow-hidden">
+                <div className="px-2.5 py-1.5 text-[9.5px] uppercase tracking-wider font-bold text-slate-500 border-b border-[#1E293B]">
+                  Source this product
+                </div>
+                {supplierLinks.map((s) => (
+                  <a
+                    key={s.label}
+                    href={s.url}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="flex items-center justify-between gap-2 px-2.5 py-2 hover:bg-[#182430] transition-colors"
+                  >
+                    <span className="min-w-0">
+                      <span className="block text-[11.5px] font-bold text-white">{s.label}</span>
+                      <span className="block text-[9.5px] text-slate-500">{s.hint}</span>
+                    </span>
+                    <ExternalLink className="w-3 h-3 text-emerald-400 shrink-0" />
+                  </a>
+                ))}
+              </div>
+            )}
+          </div>
+
+          <button
+            type="button"
+            onClick={() => onCalculateProfit(product)}
+            className="w-full h-9 inline-flex items-center justify-center gap-1 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-slate-950 text-[11.5px] font-extrabold transition-colors"
+          >
+            <Check className="w-3.5 h-3.5" />
+            Calculate Profit
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+};

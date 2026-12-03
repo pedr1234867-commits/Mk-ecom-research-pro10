@@ -21,7 +21,7 @@ export const ASIN_CACHE_TTL_MS = 24 * 60 * 60 * 1000; // 24 hours
 
 const DEFAULT_STORE = {
   savedProducts: [],
-  compareIds: ['amz-chomchom-B00BAGTNAQ', 'amz-fitsimplify-B01AVDVHTI', 'ref-apple-airpods-risk'],
+  compareIds: [],
   asinCache: {},
   amazonSearchCache: {},
   cacheStats: {
@@ -89,15 +89,30 @@ function seedStore() {
   return {
     ...structuredClone(DEFAULT_STORE),
     amazonSearchCache,
-    savedProducts: [
-      { ...chom, savedAt: now },
-      { ...bands, savedAt: now },
-      { ...apple, savedAt: now },
-    ],
+    // Saved & Compare intentionally start EMPTY — nothing is pre-populated for a new user.
+    savedProducts: [],
   };
 }
 
+const LEGACY_SEED_COMPARE = ['amz-chomchom-B00BAGTNAQ', 'amz-fitsimplify-B01AVDVHTI', 'ref-apple-airpods-risk'];
+const LEGACY_SEED_SAVED = new Set(['amz-chomchom-B00BAGTNAQ', 'amz-fitsimplify-B01AVDVHTI', 'ref-apple-airpods-risk']);
+
+/** Old builds pre-filled 3 dummy saved/compare items; clear them once so both counters start at 0. */
+function migrateRemoveSeedDummies(parsed) {
+  if (!parsed.settings || parsed.settings.removedSeedDummies) return;
+  const compare = Array.isArray(parsed.compareIds) ? parsed.compareIds : [];
+  if (compare.length && compare.every((id) => LEGACY_SEED_COMPARE.includes(id))) {
+    parsed.compareIds = [];
+  }
+  const saved = Array.isArray(parsed.savedProducts) ? parsed.savedProducts : [];
+  if (saved.length && saved.length <= 3 && saved.every((it) => LEGACY_SEED_SAVED.has(it?.id))) {
+    parsed.savedProducts = [];
+  }
+  parsed.settings = { ...(parsed.settings || {}), removedSeedDummies: true };
+}
+
 function normalizeStore(parsed) {
+  migrateRemoveSeedDummies(parsed);
   const refMap = new Map(REFERENCE_CATALOG.map((r) => [r.id, r]));
   const hydratedSaved = Array.isArray(parsed.savedProducts)
     ? parsed.savedProducts.map((item) => {
