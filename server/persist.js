@@ -62,6 +62,8 @@ async function fetchWithTimeout(url, options = {}, ms = 8000) {
 }
 
 /** Load the persisted snapshot (returns null when the database is still empty). */
+export let remoteProblem = null;
+
 export async function loadRemoteStore() {
   const backend = remoteBackend();
   try {
@@ -74,7 +76,14 @@ export async function loadRemoteStore() {
         console.log('[persist] supabase load failed', res.status, (await res.text().catch(() => '')).slice(0, 200));
         return null;
       }
-      const rows = await res.json();
+      const text = await res.text();
+      if (text.trim().startsWith('<')) {
+        remoteProblem =
+          'SUPABASE_URL is not a REST endpoint — it returned an HTML page. Set SUPABASE_URL to https://<project-ref>.supabase.co';
+        console.log('[persist]', remoteProblem);
+        return null;
+      }
+      const rows = JSON.parse(text);
       if (!Array.isArray(rows) || rows.length === 0) return null;
       return rows[0]?.data || null;
     }
@@ -105,8 +114,16 @@ export async function saveRemoteStore(store) {
         headers: { ...supabaseHeaders(), Prefer: 'resolution=merge-duplicates,return=minimal' },
         body: JSON.stringify([{ id: SINGLETON_ID, data: store, updated_at: new Date().toISOString() }]),
       });
+      const body = await res.text().catch(() => '');
+      if (body.trim().startsWith('<')) {
+        remoteProblem =
+          'SUPABASE_URL is not a REST endpoint — the save returned an HTML page instead of JSON. Fix SUPABASE_URL (https://<project-ref>.supabase.co).';
+        console.log('[persist]', remoteProblem);
+        return false;
+      }
       if (!res.ok) {
-        console.log('[persist] supabase save failed', res.status, (await res.text().catch(() => '')).slice(0, 200));
+        remoteProblem = `Supabase rejected the save (HTTP ${res.status}).`;
+        console.log('[persist] supabase save failed', res.status, body.slice(0, 200));
       }
       return res.ok;
     }
@@ -165,8 +182,16 @@ export async function waitForPendingWrites() {
 
 /** Health info for /api/health (never exposes credentials). */
 export function persistStatus() {
+  let host = null;
+  try {
+    host = process.env.SUPABASE_URL ? new URL(process.env.SUPABASE_URL).host : null;
+  } catch {
+    host = null;
+  }
   return {
     backend: remoteBackend() || 'local-file',
-    permanent: remoteStoreEnabled(),
+    permanent: remoteStoreEnabled() && !remoteProblem,
+    supabaseHost: host,
+    problem: remoteProblem,
   };
 }

@@ -33,6 +33,7 @@ import {
 import { AuthUser, EnrichedProduct, MetaResponse, DailyWinningPick } from './types';
 import { ProductCard } from './components/ProductCard';
 import { ProductGridCard } from './components/ProductGridCard';
+import { saveLocalRealData, applyLocalRealData } from './utils/localRealData';
 import { DashboardView } from './components/DashboardView';
 import { ProUpgradeBanner } from './components/ProUpgradeBanner';
 import { ProductTableView } from './components/ProductTableView';
@@ -241,7 +242,7 @@ export default function App() {
       if (q) setLiveQuota({ remaining: Number(q.remaining ?? 0), limit: Number(q.limit ?? 3), exhausted: Boolean(q.exhausted) });
 
       if (c) {
-        setAllCatalog(c.items || []);
+        setAllCatalog((c.items || []).map((p: EnrichedProduct) => applyLocalRealData(p)));
         setLockedCatalogCount(Number(c.lockedCount || 0));
         setCuratedCatalogCount(Number(c.curatedCount || 0));
         setServerTotals({
@@ -671,6 +672,18 @@ export default function App() {
       clearTimeout(timer);
       // Optimistic in-place update: the card shows the REAL freshly-fetched numbers immediately,
       // even before the catalogue refetch lands.
+      if (data.verified) {
+        saveLocalRealData({
+          asin: data.asin || p.asin || '',
+          bsr: data.verified.bsr ?? null,
+          monthlyUnits: data.verified.monthlyUnits ?? null,
+          seller: data.verified.sellerName ?? null,
+          rating: data.verified.rating ?? null,
+          ratingsTotal: data.verified.ratingsTotal ?? null,
+          price: data.verified.sellingPrice ?? null,
+          source: data.provider || 'Amazon /dp page',
+        });
+      }
       if (data.product?.id) {
         const updated = data.product as EnrichedProduct;
         setAllCatalog((items) => items.map((it) => (it.id === updated.id ? { ...it, ...updated } : it)));

@@ -246,3 +246,12 @@ test('PERSISTENCE: real /dp writes are flushed to Supabase before the response (
   const bsr = src.slice(src.indexOf("app.get('/api/amazon/bsr'"), src.indexOf("app.post('/api/amazon/enrich-batch'"));
   assert.ok(/await waitForPendingWrites\(\)/.test(bsr), 'the /bsr route must flush pending Supabase writes');
 });
+
+test('DEVICE CACHE: a verified /dp result keeps showing after reload even if the server DB is down', () => {
+  const src = readFileSync(new URL('../src/utils/localRealData.ts', import.meta.url), 'utf8');
+  assert.ok(/saveLocalRealData/.test(src) && /applyLocalRealData/.test(src));
+  assert.ok(/bsrVerifiedFromDp: true/.test(src), 'device-cached values must be marked as verified real data');
+  assert.ok(/localStorage/.test(src));
+  const app = readFileSync(new URL('../src/App.tsx', import.meta.url), 'utf8');
+  assert.ok(/applyLocalRealData\(p\)/.test(app), 'catalogue must apply the device cache on load');
+});
