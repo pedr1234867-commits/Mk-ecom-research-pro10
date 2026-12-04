@@ -15,6 +15,7 @@ import {
   Loader2,
   Download,
   Info,
+  Flame,
 } from 'lucide-react';
 import { EnrichedProduct } from '../types';
 import { formatMoney } from '../utils/format';
@@ -184,9 +185,19 @@ export const ProductGridCard: React.FC<Props> = ({
           </button>
         </div>
 
-        {/* Platform chip */}
-        <div className="absolute top-2.5 left-2.5 inline-flex items-center gap-1 rounded-md bg-slate-950/75 backdrop-blur-md border border-white/10 px-2 py-0.5 text-[10px] font-bold text-slate-100">
-          {product.platform === 'shopify' ? 'Shopify' : 'Amazon FBA'}
+        {/* Platform chip + 🔥 Fresh Weekly Drop */}
+        <div className="absolute top-2.5 left-2.5 flex flex-col items-start gap-1.5 max-w-[calc(100%-6rem)]">
+          <div className="inline-flex items-center gap-1 rounded-md bg-slate-950/75 backdrop-blur-md border border-white/10 px-2 py-0.5 text-[10px] font-bold text-slate-100">
+            {product.platform === 'shopify' ? 'Shopify' : 'Amazon FBA'}
+          </div>
+          {product.isFreshDrop && (
+            <div
+              className="inline-flex items-center gap-1 rounded-md bg-slate-950/85 backdrop-blur-md border border-orange-400/55 px-2 py-0.5 text-[9.5px] font-bold text-orange-300 whitespace-nowrap shadow-lg shadow-black/30"
+              title={`Fresh Weekly Drop${product.freshDropWeekStart ? ` — week of ${product.freshDropWeekStart}` : ''}\n${product.freshDropReason || 'Renewed every week so returning subscribers see fresh inventory'}`}
+            >
+              <Flame className="w-2.5 h-2.5" aria-hidden="true" /> Fresh Weekly Drop
+            </div>
+          )}
         </div>
       </div>
 

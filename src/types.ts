@@ -200,6 +200,10 @@ export interface EnrichedProduct {
   /** True when bsr came from a real Amazon /dp page fetch (never a seeded placeholder). */
   bsrVerifiedFromDp?: boolean;
   dpVerifiedAt?: string | null;
+  /** 🔥 Fresh Weekly Drop — pulled in the last 7 days, or part of this week's rotated catalog slice. */
+  isFreshDrop?: boolean;
+  freshDropWeekStart?: string | null;
+  freshDropReason?: string | null;
   url?: string;
   imageUrl?: string;
   title: string;
@@ -328,6 +332,8 @@ export interface MetaResponse {
       hasGoogleAuth: boolean;
       proPriceMonthly: number;
       freeTopPerCategory: number;
+      /** Free-plan saved watchlist cap (Pro/Owner/VIP = unlimited). */
+      freeSavedLimit?: number;
     };
     apiKeys: {
       hasRapidApi: boolean;

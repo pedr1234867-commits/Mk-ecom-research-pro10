@@ -392,3 +392,53 @@ test('CARD BADGE: estimated supplier cost shows a subtle Est. tag next to the ma
   const card = readFileSync(new URL('../src/components/ProductGridCard.tsx', import.meta.url), 'utf8');
   assert.ok(/supplierCostIsEstimate/.test(card) && /Est\./.test(card), 'the margin chip needs the Est. tag');
 });
+
+// ==================== SaaS REVENUE PROTECTION ====================
+test('FRESH WEEKLY DROP: deterministic weekly slice + real <7-day pulls, never random per render', () => {
+  const base = { title: 'Same Product', platform: 'amazon', category: 'home_kitchen', sellingPrice: 20 };
+  const a = enrichProduct({ ...base, id: 'drop-check-1' });
+  const b = enrichProduct({ ...base, id: 'drop-check-1' });
+  assert.equal(a.isFreshDrop, b.isFreshDrop, 'the same product must keep the same badge all week');
+  assert.ok(a.freshDropWeekStart, 'the week start must be exposed for the tooltip');
+
+  // a genuinely fresh /dp pull always qualifies
+  const fresh = enrichProduct({
+    ...base,
+    id: 'not-in-rotation-xyz',
+    dpVerifiedAt: new Date().toISOString(),
+  });
+  assert.equal(fresh.isFreshDrop, true, 'a real pull from the last 7 days is always a fresh drop');
+
+  // roughly a fifth of the catalog rotates in any given week
+  const hits = Array.from({ length: 400 }, (_, i) =>
+    enrichProduct({ ...base, id: `slice-${i}` }).isFreshDrop,
+  ).filter(Boolean).length;
+  assert.ok(hits > 40 && hits < 130, `expected ~20% of the catalog each week, got ${hits}/400`);
+});
+
+test('FREE SAVED CAP: 6th save opens the Pro upgrade modal; Pro/Owner/VIP are unlimited', () => {
+  const app = readFileSync(new URL('../src/App.tsx', import.meta.url), 'utf8');
+  const save = app.slice(app.indexOf('const handleSaveProduct = async'), app.indexOf('const handleDeleteSaved = async'));
+  assert.ok(/freeSavedLimit/.test(save), 'the cap must come from the server setting');
+  assert.ok(/savedItems\.length >= FREE_SAVED_LIMIT/.test(save), 'the cap must block the next save');
+  assert.ok(/openUpgradeModal\(/.test(save), 'a blocked save must open the upgrade modal');
+  assert.ok(!/isPro \|\|/.test(save.split('openUpgradeModal')[0].split('if (')[1] || ''), 'owner/VIP must be exempt via isPro');
+
+  const server = readFileSync(new URL('../server/index.js', import.meta.url), 'utf8');
+  assert.ok(/status\(402\)/.test(server) && /freeSavedLimit|FREE_SAVED_LIMIT/.test(server), 'the server must backstop the cap');
+  assert.ok(/x-saved-implicit/.test(server) && /x-saved-implicit/.test(app), 'comparison adds must bypass the cap so that feature keeps working');
+});
+
+test('CSV EXPORT is Pro/Owner only and opens the $19/mo upgrade modal for free users', () => {
+  const saved = readFileSync(new URL('../src/components/SavedView.tsx', import.meta.url), 'utf8');
+  const csv = saved.slice(saved.indexOf('const handleExportCsv'), saved.indexOf('const handleExportExcel'));
+  assert.ok(/if \(!isPro\)/.test(csv), 'CSV must be gated on isPro (Pro + Owner + VIP)');
+  assert.ok(/onRequirePro\(/.test(csv) && /19\/mo/.test(csv), 'a blocked export must ask for the $19/mo upgrade');
+  assert.ok(!/exportProductsToCsv\(filtered\)\s*;[\s\S]{0,60}catch/.test(csv.split('return;')[0] || ''), 'nothing may be generated before the gate');
+});
+
+test('FRESH DROP BADGE renders on the product card', () => {
+  const card = readFileSync(new URL('../src/components/ProductGridCard.tsx', import.meta.url), 'utf8');
+  assert.ok(/product\.isFreshDrop/.test(card), 'the card must read the flag');
+  assert.ok(/Fresh Weekly Drop/.test(card), 'the badge text must be present');
+});

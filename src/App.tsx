@@ -872,6 +872,14 @@ export default function App() {
    */
   const handleSaveProduct = async (p: EnrichedProduct) => {
     if (savedItems.some((sv) => sv.id === p.id)) return; // already saved — nothing to do
+    // ---- SaaS plan limit: free visitors track up to 5 products (Pro/Owner/VIP = unlimited) ----
+    const FREE_SAVED_LIMIT = Number(meta?.settings?.saas?.freeSavedLimit ?? 5) || 5;
+    if (!isPro && savedItems.length >= FREE_SAVED_LIMIT) {
+      openUpgradeModal(
+        `Free plan tracks up to ${FREE_SAVED_LIMIT} saved products. Upgrade to Pro ($19/mo) to save unlimited products to your watchlist.`,
+      );
+      return;
+    }
     const snapshot = savedItems;
     pendingSaveIdsRef.current.add(p.id);
     pendingDeleteIdsRef.current.delete(p.id);
@@ -883,6 +891,17 @@ export default function App() {
         headers: { 'Content-Type': 'application/json', ...getRequestHeaders() },
         body: JSON.stringify(p),
       });
+      if (res.status === 402) {
+        let reason = 'Upgrade to Pro ($19/mo) to save unlimited products.';
+        try {
+          const body = await res.json();
+          if (body?.error) reason = body.error;
+        } catch { /* keep default */ }
+        pendingSaveIdsRef.current.delete(p.id);
+        setSavedItems(snapshot);
+        openUpgradeModal(reason);
+        return;
+      }
       if (!res.ok) throw new Error('save rejected');
       let saved: EnrichedProduct | null = null;
       try { saved = await res.json(); } catch { saved = null; } // a non-JSON body must not undo the save
@@ -952,7 +971,7 @@ export default function App() {
       if (!p.isSaved && !p.isReferenceSample && !p.isLiveStoreFeed) {
         fetch('/api/saved', {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
+          headers: { 'Content-Type': 'application/json', 'x-saved-implicit': '1' },
           body: JSON.stringify(p),
         }).catch(() => undefined);
       }

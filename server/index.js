@@ -195,6 +195,7 @@ function sanitizeSettingsForPublic(settings) {
       hasGoogleAuth: Boolean(supaUrl && supaAnon),
       proPriceMonthly: 19,
       freeTopPerCategory: 15,
+      freeSavedLimit: Number(process.env.FREE_SAVED_LIMIT) > 0 ? Number(process.env.FREE_SAVED_LIMIT) : 5,
     },
     apiKeys: {
       rapidApiKey: settings?.apiKeys?.rapidApiKey ? '••••••••' : '',
@@ -299,6 +300,26 @@ export function enrichProduct(product, settings = {}) {
       smartDefault: true,
     };
   }
+
+  // ==================== FRESH WEEKLY DROP ====================
+  // Two honest signals only:
+  //   1. Real freshness — the /dp page (or live store) was actually pulled in the last 7 days.
+  //   2. The weekly rotation — a stable ~20% slice of the catalog that renews every ISO week so
+  //      returning subscribers always see renewed inventory. It rotates on a fixed hash so the
+  //      same product keeps the badge all week and never flickers across reloads.
+  const WEEK_MS = 7 * 24 * 60 * 60 * 1000;
+  const weekIndex = Math.floor(Date.now() / WEEK_MS);
+  const idString = String(merged.id || merged.asin || merged.title || '');
+  let idHash = 0;
+  for (let i = 0; i < idString.length; i += 1) idHash = (idHash * 31 + idString.charCodeAt(i)) % 100003;
+  const pulledAt = merged.dpVerifiedAt || merged.fetchedAt || merged.lastPulledAt || null;
+  const parsedPulled = pulledAt ? Date.parse(pulledAt) : NaN;
+  const pulledThisWeek = Number.isFinite(parsedPulled) && Date.now() - parsedPulled < WEEK_MS;
+  merged.isFreshDrop = pulledThisWeek || idHash % 5 === weekIndex % 5;
+  merged.freshDropWeekStart = new Date(weekIndex * WEEK_MS).toISOString().slice(0, 10);
+  merged.freshDropReason = pulledThisWeek
+    ? 'Live product page pulled in the last 7 days'
+    : 'This week’s rotating catalog drop (renewed every week)';
 
   const financials = calculateFinancials(financialInputs);
   const authenticity = analyzeAuthenticityRisk(merged);
@@ -2181,6 +2202,24 @@ export function createApp() {
     };
     const list = [...getSavedProductsForUser(authUser?.id)];
     const idx = list.findIndex((p) => p.id === id);
+    // SaaS plan limit: a free visitor tracks up to 5 products. Pro / Owner / VIP = unlimited.
+    // Comparison adds (max 4) carry x-saved-implicit so that feature never breaks.
+    const FREE_SAVED_LIMIT = (() => {
+      const stored = Number(store?.settings?.saas?.freeSavedLimit);
+      const fromEnv = Number(process.env.FREE_SAVED_LIMIT);
+      if (Number.isFinite(stored) && stored > 0) return stored;
+      if (Number.isFinite(fromEnv) && fromEnv > 0) return fromEnv;
+      return 5;
+    })();
+    const implicitFromCompare = String(req.headers['x-saved-implicit'] || '') === '1';
+    if (idx < 0 && !implicitFromCompare && !isProMember(req, authUser) && list.length >= FREE_SAVED_LIMIT) {
+      return res.status(402).json({
+        error: `Free plan tracks up to ${FREE_SAVED_LIMIT} saved products. Upgrade to Pro ($19/mo) for unlimited tracking.`,
+        upgradeRequired: true,
+        limit: FREE_SAVED_LIMIT,
+        savedCount: list.length,
+      });
+    }
     if (idx >= 0) {
       list[idx] = record;
     } else {
