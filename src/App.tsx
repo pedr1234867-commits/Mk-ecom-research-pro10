@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect, useCallback, useRef } from 'react';
 import {
   LayoutDashboard,
   Zap,
@@ -108,6 +108,13 @@ export default function App() {
   const [vipModalOpen, setVipModalOpen] = useState(false);
   const [dailyPick, setDailyPick] = useState<DailyWinningPick | null>(null);
   const [savedItems, setSavedItems] = useState<EnrichedProduct[]>([]);
+  /** Optimistic bookkeeping: a broken/split backend must never erase a save the user just made. */
+  const savedItemsRef = useRef<EnrichedProduct[]>([]);
+  const pendingSaveIdsRef = useRef<Set<string>>(new Set());
+  const pendingDeleteIdsRef = useRef<Set<string>>(new Set());
+  useEffect(() => {
+    savedItemsRef.current = savedItems;
+  }, [savedItems]);
   const [compareItems, setCompareItems] = useState<EnrichedProduct[]>([]);
   const [activeProduct, setActiveProduct] = useState<EnrichedProduct | null>(null);
   const [liveFeedMeta, setLiveFeedMeta] = useState<{
@@ -270,7 +277,20 @@ export default function App() {
         setAuthUser(a.user || null);
         if (a.isAdmin) setIsAdminUnlocked(true);
       }
-      if (s) setSavedItems(s.items || []);
+      if (s) {
+        const serverItems: EnrichedProduct[] = s.items || [];
+        const serverIds = new Set(serverItems.map((i: EnrichedProduct) => i.id));
+        // keep saves the backend hasn't acknowledged yet (Supabase outage / lambda instance split)
+        const stillPending = savedItemsRef.current.filter(
+          (p) => pendingSaveIdsRef.current.has(p.id) && !serverIds.has(p.id),
+        );
+        pendingSaveIdsRef.current.forEach((id) => { if (serverIds.has(id)) pendingSaveIdsRef.current.delete(id); });
+        pendingDeleteIdsRef.current.forEach((id) => { if (!serverIds.has(id)) pendingDeleteIdsRef.current.delete(id); });
+        setSavedItems([
+          ...stillPending,
+          ...serverItems.filter((p) => !pendingDeleteIdsRef.current.has(p.id)),
+        ]);
+      }
 
       // 2) Unblock the UI immediately — meta/compare stream in afterwards
       setLoading(false);
@@ -836,6 +856,8 @@ export default function App() {
   const handleSaveProduct = async (p: EnrichedProduct) => {
     if (savedItems.some((sv) => sv.id === p.id)) return; // already saved — nothing to do
     const snapshot = savedItems;
+    pendingSaveIdsRef.current.add(p.id);
+    pendingDeleteIdsRef.current.delete(p.id);
     setSavedItems((items) => [{ ...p, isSaved: true }, ...items]);
     showToast(authUser ? `Saved to ${authUser.email}'s Watchlist` : 'Saved to Watchlist');
     try {
@@ -845,11 +867,15 @@ export default function App() {
         body: JSON.stringify(p),
       });
       if (!res.ok) throw new Error('save rejected');
-      const saved: EnrichedProduct = await res.json();
-      setSavedItems((items) => items.map((sv) => (sv.id === (saved?.id || p.id) ? { ...sv, ...saved } : sv)));
-      setActiveProduct((cur) => (cur && cur.id === saved.id ? saved : cur));
+      let saved: EnrichedProduct | null = null;
+      try { saved = await res.json(); } catch { saved = null; } // a non-JSON body must not undo the save
+      if (saved) {
+        setSavedItems((items) => items.map((sv) => (sv.id === (saved!.id || p.id) ? { ...sv, ...saved! } : sv)));
+        setActiveProduct((cur) => (cur && cur.id === saved!.id ? saved! : cur));
+      }
       refreshAll(); // background sync — never blocks the UI
     } catch {
+      pendingSaveIdsRef.current.delete(p.id);
       setSavedItems(snapshot); // revert only on real failure
       showToast('Could not save — server rejected it. Nothing was changed.');
     }
@@ -858,6 +884,8 @@ export default function App() {
   /** UNSAVE = INSTANT (optimistic), same revert-on-failure rule. */
   const handleDeleteSaved = async (id: string) => {
     const snapshot = savedItems;
+    pendingDeleteIdsRef.current.add(id);
+    pendingSaveIdsRef.current.delete(id);
     setSavedItems((items) => items.filter((sv) => sv.id !== id));
     showToast('Removed from Saved Watchlist');
     try {
@@ -868,6 +896,7 @@ export default function App() {
       if (!res.ok) throw new Error('delete rejected');
       refreshAll();
     } catch {
+      pendingDeleteIdsRef.current.delete(id);
       setSavedItems(snapshot);
       showToast('Could not remove — server rejected it. Restored.');
     }
