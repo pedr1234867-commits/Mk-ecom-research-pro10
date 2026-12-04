@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
 import { KeyRound, X, Loader2, ShieldCheck, AlertTriangle, Check } from 'lucide-react';
 import { setOwnerPin as persistOwnerPin } from '../utils/storage';
-import { ownerUnlockUrl } from '../utils/ownerUnlock';
+import { ownerUnlockUrl, verifyOwnerPin } from '../utils/ownerUnlock';
 
 interface Props {
   open: boolean;
@@ -31,14 +31,29 @@ export const OwnerUnlockModal: React.FC<Props> = ({ open, onClose, onUnlocked })
     }, 900);
   };
 
-  // Real browser navigation — immune to iframe fetch/form blocking
-  const handleSubmit = (e: React.FormEvent) => {
-    e.preventDefault();
+  // Server-verified unlock. Stays on the current URL (/?mkadmin=1) so the Owner
+  // Console opens in place; falls back to a real browser navigation only when
+  // fetch is blocked (strict sandboxed iframes).
+  const handleSubmit = async (e?: React.FormEvent) => {
+    e?.preventDefault();
     const cleanPin = pin.trim();
     if (!cleanPin || busy) return;
     setBusy(true);
-    setStatus({ kind: 'ok', message: 'Unlocking…' });
-    window.location.href = ownerUnlockUrl(cleanPin);
+    setStatus({ kind: 'ok', message: 'Verifying on server…' });
+    setDiag('');
+    const res = await verifyOwnerPin(cleanPin);
+    setDiag(`via ${res.via}${res.httpStatus ? ` · HTTP ${res.httpStatus}` : ''}`);
+    if (res.ok) {
+      finish(cleanPin);
+      return;
+    }
+    if (res.via === 'none' || !res.httpStatus) {
+      // Network/fetch unavailable → real navigation fallback
+      window.location.href = ownerUnlockUrl(cleanPin);
+      return;
+    }
+    setBusy(false);
+    setStatus({ kind: 'error', message: res.message });
   };
 
   return (
@@ -50,8 +65,8 @@ export const OwnerUnlockModal: React.FC<Props> = ({ open, onClose, onUnlocked })
               <KeyRound className="w-4 h-4 text-slate-950" strokeWidth={2.5} />
             </div>
             <div>
-              <div className="text-sm font-extrabold text-white leading-tight">Owner Free Access</div>
-              <div className="text-[10px] text-amber-300 leading-tight">Unlock every Pro feature free forever</div>
+              <div className="text-sm font-extrabold text-white leading-tight">Master Owner Unlock</div>
+              <div className="text-[10px] text-amber-300 leading-tight">Secret console — server-verified</div>
             </div>
           </div>
           <button type="button" onClick={onClose} className="text-slate-400 hover:text-white p-1">
@@ -61,8 +76,7 @@ export const OwnerUnlockModal: React.FC<Props> = ({ open, onClose, onUnlocked })
 
         <div className="p-4 space-y-3">
           <div className="text-[11px] text-slate-400 leading-relaxed">
-            Enter your secret Owner PIN. All locks (Live Fetch, Black Box Finder, CSV/Excel, full database) will
-            unlock instantly — no payment, no signup.
+            Enter the master owner password. The full Owner Admin Console — VIP code generator, active codes, API keys, free-limit control and CSV export — unlocks after server verification.
           </div>
 
           <input
@@ -78,7 +92,7 @@ export const OwnerUnlockModal: React.FC<Props> = ({ open, onClose, onUnlocked })
                 handleSubmit(e as unknown as React.FormEvent);
               }
             }}
-            placeholder="Owner PIN…"
+            placeholder="Master owner password…"
             className="w-full rounded-xl bg-slate-950 border border-amber-500/40 px-3 py-2.5 text-sm text-white placeholder-slate-500 focus:outline-none focus:border-amber-400"
           />
 
@@ -88,7 +102,7 @@ export const OwnerUnlockModal: React.FC<Props> = ({ open, onClose, onUnlocked })
             className="w-full flex items-center justify-center gap-2 py-2.5 rounded-xl bg-gradient-to-r from-amber-400 to-orange-500 hover:from-amber-300 hover:to-orange-400 disabled:opacity-40 text-slate-950 text-sm font-extrabold transition-all"
           >
             {busy ? <Loader2 className="w-4 h-4 animate-spin" /> : <ShieldCheck className="w-4 h-4" />}
-            {busy ? 'Verifying…' : 'Unlock Free Forever'}
+            {busy ? 'Verifying…' : 'Unlock Owner Console'}
           </button>
 
           {status.kind === 'error' && (

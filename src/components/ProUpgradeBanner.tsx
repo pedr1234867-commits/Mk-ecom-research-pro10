@@ -80,7 +80,7 @@ export const ProUpgradeBanner: React.FC<Props> = ({ totalLocked = 340, freeLimit
               className="inline-flex items-center justify-center gap-1 text-[11px] font-semibold text-slate-400 hover:text-slate-200 underline underline-offset-2 py-1"
             >
               <Sparkles className="w-3 h-3" />
-              Have a VIP invite code?
+              Have an Invite Code?
             </button>
           )}
         </div>

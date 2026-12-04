@@ -4,7 +4,7 @@ import fs from 'fs';
 import path from 'path';
 import { createApp } from '../server/index.js';
 import { verifyOwnerPassword, ownerPasswordConfigured } from '../server/security.js';
-import { createRateLimiter } from '../server/rateLimit.js';
+import { createRateLimiter, getRateLimitBuckets } from '../server/rateLimit.js';
 
 process.env.OWNER_PASSWORD = process.env.OWNER_PASSWORD || 'Muhammd 3610';
 
@@ -238,4 +238,50 @@ test('SEARCH: any keyword hits the live endpoint when cached matches are thin, a
   assert.ok(/app\.post\('\/api\/search\/live'/.test(server), 'the endpoint must exist');
   assert.ok(/const MIN_MATCHES = 6/.test(server), 'live pull triggers under 6 cached matches');
   assert.ok(/saveProductOverride\(enriched\)/.test(server), 'fresh pulls are persisted to the database');
+});
+
+test('OWNER CONSOLE INVISIBLE: Settings/Owner entries are gated behind the secret owner mode only', () => {
+  const app = fs.readFileSync(new URL('../src/App.tsx', import.meta.url), 'utf8');
+  // secret entry points
+  assert.ok(/mkadmin/.test(app), 'the secret URL flag survives');
+  assert.ok(/Control\+Shift\+M|ctrl\+shift\+m/i.test(app), 'the desktop shortcut exists');
+  // every Settings entry is gated on secretOwnerMode AND the owner-only entitlement
+  const gated = app.match(/secretOwnerMode && ent\?\.settings/g) || [];
+  assert.ok(gated.length >= 3, `navbar, sidebar and mobile Settings must all be gated (found ${gated.length})`);
+  assert.ok(/tab === 'settings' && secretOwnerMode && ent\?\.settings/.test(app), 'the console route itself is gated');
+  // no public owner affordances left in the visitor-facing modals
+  for (const f of ['../src/components/UpgradeModal.tsx', '../src/components/AuthModal.tsx']) {
+    const src = fs.readFileSync(new URL(f, import.meta.url), 'utf8');
+    assert.ok(!/Site Owner\?|Owner Free Access|Unlock Free Forever|Owner Admin Console/.test(src), `${f} must not mention owner access`);
+  }
+  const vip = fs.readFileSync(new URL('../src/components/VipAccessModal.tsx', import.meta.url), 'utf8');
+  assert.ok(!/Owner Password|Owner PIN/.test(vip), 'the VIP modal is invite-code only');
+  assert.ok(/VIP invite code/.test(vip), 'the invite code field stays');
+});
+
+test('FRIEND ENTRY: the upgrade modal links to a plain "Have an Invite Code?" tab', () => {
+  const up = fs.readFileSync(new URL('../src/components/UpgradeModal.tsx', import.meta.url), 'utf8');
+  assert.ok(/onOpenInvite/.test(up) && /Have an Invite Code\?/.test(up), 'the upgrade modal offers the invite code tab');
+  const app = fs.readFileSync(new URL('../src/App.tsx', import.meta.url), 'utf8');
+  assert.ok(/onOpenInvite=\{\(\) => \{[\s\S]{0,120}setVipModalOpen\(true\)/.test(app), 'it opens the invite modal');
+});
+
+test('OWNER CODES: creating a code without a label works (no TDZ crash) and is plan-prefixed', async () => {
+  // earlier brute-force tests intentionally exhaust the strict /api/admin window — clear it
+  for (const key of [...getRateLimitBuckets().keys()]) {
+    if (key.startsWith('secret:') || key.startsWith('api:')) getRateLimitBuckets().delete(key);
+  }
+  await withServer(async (base) => {
+    const res = await fetch(`${base}/api/admin/invite-codes`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'x-admin-pin': 'Muhammd 3610' },
+      body: JSON.stringify({ plan: 'friend', days: 30, maxUses: 2 }),
+    });
+    const data = await res.json();
+    assert.equal(res.status, 200, `expected 200, got ${res.status} ${JSON.stringify(data)}`);
+    assert.equal(data.created, true);
+    assert.match(String(data.code?.code || ''), /^FRIEND-/, 'the generated code carries the FRIEND prefix');
+    assert.equal(data.code.plan, 'friend');
+    assert.equal(data.code.label, 'Invite', 'the fallback label is applied');
+  });
 });

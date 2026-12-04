@@ -153,7 +153,7 @@ export const LockedProductCard: React.FC<Props> = ({ previews = [], onUnlock, on
               onClick={onRedeem || onUnlock}
               className="text-[10px] font-semibold text-slate-400 hover:text-slate-200 underline underline-offset-2"
             >
-              Have a VIP invite code?
+              Have an Invite Code?
             </button>
           </div>
         </div>

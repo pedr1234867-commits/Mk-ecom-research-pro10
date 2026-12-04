@@ -806,11 +806,11 @@ export function createApp() {
     const store = readStore();
     store.inviteCodes = store.inviteCodes || [];
 
+    const PLAN_LABEL_FALLBACK = 'Invite';
     const label = String(req.body?.label || '').trim().slice(0, 60) || PLAN_LABEL_FALLBACK;
     const days = Math.max(1, Math.min(365, Number(req.body?.days) || 30));
     const maxUses = Math.max(1, Math.min(50, Number(req.body?.maxUses) || 1));
 
-    const PLAN_LABEL_FALLBACK = 'Invite';
     const PLAN_MAP = {
       friend: { plan: 'friend', prefix: 'FRIEND', label: 'Friend VIP' },
       pro: { plan: 'pro', prefix: 'PRO', label: 'Pro ($19/mo)' },

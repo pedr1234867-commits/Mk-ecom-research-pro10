@@ -106,6 +106,18 @@ export default function App() {
   });
   const [lockedPreviews, setLockedPreviews] = useState<Array<Record<string, any>>>([]);
   const [vipModalOpen, setVipModalOpen] = useState(false);
+  /**
+   * SECRET OWNER ENTRY. The Owner console is invisible in the normal UI: it only exists when
+   * the visitor arrives via /?mkadmin=1 or presses Ctrl+Shift+M. Nothing hints at it otherwise.
+   */
+  const [secretOwnerMode, setSecretOwnerMode] = useState<boolean>(() => {
+    try {
+      return new URLSearchParams(window.location.search).get('mkadmin') === '1';
+    } catch {
+      return false;
+    }
+  });
+  const [ownerUnlockOpen, setOwnerUnlockOpen] = useState(false);
   const [dailyPick, setDailyPick] = useState<DailyWinningPick | null>(null);
   const [savedItems, setSavedItems] = useState<EnrichedProduct[]>([]);
   /** Server-resolved tier + capabilities (owner / friend / pro_plus / pro / free). */
@@ -225,6 +237,29 @@ export default function App() {
   const canFetchLive = isPro || hasByokKey || freeCreditsLeft > 0;
   const FREE_TOP_PER_CATEGORY = meta?.settings?.saas?.freeTopPerCategory ?? 15;
   const FREE_CARDS_LIMIT = meta?.security?.freeCardsLimit ?? 5;
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.ctrlKey && e.shiftKey && (e.key === 'M' || e.key === 'm')) {
+        e.preventDefault();
+        setSecretOwnerMode(true);
+        setOwnerUnlockOpen(true);
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, []);
+
+  // Arriving on /?mkadmin=1 shows the Master Owner unlock box immediately.
+  useEffect(() => {
+    if (secretOwnerMode) setOwnerUnlockOpen(true);
+  }, [secretOwnerMode]);
+
+  // A server-verified owner session always keeps the secret console reachable
+  // (settings is true for the owner only, false for public & FRIEND codes).
+  useEffect(() => {
+    if (ent?.settings === true) setSecretOwnerMode(true);
+  }, [ent?.settings]);
 
   const openUpgradeModal = (reason?: string) => {
     setUpgradeReason(reason || null);
@@ -1364,9 +1399,10 @@ export default function App() {
     { id: 'calculator', label: 'Calculator', Icon: Calculator, accent: 'text-sky-400' },
     { id: 'compare', label: 'Compare', Icon: GitCompare, badge: compareItems.length, accent: 'text-fuchsia-400' },
     { id: 'saved', label: 'Saved', Icon: Bookmark, badge: savedItems.length, accent: 'text-amber-400' },
-    // Settings & APIs is strictly Master Owner only — Friend VIP / Pro / public never see it.
-    ...(ent?.settings
-      ? [{ id: 'settings' as Tab, label: 'Settings & APIs', Icon: Settings, accent: 'text-slate-400' }]
+    // Settings & APIs / Owner Console is INVISIBLE unless the secret /?mkadmin=1 mode is active
+    // AND the Master Owner has actually unlocked (server-verified).
+    ...(secretOwnerMode && ent?.settings
+      ? [{ id: 'settings' as Tab, label: 'Owner Console', Icon: Settings, accent: 'text-amber-400' }]
       : []),
   ];
 
@@ -1486,7 +1522,7 @@ export default function App() {
 
         {/* Settings + account — the Settings entry is Master Owner only */}
         <div className="pt-2.5 mt-2 space-y-1.5 border-t border-[#1E293B]">
-          {ent?.settings && (
+          {secretOwnerMode && ent?.settings && (
           <button
             type="button"
             onClick={() => setTab('settings')}
@@ -1495,7 +1531,7 @@ export default function App() {
             }`}
           >
             <Settings className={`w-[17px] h-[17px] shrink-0 ${tab === 'settings' ? 'text-emerald-400' : 'text-slate-400'}`} />
-            Settings &amp; APIs
+            Owner Console
           </button>
           )}
 
@@ -1690,10 +1726,6 @@ export default function App() {
                   <Crown className="w-3.5 h-3.5" />
                   Upgrade to Pro
                 </button>
-              ) : isAdminUnlocked ? (
-                <span className="hidden sm:inline-flex items-center gap-1 px-3 py-2 rounded-full bg-emerald-500/12 border border-emerald-500/30 text-emerald-300 text-[11px] font-extrabold">
-                  <Crown className="w-3.5 h-3.5" /> Owner VIP
-                </span>
               ) : null}
 
               {authUser ? (
@@ -1735,11 +1767,11 @@ export default function App() {
               </button>
 
               {/* Settings (mobile) — Master Owner only */}
-              {ent?.settings && (
+              {secretOwnerMode && ent?.settings && (
               <button
                 type="button"
                 onClick={() => setTab('settings')}
-                title="Settings & APIs"
+                title="Owner Console"
                 className={`lg:hidden w-9 h-9 inline-flex items-center justify-center rounded-full border transition-colors ${
                   tab === 'settings'
                     ? 'bg-emerald-500/15 text-emerald-300 border-emerald-500/40'
@@ -2703,7 +2735,7 @@ export default function App() {
               )}
 
               {/* ==================== SETTINGS & APK ==================== */}
-              {tab === 'settings' && ent?.settings && (
+              {tab === 'settings' && secretOwnerMode && ent?.settings && (
                 <ErrorBoundary sectionName="Settings">
                   <SettingsView
                     meta={meta}
@@ -2951,6 +2983,24 @@ export default function App() {
         }}
       />
 
+      {/* SECRET OWNER UNLOCK — only reachable via /?mkadmin=1 or Ctrl+Shift+M */}
+      <OwnerUnlockModal
+        open={secretOwnerMode && ownerUnlockOpen && !isAdminUnlocked}
+        onClose={() => setOwnerUnlockOpen(false)}
+        onUnlocked={(pin) => {
+          setOwnerUnlockOpen(false);
+          setIsAdminUnlocked(true);
+          setTab('settings');
+          try {
+            const url = new URL(window.location.href);
+            url.searchParams.set('mkadmin', '1');
+            window.history.replaceState({}, '', url.toString());
+          } catch { /* ignore */ }
+          showToast('Master Owner console unlocked.');
+          refreshAll();
+        }}
+      />
+
       <AuthModal
         open={authModalOpen}
         initialMode={authModalMode}
@@ -2976,6 +3026,10 @@ export default function App() {
         onPlanUpdated={refreshAll}
         onOwnerUnlocked={handleOwnerUnlocked}
         initialOwnerOpen={ownerUnlockHint}
+        onOpenInvite={() => {
+          setUpgradeModalOpen(false);
+          setVipModalOpen(true);
+        }}
       />
     </div>
   );

@@ -28,6 +28,8 @@ interface Props {
   onPlanUpdated: () => Promise<void>;
   onOwnerUnlocked?: (pin: string) => void;
   initialOwnerOpen?: boolean;
+  /** Opens the invite-code entry (friends with a FRIEND-… code). */
+  onOpenInvite?: () => void;
 }
 
 export const UpgradeModal: React.FC<Props> = ({
@@ -43,6 +45,7 @@ export const UpgradeModal: React.FC<Props> = ({
   onPlanUpdated,
   onOwnerUnlocked,
   initialOwnerOpen = false,
+  onOpenInvite,
 }) => {
   const [checkoutNotice, setCheckoutNotice] = useState<string | null>(null);
   const [togglingDemo, setTogglingDemo] = useState(false);
@@ -79,7 +82,7 @@ export const UpgradeModal: React.FC<Props> = ({
       return;
     }
     setCheckoutNotice(
-      'Lemon Squeezy Checkout is wired and ready! Site Owner: Paste your Lemon Squeezy $19/mo Buy Link + Webhook Secret in Settings → Owner Admin Console to activate live credit card & PayPal billing.'
+      'Pro checkout is being switched on right now. In the meantime, a Friend invite code unlocks Pro features free.'
     );
   };
 
@@ -102,7 +105,7 @@ export const UpgradeModal: React.FC<Props> = ({
       return;
     }
     setCheckoutNotice(
-      'Pro Plus ($39/mo) checkout is ready — add your Lemon Squeezy $39/mo Buy Link in Settings → Owner Admin Console (Pro Plus Checkout URL) to activate live billing. Owner & Friend VIP codes already unlock Pro Plus features for free.',
+      'Pro Plus checkout is being switched on right now. In the meantime, a Friend invite code unlocks Pro Plus features free.',
     );
   };
 
@@ -161,41 +164,17 @@ export const UpgradeModal: React.FC<Props> = ({
             </div>
           )}
 
-          {/* Direct Owner Free-Forever Bypass (hides all Pro paywalls permanently on owner's browser) */}
-          {!isAdminUnlocked && (
-            <div className="pt-2 border-t border-slate-800/80 space-y-2">
-              <div className="flex items-center justify-between flex-wrap gap-2 text-[11px] text-slate-400">
-                <span>Site Owner? Unlock all Pro features free forever on this device.</span>
-                <button
-                  type="button"
-                  onClick={() => setOwnerPinOpen((v) => !v)}
-                  className="text-amber-400 hover:text-amber-300 font-bold underline decoration-dotted"
-                >
-                  {ownerPinOpen ? 'Hide Owner Unlock' : 'Owner Free Access →'}
-                </button>
-              </div>
-              {ownerPinOpen && (
-                <div className="flex flex-col sm:flex-row gap-2">
-                  <input
-                    type="text"
-                    autoComplete="off"
-                    value={ownerPin}
-                    onChange={(e) => setOwnerPin(e.target.value)}
-                    placeholder="Enter secret Owner PIN..."
-                    className="flex-1 rounded-xl bg-slate-950 border border-amber-500/40 px-3 py-2 text-xs text-white placeholder-slate-500 focus:outline-none focus:border-amber-400"
-                  />
-                  <button
-                    type="button" onClick={(e) => handleOwnerUnlockHere(e as any)}
-                    disabled={verifyingOwner || !ownerPin.trim()}
-                    className="px-4 py-2 rounded-xl bg-amber-400 hover:bg-amber-300 disabled:opacity-40 text-slate-950 text-xs font-extrabold"
-                  >
-                    {verifyingOwner ? 'Unlocking...' : 'Unlock Free Forever'}
-                  </button>
-                </div>
-              )}
-              {ownerPinError && <div className="text-[11px] text-rose-400 font-medium">{ownerPinError}</div>}
-            </div>
-          )}
+          <div className="flex justify-center">
+            <button
+              type="button"
+              onClick={() => onOpenInvite?.()}
+              className="inline-flex items-center gap-1.5 text-[11.5px] font-bold text-emerald-300 hover:text-emerald-200 underline decoration-dotted underline-offset-2"
+            >
+              <Sparkles className="w-3.5 h-3.5" /> Have an Invite Code? Unlock here →
+            </button>
+          </div>
+
+
 
 
           {/* ==================== 3-TIER PRICING: FREE / PRO $19 / PRO PLUS $39 ==================== */}

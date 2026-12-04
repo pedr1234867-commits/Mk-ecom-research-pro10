@@ -90,7 +90,7 @@ export const AuthModal: React.FC<Props> = ({
       return;
     }
     setGoogleNotice(
-      'Google OAuth is ready for Supabase! Add your Supabase Project URL & Anon Key in Owner Admin Console (Settings) to enable 1-click Google Sign-In — or create your account instantly with Email & Password below.'
+      'Google Sign-In is not enabled yet — create your account instantly with Email & Password below.'
     );
   };
 
@@ -272,44 +272,7 @@ export const AuthModal: React.FC<Props> = ({
             <span>Free Plan includes $0 forever access · Upgrade to Pro anytime</span>
           </div>
 
-          <div className="pt-2 border-t border-slate-800/80 space-y-2">
-            <button
-              type="button"
-              onClick={() => setOwnerOpen((v) => !v)}
-              className="w-full text-center text-[11px] font-bold text-amber-400 hover:text-amber-300 underline decoration-dotted"
-            >
-              {ownerOpen ? 'Hide Owner Unlock' : 'Site Owner? Unlock Free Forever with Owner PIN →'}
-            </button>
 
-            {ownerOpen && (
-              <div className="space-y-2">
-                <div className="relative">
-                  <input
-                    type={showOwnerPin ? 'text' : 'password'}
-                    value={ownerPin}
-                    onChange={(e) => setOwnerPin(e.target.value)}
-                    placeholder="Enter secret Owner PIN..."
-                    className="w-full rounded-xl bg-slate-950 border border-amber-500/40 pl-3 pr-9 py-2 text-xs text-white placeholder-slate-500 focus:outline-none focus:border-amber-400"
-                  />
-                  <button
-                    type="button"
-                    onClick={() => setShowOwnerPin((v) => !v)}
-                    className="absolute right-2.5 top-2 text-slate-400 hover:text-white"
-                  >
-                    {showOwnerPin ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
-                  </button>
-                </div>
-                {ownerError && <div className="text-[11px] text-rose-400 font-medium">{ownerError}</div>}
-                <button
-                  type="button" onClick={(e) => handleOwnerUnlock(e as any)}
-                  disabled={verifyingOwner || !ownerPin.trim()}
-                  className="w-full py-2 rounded-xl bg-amber-400 hover:bg-amber-300 disabled:opacity-40 text-slate-950 text-xs font-extrabold"
-                >
-                  {verifyingOwner ? 'Unlocking...' : 'Unlock Owner Free Forever'}
-                </button>
-              </div>
-            )}
-          </div>
         </div>
       </div>
     </div>
