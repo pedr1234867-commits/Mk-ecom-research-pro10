@@ -245,10 +245,11 @@ test('OWNER CONSOLE INVISIBLE: Settings/Owner entries are gated behind the secre
   // secret entry points
   assert.ok(/mkadmin/.test(app), 'the secret URL flag survives');
   assert.ok(/Control\+Shift\+M|ctrl\+shift\+m/i.test(app), 'the desktop shortcut exists');
-  // every Settings entry is gated on secretOwnerMode AND the owner-only entitlement
-  const gated = app.match(/secretOwnerMode && ent\?\.settings/g) || [];
+  // every Settings entry is gated on secretOwnerMode AND the verified console unlock
+  const gated = app.match(/secretOwnerMode && consoleUnlocked/g) || [];
   assert.ok(gated.length >= 3, `navbar, sidebar and mobile Settings must all be gated (found ${gated.length})`);
-  assert.ok(/tab === 'settings' && secretOwnerMode && ent\?\.settings/.test(app), 'the console route itself is gated');
+  assert.ok(/tab === 'settings' && secretOwnerMode && consoleUnlocked/.test(app), 'the console route itself is gated');
+  assert.ok(!/secretOwnerMode && ent\?\.settings/.test(app), 'an entitlement flag alone must never expose the console');
   // no public owner affordances left in the visitor-facing modals
   for (const f of ['../src/components/UpgradeModal.tsx', '../src/components/AuthModal.tsx']) {
     const src = fs.readFileSync(new URL(f, import.meta.url), 'utf8');
@@ -284,4 +285,21 @@ test('OWNER CODES: creating a code without a label works (no TDZ crash) and is p
     assert.equal(data.code.plan, 'friend');
     assert.equal(data.code.label, 'Invite', 'the fallback label is applied');
   });
+});
+
+test('CONSOLE GATE: Settings/API keys stay unmounted until the server verifies the password', () => {
+  const app = fs.readFileSync(new URL('../src/App.tsx', import.meta.url), 'utf8');
+  // a dedicated, session-scoped unlock flag that only a successful verify can set
+  assert.ok(/ecom_owner_console_unlocked/.test(app), 'the console unlock is session-scoped');
+  assert.ok(/const \[consoleUnlocked, setConsoleUnlocked\]/.test(app), 'consoleUnlocked state exists');
+  assert.ok(/const unlockConsole = useCallback/.test(app), 'there is a single unlock entry point');
+  assert.ok(/open=\{secretOwnerMode && ownerUnlockOpen && !consoleUnlocked\}/.test(app), 'the box shows while the console is still locked');
+  // safety net: the settings route cannot survive a lock
+  assert.ok(/if \(!consoleUnlocked && tab === 'settings'\) setTab\('dashboard'\)/.test(app), 'the settings route is dropped when locked');
+  assert.ok(/sessionStorage.removeItem\('ecom_owner_console_unlocked'\)/.test(app), 'locking clears the console unlock');
+
+  const modal = fs.readFileSync(new URL('../src/components/OwnerUnlockModal.tsx', import.meta.url), 'utf8');
+  assert.ok(/verifyOwnerPin\(cleanPin\)/.test(modal), 'the password is verified on the server first');
+  assert.ok(/if \(res\.ok\) \{[\s\S]{0,80}finish\(cleanPin\)/.test(modal), 'onUnlocked fires only for a verified response');
+  assert.ok(/if \(res\.via === 'none' \|\| !res\.httpStatus\)/.test(modal), 'the navigation fallback is last resort only');
 });

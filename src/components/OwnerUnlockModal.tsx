@@ -48,7 +48,13 @@ export const OwnerUnlockModal: React.FC<Props> = ({ open, onClose, onUnlocked })
       return;
     }
     if (res.via === 'none' || !res.httpStatus) {
-      // Network/fetch unavailable → real navigation fallback
+      // Network/fetch unavailable → real browser navigation, which the server answers with
+      // /?unlock=ok only when the password verifies; the app then opens the console.
+      try {
+        sessionStorage.setItem('ecom_owner_console_pending', '1');
+      } catch {
+        /* ignore */
+      }
       window.location.href = ownerUnlockUrl(cleanPin);
       return;
     }
@@ -76,7 +82,7 @@ export const OwnerUnlockModal: React.FC<Props> = ({ open, onClose, onUnlocked })
 
         <div className="p-4 space-y-3">
           <div className="text-[11px] text-slate-400 leading-relaxed">
-            Enter the master owner password. The full Owner Admin Console — VIP code generator, active codes, API keys, free-limit control and CSV export — unlocks after server verification.
+            Enter the master owner password. Nothing is revealed until the server verifies it.
           </div>
 
           <input

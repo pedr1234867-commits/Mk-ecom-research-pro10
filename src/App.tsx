@@ -226,6 +226,18 @@ export default function App() {
   // Free signed-up users get a small daily allowance of live pulls (default 3/day)
   const [liveQuota, setLiveQuota] = useState<{ remaining: number; limit: number; exhausted: boolean } | null>(null);
   const [isAdminUnlocked, setIsAdminUnlocked] = useState<boolean>(() => Boolean(getOwnerPin()));
+  /**
+   * CONSOLE GATE. Settings & APIs / Owner Admin Console exist in the DOM only after the Master
+   * Owner password has been verified by the server in THIS browser session. Closing the password
+   * box without a valid password leaves the console completely unmounted.
+   */
+  const [consoleUnlocked, setConsoleUnlocked] = useState<boolean>(() => {
+    try {
+      return sessionStorage.getItem('ecom_owner_console_unlocked') === '1';
+    } catch {
+      return false;
+    }
+  });
 
   // VIP invite pass (friend / trial access) — server-validated, cached locally for instant UI
   const [vipPassActive, setVipPassActive] = useState<boolean>(() => isVipPassActive());
@@ -255,11 +267,10 @@ export default function App() {
     if (secretOwnerMode) setOwnerUnlockOpen(true);
   }, [secretOwnerMode]);
 
-  // A server-verified owner session always keeps the secret console reachable
-  // (settings is true for the owner only, false for public & FRIEND codes).
+  // Hard safety: while the console is locked there is no settings route at all.
   useEffect(() => {
-    if (ent?.settings === true) setSecretOwnerMode(true);
-  }, [ent?.settings]);
+    if (!consoleUnlocked && tab === 'settings') setTab('dashboard');
+  }, [consoleUnlocked, tab]);
 
   const openUpgradeModal = (reason?: string) => {
     setUpgradeReason(reason || null);
@@ -390,6 +401,31 @@ export default function App() {
     }
   }, []);
 
+  /** Unlock the Owner Console — called ONLY after POST /api/admin/verify-pin returns 200 OK. */
+  const unlockConsole = useCallback(() => {
+    try {
+      sessionStorage.setItem('ecom_owner_console_unlocked', '1');
+    } catch {
+      /* ignore */
+    }
+    setConsoleUnlocked(true);
+    setIsAdminUnlocked(true);
+    setSecretOwnerMode(true);
+    setOwnerUnlockOpen(false);
+    setTab('settings');
+  }, []);
+
+  /** Close/lock the console — Settings, API keys and the Owner Console leave the DOM again. */
+  const lockConsole = useCallback(() => {
+    try {
+      sessionStorage.removeItem('ecom_owner_console_unlocked');
+    } catch {
+      /* ignore */
+    }
+    setConsoleUnlocked(false);
+    setTab('dashboard');
+  }, []);
+
   // Immediate Owner Mode activation — never waits for storage/network round-trips
   const handleOwnerUnlocked = useCallback(
     (pin: string) => {
@@ -410,6 +446,24 @@ export default function App() {
     window.history.replaceState(null, '', window.location.pathname);
     if (unlock === 'ok') {
       setIsAdminUnlocked(true);
+      let pendingConsole = false;
+      try {
+        pendingConsole = sessionStorage.getItem('ecom_owner_console_pending') === '1';
+        sessionStorage.removeItem('ecom_owner_console_pending');
+      } catch {
+        /* ignore */
+      }
+      if (pendingConsole) {
+        // server-verified navigation unlock → mount the Owner Console now
+        try {
+          sessionStorage.setItem('ecom_owner_console_unlocked', '1');
+        } catch {
+          /* ignore */
+        }
+        setConsoleUnlocked(true);
+        setSecretOwnerMode(true);
+        setTab('settings');
+      }
       setToast('Owner VIP Mode activated — everything is 100% FREE & Unlimited!');
     } else if (unlock === 'ratelimited') {
       setToast('Too many attempts in one minute — please wait and try again.');
@@ -423,6 +477,13 @@ export default function App() {
   const handleOwnerLocked = useCallback(() => {
     clearOwnerPin();
     setIsAdminUnlocked(false);
+    try {
+      sessionStorage.removeItem('ecom_owner_console_unlocked');
+    } catch {
+      /* ignore */
+    }
+    setConsoleUnlocked(false);
+    setTab('dashboard');
     setToast('Owner Mode locked. Back to the standard plan.');
     setTimeout(() => setToast(null), 3800);
     refreshAll();
@@ -1401,7 +1462,7 @@ export default function App() {
     { id: 'saved', label: 'Saved', Icon: Bookmark, badge: savedItems.length, accent: 'text-amber-400' },
     // Settings & APIs / Owner Console is INVISIBLE unless the secret /?mkadmin=1 mode is active
     // AND the Master Owner has actually unlocked (server-verified).
-    ...(secretOwnerMode && ent?.settings
+    ...(secretOwnerMode && consoleUnlocked
       ? [{ id: 'settings' as Tab, label: 'Owner Console', Icon: Settings, accent: 'text-amber-400' }]
       : []),
   ];
@@ -1522,7 +1583,7 @@ export default function App() {
 
         {/* Settings + account — the Settings entry is Master Owner only */}
         <div className="pt-2.5 mt-2 space-y-1.5 border-t border-[#1E293B]">
-          {secretOwnerMode && ent?.settings && (
+          {secretOwnerMode && consoleUnlocked && (
           <button
             type="button"
             onClick={() => setTab('settings')}
@@ -1767,7 +1828,7 @@ export default function App() {
               </button>
 
               {/* Settings (mobile) — Master Owner only */}
-              {secretOwnerMode && ent?.settings && (
+              {secretOwnerMode && consoleUnlocked && (
               <button
                 type="button"
                 onClick={() => setTab('settings')}
@@ -2735,7 +2796,7 @@ export default function App() {
               )}
 
               {/* ==================== SETTINGS & APK ==================== */}
-              {tab === 'settings' && secretOwnerMode && ent?.settings && (
+              {tab === 'settings' && secretOwnerMode && consoleUnlocked && (
                 <ErrorBoundary sectionName="Settings">
                   <SettingsView
                     meta={meta}
@@ -2745,7 +2806,7 @@ export default function App() {
                     onOwnerUnlocked={handleOwnerUnlocked}
                     onOwnerLocked={handleOwnerLocked}
                     onOpenVipAccess={() => setVipModalOpen(true)}
-                    ownerSessionUnlocked={isAdminUnlocked}
+                    ownerSessionUnlocked={consoleUnlocked}
                   />
                 </ErrorBoundary>
               )}
@@ -2985,12 +3046,10 @@ export default function App() {
 
       {/* SECRET OWNER UNLOCK — only reachable via /?mkadmin=1 or Ctrl+Shift+M */}
       <OwnerUnlockModal
-        open={secretOwnerMode && ownerUnlockOpen && !isAdminUnlocked}
+        open={secretOwnerMode && ownerUnlockOpen && !consoleUnlocked}
         onClose={() => setOwnerUnlockOpen(false)}
-        onUnlocked={(pin) => {
-          setOwnerUnlockOpen(false);
-          setIsAdminUnlocked(true);
-          setTab('settings');
+        onUnlocked={() => {
+          unlockConsole();
           try {
             const url = new URL(window.location.href);
             url.searchParams.set('mkadmin', '1');
