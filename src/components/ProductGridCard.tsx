@@ -26,6 +26,8 @@ interface Props {
   isSaved?: boolean;
   isCompared?: boolean;
   onSave: (p: EnrichedProduct) => void;
+  /** Instant optimistic bookmark toggle: saves when unsaved, removes when already saved. */
+  onToggleSave?: (p: EnrichedProduct) => void;
   onToggleCompare: (p: EnrichedProduct) => void;
   /** Opens the full profit calculator (pre-filled with this product's price & cost). */
   onCalculateProfit: (p: EnrichedProduct) => void;
@@ -59,6 +61,7 @@ export const ProductGridCard: React.FC<Props> = ({
   isSaved,
   isCompared,
   onSave,
+  onToggleSave,
   onToggleCompare,
   onCalculateProfit,
   onOpenDetail,
@@ -147,7 +150,8 @@ export const ProductGridCard: React.FC<Props> = ({
             type="button"
             onClick={(e) => {
               e.stopPropagation();
-              onSave(product);
+              // Instant: the icon + Saved count flip in 0ms, the API syncs in the background.
+              (onToggleSave || onSave)(product);
             }}
             title={isSaved ? 'Remove from Saved' : 'Save product'}
             aria-label={isSaved ? 'Remove from Saved' : 'Save product'}

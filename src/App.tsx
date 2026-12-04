@@ -828,29 +828,55 @@ export default function App() {
     }
   };
 
+  /**
+   * SAVE = INSTANT (optimistic).
+   * The bookmark icon, the toast and the Saved counters update in 0ms; the API call runs in the
+   * background and is only reverted if the server actually rejects it.
+   */
   const handleSaveProduct = async (p: EnrichedProduct) => {
-    const res = await fetch('/api/saved', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json', ...getRequestHeaders() },
-      body: JSON.stringify(p),
-    });
-    if (res.ok) {
+    if (savedItems.some((sv) => sv.id === p.id)) return; // already saved — nothing to do
+    const snapshot = savedItems;
+    setSavedItems((items) => [{ ...p, isSaved: true }, ...items]);
+    showToast(authUser ? `Saved to ${authUser.email}'s Watchlist` : 'Saved to Watchlist');
+    try {
+      const res = await fetch('/api/saved', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', ...getRequestHeaders() },
+        body: JSON.stringify(p),
+      });
+      if (!res.ok) throw new Error('save rejected');
       const saved: EnrichedProduct = await res.json();
+      setSavedItems((items) => items.map((sv) => (sv.id === (saved?.id || p.id) ? { ...sv, ...saved } : sv)));
       setActiveProduct((cur) => (cur && cur.id === saved.id ? saved : cur));
-      await refreshAll();
-      showToast(authUser ? `Saved to ${authUser.email}'s Watchlist` : 'Saved to Watchlist');
+      refreshAll(); // background sync — never blocks the UI
+    } catch {
+      setSavedItems(snapshot); // revert only on real failure
+      showToast('Could not save — server rejected it. Nothing was changed.');
     }
   };
 
+  /** UNSAVE = INSTANT (optimistic), same revert-on-failure rule. */
   const handleDeleteSaved = async (id: string) => {
-    const res = await fetch(`/api/saved/${encodeURIComponent(id)}`, {
-      method: 'DELETE',
-      headers: getRequestHeaders(),
-    });
-    if (res.ok) {
-      await refreshAll();
-      showToast('Removed from Saved Watchlist');
+    const snapshot = savedItems;
+    setSavedItems((items) => items.filter((sv) => sv.id !== id));
+    showToast('Removed from Saved Watchlist');
+    try {
+      const res = await fetch(`/api/saved/${encodeURIComponent(id)}`, {
+        method: 'DELETE',
+        headers: getRequestHeaders(),
+      });
+      if (!res.ok) throw new Error('delete rejected');
+      refreshAll();
+    } catch {
+      setSavedItems(snapshot);
+      showToast('Could not remove — server rejected it. Restored.');
     }
+  };
+
+  /** Bookmark toggle used by the product cards: saved → remove, not saved → save. */
+  const handleToggleSaveProduct = (p: EnrichedProduct) => {
+    if (savedItems.some((sv) => sv.id === p.id)) return handleDeleteSaved(p.id);
+    return handleSaveProduct(p);
   };
 
   const handleToggleCompare = async (p: EnrichedProduct) => {
@@ -1609,6 +1635,7 @@ export default function App() {
                       if (t === 'amazon' || t === 'shopify') setSelectedCategory('all');
                     }}
                     onSave={handleSaveProduct}
+                    onToggleSave={handleToggleSaveProduct}
                     onToggleCompare={handleToggleCompare}
                     onCalculateProfit={handleInspectProduct}
                     onFetchAsinData={handleFetchAsinData}
@@ -2181,6 +2208,7 @@ export default function App() {
                                 isSaved={savedItems.some((sv) => sv.id === p.id)}
                                 isCompared={compareItems.some((c) => c.id === p.id)}
                                 onSave={handleSaveProduct}
+                                onToggleSave={handleToggleSaveProduct}
                                 onToggleCompare={handleToggleCompare}
                                 onCalculateProfit={handleInspectProduct}
                                 onOpenDetail={handleInspectProduct}

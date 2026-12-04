@@ -309,3 +309,26 @@ test('CALCULATOR uses the exact same handler as the outer cards (no duplicated f
   assert.ok(/if \(onFetchRealBsr\) \{/.test(analyzer), 'Calculator must prefer the shared handler');
   assert.ok(/relative z-30/.test(readFileSync(new URL('../src/components/ProductGridCard.tsx', import.meta.url), 'utf8')), 'card triggers must be z-30');
 });
+
+test('OPTIMISTIC SAVE: bookmark + counters update before the network, revert only on failure', () => {
+  const app = readFileSync(new URL('../src/App.tsx', import.meta.url), 'utf8');
+  const start = app.indexOf('const handleSaveProduct = async');
+  const save = app.slice(start, app.indexOf('const handleDeleteSaved = async'));
+  assert.ok(/setSavedItems\(\(items\) => \[\{ \.\.\.p, isSaved: true \}, \.\.\.items\]\)/.test(save), 'save must optimistically prepend');
+  assert.ok(save.indexOf('setSavedItems') < save.indexOf("await fetch('/api/saved'"), 'state must update BEFORE the request');
+  assert.ok(/catch \{[\s\S]*?setSavedItems\(snapshot\)/.test(save), 'save must revert on failure');
+
+  const del = app.slice(app.indexOf('const handleDeleteSaved = async'), app.indexOf('const handleToggleSaveProduct'));
+  assert.ok(/setSavedItems\(\(items\) => items\.filter/.test(del), 'unsave must optimistically remove');
+  assert.ok(del.indexOf('setSavedItems') < del.indexOf('await fetch('), 'removal must happen before the request');
+  assert.ok(/handleToggleSaveProduct/.test(app) && /onToggleSave=\{handleToggleSaveProduct\}/.test(app), 'cards must use the toggle');
+});
+
+test('COMPARE PICKER: searchable input + filtered dropdown replaces the plain select', () => {
+  const cmp = readFileSync(new URL('../src/components/CompareView.tsx', import.meta.url), 'utf8');
+  assert.ok(!/<select[\s\S]*?Add product to compare/.test(cmp), 'the plain long dropdown must be gone');
+  assert.ok(/placeholder="\+ Add product to compare/.test(cmp), 'a search input must offer the same affordance');
+  assert.ok(/const results = useMemo\(/.test(cmp), 'results must be filtered as you type');
+  assert.ok(/p\.asin/.test(cmp) && /p\.category/.test(cmp), 'search must cover title, category and ASIN');
+  assert.ok(/onAdd\(p\.id\)/.test(cmp), 'clicking a result must add it to the comparison');
+});

@@ -35,6 +35,8 @@ interface Props {
   compareItems: EnrichedProduct[];
   onNavigate: (tab: Tab) => void;
   onSave: (p: EnrichedProduct) => void;
+  /** Instant optimistic bookmark toggle (saved → remove, unsaved → save). */
+  onToggleSave?: (p: EnrichedProduct) => void;
   onToggleCompare: (p: EnrichedProduct) => void;
   onCalculateProfit: (p: EnrichedProduct) => void;
   /** SAME handler the Product/Calculator view and the Amazon grid use. */
@@ -82,6 +84,7 @@ export const DashboardView: React.FC<Props> = ({
   compareItems,
   onNavigate,
   onSave,
+  onToggleSave,
   onToggleCompare,
   onCalculateProfit,
   onFetchAsinData,
@@ -299,6 +302,7 @@ export const DashboardView: React.FC<Props> = ({
               isSaved={savedItems.some((s) => s.id === p.id)}
               isCompared={compareItems.some((c) => c.id === p.id)}
               onSave={onSave}
+              onToggleSave={onToggleSave}
               onToggleCompare={onToggleCompare}
               onCalculateProfit={onCalculateProfit}
               onOpenDetail={onCalculateProfit}

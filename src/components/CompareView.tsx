@@ -1,5 +1,5 @@
-import React from 'react';
-import { GitCompare, X, Trophy, ShieldAlert, ArrowUpRight, Plus, Package } from 'lucide-react';
+import React, { useMemo, useRef, useState, useEffect } from 'react';
+import { GitCompare, X, Trophy, ShieldAlert, ArrowUpRight, Plus, Package, Search, Check } from 'lucide-react';
 import { EnrichedProduct, MetaResponse } from '../types';
 import { ProvenanceBadge } from './ProvenanceBadge';
 import { formatMoney, formatCompactMoney } from '../utils/format';
@@ -25,6 +25,31 @@ export const CompareView: React.FC<Props> = ({
 }) => {
   const rates = meta.fx.rates;
   const availableToAdd = allProducts.filter((p) => !items.some((c) => c.id === p.id));
+
+  // ---- Searchable product picker (title / brand / category / ASIN) ----
+  const [query, setQuery] = useState('');
+  const [open, setOpen] = useState(false);
+  const pickerRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    const onDown = (e: MouseEvent) => {
+      if (pickerRef.current && !pickerRef.current.contains(e.target as Node)) setOpen(false);
+    };
+    document.addEventListener('mousedown', onDown);
+    return () => document.removeEventListener('mousedown', onDown);
+  }, []);
+
+  const results = useMemo(() => {
+    const q = query.trim().toLowerCase();
+    if (!q) return availableToAdd.slice(0, 8);
+    const tokens = q.split(/\s+/).filter(Boolean);
+    return availableToAdd
+      .filter((p) => {
+        const hay = `${p.title || ''} ${p.brand || ''} ${p.category || ''} ${p.asin || ''} ${(p.tags || []).join(' ')}`.toLowerCase();
+        return tokens.every((t) => hay.includes(t));
+      })
+      .slice(0, 12);
+  }, [query, availableToAdd]);
 
   const safeValid = items.filter((p) => p.authenticity.level !== 'CRITICAL');
   const bestProfitId = safeValid.reduce<string | null>((best, p) => {
@@ -65,24 +90,88 @@ export const CompareView: React.FC<Props> = ({
         </div>
 
         {items.length < 4 && availableToAdd.length > 0 && (
-          <div className="flex items-center gap-2">
-            <select
-              defaultValue=""
-              onChange={(e) => {
-                if (e.target.value) {
-                  onAdd(e.target.value);
-                  e.target.value = '';
-                }
-              }}
-              className="text-xs bg-slate-950 border border-slate-700 rounded-xl px-3 py-2 text-slate-200 focus:outline-none focus:border-sky-500 max-w-[240px]"
-            >
-              <option value="">+ Add product to compare...</option>
-              {availableToAdd.map((p) => (
-                <option key={p.id} value={p.id}>
-                  [{p.platform === 'amazon' ? 'AMZ' : 'SHP'}] {p.title.slice(0, 44)}
-                </option>
-              ))}
-            </select>
+          <div className="relative" ref={pickerRef}>
+            <div className="relative">
+              <Search className="w-3.5 h-3.5 text-slate-500 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+              <input
+                type="text"
+                value={query}
+                onChange={(e) => {
+                  setQuery(e.target.value);
+                  setOpen(true);
+                }}
+                onFocus={() => setOpen(true)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Escape') {
+                    setOpen(false);
+                    setQuery('');
+                  }
+                  if (e.key === 'Enter' && results.length > 0) {
+                    onAdd(results[0].id);
+                    setQuery('');
+                    setOpen(false);
+                  }
+                }}
+                placeholder="+ Add product to compare… (title, category or ASIN)"
+                aria-label="Search products to add to comparison"
+                className="w-full sm:w-[320px] text-xs bg-slate-950 border border-slate-700 rounded-xl pl-8 pr-8 py-2 text-slate-200 placeholder-slate-500 focus:outline-none focus:border-emerald-500"
+              />
+              {query && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setQuery('');
+                    setOpen(false);
+                  }}
+                  aria-label="Clear search"
+                  className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-500 hover:text-slate-300"
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              )}
+            </div>
+
+            {open && (
+              <div className="absolute z-40 right-0 mt-1.5 w-full sm:w-[360px] max-h-72 overflow-y-auto rounded-xl border border-[#1E293B] bg-[#0F1720] shadow-2xl shadow-black/60">
+                {results.length === 0 ? (
+                  <div className="px-3 py-3 text-[11px] text-slate-500">
+                    No products match “{query}”.
+                  </div>
+                ) : (
+                  results.map((p) => (
+                    <button
+                      key={p.id}
+                      type="button"
+                      onClick={() => {
+                        onAdd(p.id);
+                        setQuery('');
+                        setOpen(false);
+                      }}
+                      className="w-full text-left px-3 py-2 hover:bg-[#182430] transition-colors flex items-center gap-2 border-b border-[#16202B] last:border-0"
+                    >
+                      <span
+                        className={`text-[9px] font-bold px-1.5 py-0.5 rounded border shrink-0 ${
+                          p.platform === 'amazon'
+                            ? 'bg-orange-500/15 text-orange-300 border-orange-500/35'
+                            : 'bg-emerald-500/15 text-emerald-300 border-emerald-500/35'
+                        }`}
+                      >
+                        {p.platform === 'amazon' ? 'AMZ' : 'SHP'}
+                      </span>
+                      <span className="min-w-0 flex-1">
+                        <span className="block text-[11.5px] font-semibold text-white truncate">{p.title}</span>
+                        <span className="block text-[9.5px] text-slate-500 truncate">
+                          {p.category?.replace(/_/g, ' ')}
+                          {p.asin ? ` · ${p.asin}` : ''}
+                          {p.brand ? ` · ${p.brand}` : ''}
+                        </span>
+                      </span>
+                      <Plus className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
+                    </button>
+                  ))
+                )}
+              </div>
+            )}
           </div>
         )}
       </div>
