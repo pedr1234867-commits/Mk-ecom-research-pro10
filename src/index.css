@@ -13,6 +13,26 @@
   padding-bottom: max(0.5rem, env(safe-area-inset-bottom));
 }
 
+/* iOS standalone (installed PWA): keep the sticky header clear of the status bar / Dynamic Island. */
+.safe-top {
+  padding-top: env(safe-area-inset-top, 0px);
+}
+
+/* Same inset plus a little breathing room, for inner bars. */
+.safe-top-pad {
+  padding-top: calc(env(safe-area-inset-top, 0px) + 0.25rem);
+}
+
+/* The installed app owns the whole screen — no rubber-band gap at the top. */
+@supports (padding: env(safe-area-inset-top)) {
+  html {
+    background-color: #0b0f14;
+  }
+  body {
+    padding-top: 0;
+  }
+}
+
 ::-webkit-scrollbar {
   width: 6px;
   height: 6px;

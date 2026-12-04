@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback, useRef } from 'react';
+import React, { useState, useEffect, useCallback, useRef, lazy, Suspense } from 'react';
 import {
   LayoutDashboard,
   Zap,
@@ -34,11 +34,12 @@ import { AuthUser, EnrichedProduct, MetaResponse, DailyWinningPick } from './typ
 import { ProductCard } from './components/ProductCard';
 import { ProductGridCard } from './components/ProductGridCard';
 import { saveLocalRealData, applyLocalRealData } from './utils/localRealData';
+import { readCachedCatalog, writeCachedCatalog, readCachedMeta, writeCachedMeta } from './utils/catalogCache';
 import { DashboardView } from './components/DashboardView';
 import { ProUpgradeBanner } from './components/ProUpgradeBanner';
 import { ProductTableView } from './components/ProductTableView';
 import { XraySummaryBar } from './components/XraySummaryBar';
-import { BlackBoxFinderView } from './components/BlackBoxFinderView';
+
 import { AuthModal } from './components/AuthModal';
 import { OwnerUnlockModal } from './components/OwnerUnlockModal';
 import { VipAccessModal } from './components/VipAccessModal';
@@ -60,12 +61,12 @@ import {
   getOrCreateClientId,
 } from './utils/storage';
 import { DailyWinningPickCard } from './components/DailyWinningPickCard';
-import { TrendingStoresView } from './components/TrendingStoresView';
+
 import { CategoryStrip } from './components/CategoryStrip';
-import { AnalyzerView } from './components/AnalyzerView';
-import { CompareView } from './components/CompareView';
-import { SavedView } from './components/SavedView';
-import { SettingsView } from './components/SettingsView';
+
+
+
+
 import { ErrorBoundary } from './components/ErrorBoundary';
 
 type Tab = 'dashboard' | 'amazon' | 'shopify' | 'blackbox' | 'stores' | 'calculator' | 'compare' | 'saved' | 'settings';
@@ -93,20 +94,56 @@ const FALLBACK_META: MetaResponse = {
   },
 } as unknown as MetaResponse;
 
+/**
+ * Heavy, tab-only views are code-split: the first paint only ships the dashboard + grid,
+ * then each view is streamed in the first time the visitor opens that tab.
+ */
+const BlackBoxFinderView = lazy(() =>
+  import('./components/BlackBoxFinderView').then((m) => ({ default: m.BlackBoxFinderView })),
+);
+const TrendingStoresView = lazy(() =>
+  import('./components/TrendingStoresView').then((m) => ({ default: m.TrendingStoresView })),
+);
+const AnalyzerView = lazy(() => import('./components/AnalyzerView').then((m) => ({ default: m.AnalyzerView })));
+const CompareView = lazy(() => import('./components/CompareView').then((m) => ({ default: m.CompareView })));
+const SavedView = lazy(() => import('./components/SavedView').then((m) => ({ default: m.SavedView })));
+const SettingsView = lazy(() => import('./components/SettingsView').then((m) => ({ default: m.SettingsView })));
+
+const LazyView: React.FC<{ children: React.ReactNode }> = ({ children }) => (
+  <Suspense
+    fallback={
+      <div className="flex items-center justify-center py-16 text-slate-400">
+        <Loader2 className="w-6 h-6 animate-spin text-emerald-400" />
+      </div>
+    }
+  >
+    {children}
+  </Suspense>
+);
+
+/**
+ * Instant-startup hydration: read the cached catalogue + meta synchronously so the very
+ * first React render already has real products, counts and prices — no spinner, no
+ * waiting on the network. A background refresh replaces it a moment later (SWR).
+ */
+const BOOT_CACHE = readCachedCatalog();
+const BOOT_META = readCachedMeta<MetaResponse>();
+
 export default function App() {
   const [tab, setTab] = useState<Tab>('dashboard');
-  const [meta, setMeta] = useState<MetaResponse | null>(null);
+  // Always a usable meta object on first paint: cached, else the built-in fallback.
+  const [meta, setMeta] = useState<MetaResponse>(() => BOOT_META ?? FALLBACK_META);
   const [currency, setCurrency] = useState<string>('USD');
 
-  const [allCatalog, setAllCatalog] = useState<EnrichedProduct[]>([]);
-  const [lockedCatalogCount, setLockedCatalogCount] = useState<number>(0);
-  const [curatedCatalogCount, setCuratedCatalogCount] = useState<number>(0);
-  const [serverTotals, setServerTotals] = useState<{ total: number; amazon: number; shopify: number }>({
-    total: 0,
-    amazon: 0,
-    shopify: 0,
-  });
-  const [lockedPreviews, setLockedPreviews] = useState<Array<Record<string, any>>>([]);
+  const [allCatalog, setAllCatalog] = useState<EnrichedProduct[]>(() =>
+    (BOOT_CACHE?.items || []).map((p) => applyLocalRealData(p)),
+  );
+  const [lockedCatalogCount, setLockedCatalogCount] = useState<number>(() => BOOT_CACHE?.lockedCount ?? 0);
+  const [curatedCatalogCount, setCuratedCatalogCount] = useState<number>(() => BOOT_CACHE?.curatedCount ?? 0);
+  const [serverTotals, setServerTotals] = useState<{ total: number; amazon: number; shopify: number }>(
+    () => BOOT_CACHE?.totals ?? { total: 0, amazon: 0, shopify: 0 },
+  );
+  const [lockedPreviews, setLockedPreviews] = useState<Array<Record<string, any>>>(() => BOOT_CACHE?.lockedPreviews ?? []);
   const [vipModalOpen, setVipModalOpen] = useState(false);
   /**
    * SECRET OWNER ENTRY. The Owner console is invisible in the normal UI: it only exists when
@@ -120,7 +157,7 @@ export default function App() {
     }
   });
   const [ownerUnlockOpen, setOwnerUnlockOpen] = useState(false);
-  const [dailyPick, setDailyPick] = useState<DailyWinningPick | null>(null);
+  const [dailyPick, setDailyPick] = useState<DailyWinningPick | null>(() => BOOT_CACHE?.dailyPick ?? null);
   const [savedItems, setSavedItems] = useState<EnrichedProduct[]>([]);
   /** Server-resolved tier + capabilities (owner / friend / pro_plus / pro / free). */
   const [ent, setEnt] = useState<{
@@ -159,7 +196,7 @@ export default function App() {
     storesTotal: number;
     liveCount: number;
     updatedAt: string | null;
-  } | null>(null);
+  } | null>(() => BOOT_CACHE?.liveFeedMeta ?? null);
 
   const [searchQuery, setSearchQuery] = useState('');
   const [searchBusy, setSearchBusy] = useState(false);
@@ -204,6 +241,8 @@ export default function App() {
     | 'newest'
   >('monthly_sales');
   const [visibleCount, setVisibleCount] = useState<number>(24);
+  /** Sentinel that lazily streams in the next batch as the visitor scrolls (never blocks first paint). */
+  const loadMoreRef = useRef<HTMLDivElement | null>(null);
 
   const [urlInput, setUrlInput] = useState('');
   const [fetchingUrl, setFetchingUrl] = useState(false);
@@ -212,7 +251,7 @@ export default function App() {
   const [liveAmazonPage, setLiveAmazonPage] = useState(1);
   const [fetchError, setFetchError] = useState<string | null>(null);
   const [toast, setToast] = useState<string | null>(null);
-  const [loading, setLoading] = useState(true);
+  const [loading, setLoading] = useState<boolean>(() => !BOOT_CACHE);
   const [viewMode, setViewMode] = useState<'cards' | 'table'>('cards');
 
   // SaaS Auth & Freemium Subscription state
@@ -228,7 +267,7 @@ export default function App() {
   // Free signed-up users get a small daily allowance of live pulls (default 3/day)
   const [liveQuota, setLiveQuota] = useState<{ remaining: number; limit: number; exhausted: boolean } | null>(null);
   /** Catalogue loading state — the grid must never render a misleading "0 of 0". */
-  const [catalogState, setCatalogState] = useState<'loading' | 'ready' | 'error'>('loading');
+  const [catalogState, setCatalogState] = useState<'loading' | 'ready' | 'error'>(() => (BOOT_CACHE ? 'ready' : 'loading'));
   const [isAdminUnlocked, setIsAdminUnlocked] = useState<boolean>(() => Boolean(getOwnerPin()));
   /**
    * OWNER MODE. True only for a verified Master Owner: the PIN stored after a successful
@@ -365,6 +404,21 @@ export default function App() {
         setLiveFeedMeta(c.liveFeedMeta || null);
         setActiveProduct((prev) => prev || c.items?.[0] || null);
         setCatalogState('ready');
+        // Persist a small slice for an instant next launch (installed PWA / repeat visits).
+        writeCachedCatalog({
+          items: (c.items || []).map((p: EnrichedProduct) => applyLocalRealData(p)),
+          totals: {
+            total: Number(c.total || 0),
+            amazon: Number(c.countsByPlatform?.amazon || 0),
+            shopify: Number(c.countsByPlatform?.shopify || 0),
+          },
+          lockedCount: Number(c.lockedCount || 0),
+          curatedCount: Number(c.curatedCount || 0),
+          lockedPreviews: Array.isArray(c.lockedPreviews) ? c.lockedPreviews.slice(0, 12) : [],
+          dailyPick: c.dailyPick || null,
+          liveFeedMeta: c.liveFeedMeta || null,
+          vipActive: Boolean(c.vipActive),
+        });
       } else {
         setCatalogState((prev) => (prev === 'ready' ? prev : 'error'));
       }
@@ -397,8 +451,10 @@ export default function App() {
         fetchJson('/api/entitlements', 5000),
       ]);
       if (entRes) setEnt(entRes as any);
-      if (m) setMeta(m);
-      else setMeta((prev) => prev ?? FALLBACK_META);
+      if (m) {
+        setMeta(m);
+        writeCachedMeta(m);
+      }
       if (cmp) {
         const serverItems: EnrichedProduct[] = cmp.items || [];
         const serverIds = new Set(serverItems.map((i: EnrichedProduct) => i.id));
@@ -413,7 +469,6 @@ export default function App() {
     } catch {
       // never leave the user on the loading screen
     } finally {
-      setMeta((prev) => prev ?? FALLBACK_META);
       setLoading(false);
     }
   }, []);
@@ -586,6 +641,23 @@ export default function App() {
   useEffect(() => {
     refreshAll();
   }, [refreshAll]);
+
+  // Smooth background pagination: the next 24 products stream in as the grid is scrolled,
+  // so the first screenful paints instantly and the rest never blocks it.
+  useEffect(() => {
+    const el = loadMoreRef.current;
+    if (!el || typeof IntersectionObserver === 'undefined') return;
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (entries.some((entry) => entry.isIntersecting)) {
+          setVisibleCount((n) => n + 24);
+        }
+      },
+      { rootMargin: '600px 0px' },
+    );
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [tab, visibleCount, allCatalog.length]);
 
   const handleRefreshLiveFeed = async () => {
     setRefreshingLive(true);
@@ -1717,7 +1789,7 @@ export default function App() {
       {/* Main Content Wrapper */}
       <div className="flex-1 flex flex-col min-w-0 max-w-full overflow-x-clip">
         {/* ==================== TOP HEADER BAR ==================== */}
-        <header className="sticky top-0 z-30 bg-[#0B0F14]/95 backdrop-blur-md border-b border-[#1E293B]">
+        <header className="sticky top-0 z-30 bg-[#0B0F14]/95 backdrop-blur-md border-b border-[#1E293B] safe-top">
           <div className="flex items-center gap-2 px-3 sm:px-4 py-2.5">
             {/* Hamburger — full navigation drawer on phones */}
             <button
@@ -1936,7 +2008,7 @@ export default function App() {
 
         {/* Main Scroll Area */}
         <main className="flex-1 px-3 sm:px-5 py-4 w-full max-w-[1400px] mx-auto pb-20 sm:pb-8 min-w-0">
-          {loading || !meta ? (
+          {(loading && allCatalog.length === 0) || (!meta && allCatalog.length === 0) ? (
             <div className="flex flex-col items-center justify-center py-24 gap-3 text-slate-400">
               <Loader2 className="w-8 h-8 animate-spin text-emerald-400" />
               <p className="text-xs">Loading live real Shopify stores &amp; Amazon research engines...</p>
@@ -2659,6 +2731,7 @@ export default function App() {
                       )}
 
                       <div className="flex items-center justify-center gap-3 flex-wrap pt-2">
+                        {displayedProducts.length < freeLimitedProducts.length && <div ref={loadMoreRef} className="h-px w-full" aria-hidden />}
                         {displayedProducts.length < freeLimitedProducts.length && (
                           <button
                             type="button"
@@ -2709,6 +2782,7 @@ export default function App() {
               {/* ==================== TRENDING SHOPIFY STORES TRACKER ==================== */}
               {tab === 'stores' && (
                 <ErrorBoundary sectionName="Trending Stores Tracker">
+                  <LazyView>
                   <TrendingStoresView
                     currency={currency}
                     rates={rates}
@@ -2718,6 +2792,7 @@ export default function App() {
                     onQuickCostUpdate={handleQuickCostUpdate}
                     onStoreImported={refreshAll}
                   />
+                  </LazyView>
                 </ErrorBoundary>
               )}
 
@@ -2725,15 +2800,17 @@ export default function App() {
               {tab === 'blackbox' && (
                 <ErrorBoundary sectionName="Black Box Finder">
                   {isPro ? (
-                    <BlackBoxFinderView
-                      allProducts={allCatalog}
-                      meta={meta}
-                      currency={currency}
-                      rates={rates}
-                      onInspect={handleInspectProduct}
-                      onSave={handleSaveProduct}
-                      onToggleCompare={handleToggleCompare}
-                    />
+                    <LazyView>
+                      <BlackBoxFinderView
+                        allProducts={allCatalog}
+                        meta={meta}
+                        currency={currency}
+                        rates={rates}
+                        onInspect={handleInspectProduct}
+                        onSave={handleSaveProduct}
+                        onToggleCompare={handleToggleCompare}
+                      />
+                    </LazyView>
                   ) : (
                     <div className="rounded-2xl border border-amber-500/35 bg-gradient-to-br from-slate-900 via-slate-900 to-amber-950/20 p-6 sm:p-10 text-center space-y-5 max-w-2xl mx-auto my-4">
                       <div className="w-14 h-14 rounded-2xl bg-gradient-to-br from-amber-400 to-orange-500 flex items-center justify-center mx-auto shadow-lg shadow-amber-500/20">
@@ -2784,6 +2861,7 @@ export default function App() {
               {/* ==================== CALCULATOR / ANALYZER ==================== */}
               {tab === 'calculator' && activeProduct && (
                 <ErrorBoundary sectionName="Profit Calculator">
+                  <LazyView>
                   <AnalyzerView
                     product={activeProduct}
                     meta={meta}
@@ -2800,12 +2878,14 @@ export default function App() {
                     tier={ent?.tier ?? 'owner'}
                     onRequireUpgrade={openUpgradeModal}
                   />
+                  </LazyView>
                 </ErrorBoundary>
               )}
 
               {/* ==================== COMPARE ==================== */}
               {tab === 'compare' && (
                 <ErrorBoundary sectionName="Product Comparison">
+                  <LazyView>
                   <CompareView
                     items={compareItems}
                     allProducts={allCatalog}
@@ -2821,12 +2901,14 @@ export default function App() {
                     }}
                     onInspect={handleInspectProduct}
                   />
+                  </LazyView>
                 </ErrorBoundary>
               )}
 
               {/* ==================== SAVED ==================== */}
               {tab === 'saved' && (
                 <ErrorBoundary sectionName="Saved Watchlist">
+                  <LazyView>
                   <SavedView
                     items={savedItems}
                     meta={meta}
@@ -2843,12 +2925,14 @@ export default function App() {
                       setAuthModalOpen(true);
                     }}
                   />
+                  </LazyView>
                 </ErrorBoundary>
               )}
 
               {/* ==================== SETTINGS & APK ==================== */}
               {tab === 'settings' && ownerModeActive && (
                 <ErrorBoundary sectionName="Settings">
+                  <LazyView>
                   <SettingsView
                     meta={meta}
                     currency={currency}
@@ -2859,6 +2943,7 @@ export default function App() {
                     onOpenVipAccess={() => setVipModalOpen(true)}
                     ownerSessionUnlocked={ownerModeActive}
                   />
+                  </LazyView>
                 </ErrorBoundary>
               )}
             </>
@@ -2878,7 +2963,7 @@ export default function App() {
           />
           <aside className="absolute inset-y-0 left-0 w-[276px] max-w-[86vw] bg-[#0B0F14] border-r border-[#1E293B] flex flex-col overflow-y-auto">
             {/* Drawer header */}
-            <div className="flex items-center gap-2.5 px-3.5 py-3.5 border-b border-[#1E293B] sticky top-0 bg-[#0B0F14] z-10">
+            <div className="flex items-center gap-2.5 px-3.5 py-3.5 border-b border-[#1E293B] sticky top-0 bg-[#0B0F14] z-10 safe-top">
               <img
                 src="/logo-mark.png"
                 alt="Mk EcomResearch Pro logo"

@@ -68,3 +68,37 @@ test('PWA: the install button routes to the native prompt, iOS/macOS instruction
   const footer = read('src/components/Footer.tsx');
   assert.ok(/InstallAppButton variant="footer"/.test(footer), 'footer entry point');
 });
+
+test('iOS STANDALONE: the sticky header clears the status bar via safe-area insets', () => {
+  const html = read('index.html');
+  assert.ok(/viewport-fit=cover/.test(html), 'viewport-fit=cover is required for env(safe-area-inset-*) to resolve');
+  assert.ok(/name="apple-mobile-web-app-status-bar-style" content="black-translucent"/.test(html), 'iOS standalone draws under the status bar');
+
+  const css = read('src/index.css');
+  assert.ok(/\.safe-top\s*\{[^}]*env\(safe-area-inset-top/.test(css), '.safe-top applies the top inset');
+  assert.ok(/\.safe-bottom\s*\{[^}]*env\(safe-area-inset-bottom/.test(css), 'the bottom nav keeps its inset too');
+
+  const app = read('src/App.tsx');
+  const headerTag = app.match(/<header className="[^"]*safe-top[^"]*"/);
+  assert.ok(headerTag, 'the top header carries safe-top');
+  assert.ok(/sticky top-0 bg-\[#0B0F14\] z-10 safe-top/.test(app), 'the mobile drawer header carries safe-top too');
+});
+
+test('FAST START: catalogue renders from a localStorage SWR cache and heavy tabs are code-split', () => {
+  const cache = read('src/utils/catalogCache.ts');
+  assert.ok(/localStorage\.setItem\(CATALOG_KEY/.test(cache), 'the catalogue slice is persisted');
+  assert.ok(/localStorage\.getItem\(CATALOG_KEY/.test(cache), 'and read back synchronously');
+  assert.ok(/MAX_ITEMS = \d+/.test(cache) && /slice\(0, MAX_ITEMS\)/.test(cache), 'only a small slice is cached');
+
+  const app = read('src/App.tsx');
+  assert.ok(/const BOOT_CACHE = readCachedCatalog\(\);/.test(app), 'hydration happens before the first render');
+  assert.ok(/useState<EnrichedProduct\[\]>\(\(\) =>\s*\(BOOT_CACHE\?\.items \|\| \[\]\)/.test(app), 'products are seeded from the cache');
+  assert.ok(/writeCachedCatalog\(\{/.test(app), 'every successful refresh updates the cache');
+  assert.ok(/\(loading && allCatalog\.length === 0\) \|\| \(!meta && allCatalog\.length === 0\)/.test(app),
+    'the blocking spinner only shows on a completely cold start');
+  // lazy chunks
+  for (const view of ['BlackBoxFinderView', 'TrendingStoresView', 'AnalyzerView', 'CompareView', 'SavedView', 'SettingsView']) {
+    assert.ok(new RegExp(`lazy\\(\\(\\) =>\\s*import\\('\\./components/${view}'`).test(app), `${view} is code-split`);
+  }
+  assert.ok(/<Suspense/.test(app) && /loadMoreRef/.test(app), 'lazy views have a fallback and the grid paginates on scroll');
+});
