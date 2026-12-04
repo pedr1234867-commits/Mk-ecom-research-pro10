@@ -2713,7 +2713,14 @@ export default function App() {
                 <span className="text-[10px] font-semibold mt-0.5 truncate max-w-full">
                   {id === 'amazon' ? 'Amazon' : id === 'shopify' ? 'Shopify' : label}
                 </span>
-
+                {(id === 'saved' || id === 'compare') && (badge ?? 0) > 0 && (
+                  <span
+                    className="absolute top-0 right-1.5 min-w-[15px] h-[15px] px-1 rounded-full bg-emerald-500 text-slate-950 text-[9px] font-extrabold flex items-center justify-center"
+                    aria-label={`${badge ?? 0} ${id}`}
+                  >
+                    {badge ?? 0}
+                  </span>
+                )}
               </button>
             );
           })}
