@@ -37,6 +37,12 @@ interface Props {
   onSave: (p: EnrichedProduct) => void;
   onToggleCompare: (p: EnrichedProduct) => void;
   onCalculateProfit: (p: EnrichedProduct) => void;
+  /** SAME handler the Product/Calculator view and the Amazon grid use. */
+  onFetchAsinData?: (p: EnrichedProduct) => void;
+  /** ids currently fetching real /dp data (drives the spinner on the card). */
+  asinFetchingIds?: string[];
+  /** per-product failure reasons, shown in amber on the card. */
+  asinFetchErrors?: Record<string, string>;
   onUpgrade: () => void;
   onRedeem: () => void;
 }
@@ -78,6 +84,9 @@ export const DashboardView: React.FC<Props> = ({
   onSave,
   onToggleCompare,
   onCalculateProfit,
+  onFetchAsinData,
+  asinFetchingIds,
+  asinFetchErrors,
   onUpgrade,
   onRedeem,
 }) => {
@@ -293,6 +302,9 @@ export const DashboardView: React.FC<Props> = ({
               onToggleCompare={onToggleCompare}
               onCalculateProfit={onCalculateProfit}
               onOpenDetail={onCalculateProfit}
+              onFetchAsinData={onFetchAsinData}
+              asinFetching={(asinFetchingIds || []).includes(p.id)}
+              fetchError={(asinFetchErrors || {})[p.id] || null}
             />
           ))}
         </div>

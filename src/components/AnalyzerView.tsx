@@ -51,6 +51,14 @@ interface Props {
   onSave: (p: EnrichedProduct) => Promise<void>;
   onToggleCompare: (p: EnrichedProduct) => Promise<void>;
   onProductUpdated: (p: EnrichedProduct) => void;
+  /** THE SAME function the outer product cards call — one code path, no duplication. */
+  onFetchRealBsr?: (p: EnrichedProduct) => Promise<{
+    ok: boolean;
+    product?: EnrichedProduct | null;
+    verified?: Record<string, any> | null;
+    note?: string | null;
+    errorMessage?: string;
+  }>;
   /** Called after a REAL /dp fetch so every card in the app gets the same BSR & sales. */
   onRealDataFetched?: (payload: {
     productId?: string | null;
@@ -69,6 +77,7 @@ export const AnalyzerView: React.FC<Props> = ({
   onToggleCompare,
   onProductUpdated,
   onRealDataFetched,
+  onFetchRealBsr,
 }) => {
   const [draft, setDraft] = useState<EnrichedProduct>(product);
   const [imgError, setImgError] = useState(false);
@@ -92,6 +101,34 @@ export const AnalyzerView: React.FC<Props> = ({
     }
     setDpLoading(true);
     setDpNotice(null);
+
+    // 1) Preferred: call the EXACT same function the outer cards call (same state updates,
+    //    same catalogue refresh, same device cache).
+    if (onFetchRealBsr) {
+      try {
+        const out = await onFetchRealBsr(draft);
+        if (out?.ok && out.product) {
+          setDraft(out.product);
+          onProductUpdated(out.product);
+        }
+        const v = out?.verified || {};
+        setDpNotice(
+          out?.ok
+            ? v.bsr
+              ? `Verified from the live Amazon page and saved · BSR #${Number(v.bsr).toLocaleString()}${
+                  v.monthlyUnits ? ` · ${Number(v.monthlyUnits).toLocaleString()}/mo` : ''
+                }`
+              : out.note || 'Live page saved — Amazon publishes no BSR for this ASIN, so sales stay blank (no fake numbers).'
+            : out?.errorMessage || 'Real /dp fetch failed — nothing was invented.'
+        );
+      } catch {
+        setDpNotice('Network error while fetching the real Amazon page.');
+      } finally {
+        setDpLoading(false);
+      }
+      return;
+    }
+
     try {
       const res = await fetch('/api/amazon/product-details', {
         method: 'POST',

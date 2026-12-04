@@ -284,7 +284,7 @@ export const ProductGridCard: React.FC<Props> = ({
                 onMouseDown={(e) => e.stopPropagation()}
                 disabled={asinFetching}
                 aria-label={`Fetch real Amazon BSR for ${product.title}`}
-                className="relative z-20 pointer-events-auto cursor-pointer inline-flex items-center gap-1 text-[10.5px] font-bold text-emerald-300 hover:text-emerald-200 underline decoration-dotted underline-offset-2 disabled:opacity-60 disabled:cursor-wait"
+                className="relative z-30 pointer-events-auto cursor-pointer inline-flex items-center gap-1 text-[10.5px] font-bold text-emerald-300 hover:text-emerald-200 underline decoration-dotted underline-offset-2 disabled:opacity-60 disabled:cursor-wait"
                 title="Fetches the real Amazon /dp page for its true BSR, seller, FBA & ratings — saved permanently"
               >
                 {asinFetching ? <Loader2 className="w-3 h-3 animate-spin" /> : <Download className="w-3 h-3" />}
@@ -362,7 +362,7 @@ export const ProductGridCard: React.FC<Props> = ({
                 }}
                 onPointerDown={(e) => e.stopPropagation()}
                 disabled={asinFetching}
-                className="relative z-20 pointer-events-auto cursor-pointer inline-flex items-center gap-1 rounded-md border border-slate-700/70 bg-[#0E141B] hover:border-emerald-500/40 hover:text-emerald-300 px-1.5 py-0.5 text-[9.5px] font-semibold text-slate-400 transition-colors disabled:cursor-wait"
+                className="relative z-30 pointer-events-auto cursor-pointer inline-flex items-center gap-1 rounded-md border border-slate-700/70 bg-[#0E141B] hover:border-emerald-500/40 hover:text-emerald-300 px-1.5 py-0.5 text-[9.5px] font-semibold text-slate-400 transition-colors disabled:cursor-wait"
                 title="Click to fetch the real Amazon /dp page (BSR, seller, FBA, ratings)"
               >
                 {asinFetching ? <Loader2 className="w-2.5 h-2.5 animate-spin" /> : <Info className="w-2.5 h-2.5" />}

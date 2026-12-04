@@ -709,8 +709,10 @@ export default function App() {
     []
   );
 
-  const handleFetchAsinData = async (p: EnrichedProduct) => {
-    if (asinFetchingIds.includes(p.id)) return;
+  const handleFetchAsinData = async (
+    p: EnrichedProduct
+  ): Promise<{ ok: boolean; product?: EnrichedProduct | null; verified?: Record<string, any> | null; note?: string | null; errorMessage?: string }> => {
+    if (asinFetchingIds.includes(p.id)) return { ok: false, errorMessage: 'Already fetching this product.' };
     setAsinFetchingIds((ids) => [...ids, p.id]);
     setAsinFetchErrors((prev) => {
       const next = { ...prev };
@@ -746,20 +748,20 @@ export default function App() {
         setAsinFetchErrors((m) => ({ ...m, [p.id]: msg }));
         showToast(msg);
         openUpgradeModal(msg);
-        return;
+        return { ok: false, errorMessage: msg };
       }
       if (!res.ok) {
         const msg = data.error || data.reason || `Real /dp fetch failed (HTTP ${res.status}).`;
         setAsinFetchErrors((m) => ({ ...m, [p.id]: msg }));
         setFetchError(msg);
         showToast(msg);
-        return;
+        return { ok: false, errorMessage: msg };
       }
       clearTimeout(timer);
       // GLOBAL SYNC: patch every view + the device cache from the REAL response.
       applyFetchedRealData({
         productId: p.id,
-        asin: data.asin || p.asin || null,
+        asin: p.asin || data.asin || null,
         product: (data.product as EnrichedProduct) || null,
         verified: data.verified || null,
         provider: data.provider || null,
@@ -779,6 +781,12 @@ export default function App() {
             ).toLocaleString()}${v.sellerName ? ` · Seller: ${v.sellerName}` : ''}${v.isFba ? ' · FBA' : ''}`
           : data.note || 'BSR not listed on Amazon for this item — nothing was invented.'
       );
+      return {
+        ok: true,
+        product: (data.product as EnrichedProduct) || null,
+        verified: data.verified || null,
+        note: data.note || null,
+      };
     } catch (err) {
       const aborted = err instanceof DOMException && err.name === 'AbortError';
       const msg = aborted
@@ -786,6 +794,7 @@ export default function App() {
         : 'Network error while fetching real Amazon data — nothing was invented.';
       setAsinFetchErrors((m) => ({ ...m, [p.id]: msg }));
       showToast(msg);
+      return { ok: false, errorMessage: msg };
     } finally {
       clearTimeout(timer);
       setAsinFetchingIds((ids) => ids.filter((id) => id !== p.id));
@@ -1602,6 +1611,9 @@ export default function App() {
                     onSave={handleSaveProduct}
                     onToggleCompare={handleToggleCompare}
                     onCalculateProfit={handleInspectProduct}
+                    onFetchAsinData={handleFetchAsinData}
+                    asinFetchingIds={asinFetchingIds}
+                    asinFetchErrors={asinFetchErrors}
                     onUpgrade={() => openUpgradeModal()}
                     onRedeem={() => setVipModalOpen(true)}
                   />
@@ -2368,6 +2380,7 @@ export default function App() {
                       setAllCatalog((items) => items.map((it) => (it.id === updated.id ? { ...it, ...updated, id: it.id } : it)));
                     }}
                     onRealDataFetched={applyFetchedRealData}
+                    onFetchRealBsr={handleFetchAsinData}
                   />
                 </ErrorBoundary>
               )}

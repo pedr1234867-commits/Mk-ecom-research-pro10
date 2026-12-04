@@ -277,3 +277,35 @@ test('GLOBAL SYNC: a Calculator fetch also updates the outer cards (single share
   assert.ok(/productId: draft\.id/.test(analyzer), 'AnalyzerView must send the catalogue id');
   assert.ok(/onRealDataFetched=\{applyFetchedRealData\}/.test(app), 'App must pass the sync fn to AnalyzerView');
 });
+
+test('EVERY ProductGridCard render site passes onFetchAsinData (the Dashboard bug that made the button dead)', () => {
+  const files = ['../src/App.tsx', '../src/components/DashboardView.tsx', '../src/components/BlackBoxFinderView.tsx'];
+  let sites = 0;
+  for (const f of files) {
+    let src = '';
+    try {
+      src = readFileSync(new URL(f, import.meta.url), 'utf8');
+    } catch {
+      continue;
+    }
+    // every <ProductGridCard ... /> block must include the fetch wiring
+    const blocks = src.match(/<ProductGridCard[\s\S]*?\/>/g) || [];
+    for (const block of blocks) {
+      sites++;
+      assert.ok(
+        /onFetchAsinData=\{/.test(block),
+        `${f}: a <ProductGridCard/> is rendered without onFetchAsinData — the button would do nothing`
+      );
+      assert.ok(/asinFetching=/.test(block), `${f}: a <ProductGridCard/> is missing asinFetching (no spinner)`);
+    }
+  }
+  assert.ok(sites >= 2, 'expected at least the App grid and the Dashboard trending grid');
+});
+
+test('CALCULATOR uses the exact same handler as the outer cards (no duplicated fetch logic)', () => {
+  const app = readFileSync(new URL('../src/App.tsx', import.meta.url), 'utf8');
+  const analyzer = readFileSync(new URL('../src/components/AnalyzerView.tsx', import.meta.url), 'utf8');
+  assert.ok(/onFetchRealBsr=\{handleFetchAsinData\}/.test(app), 'Calculator must receive the shared handler');
+  assert.ok(/if \(onFetchRealBsr\) \{/.test(analyzer), 'Calculator must prefer the shared handler');
+  assert.ok(/relative z-30/.test(readFileSync(new URL('../src/components/ProductGridCard.tsx', import.meta.url), 'utf8')), 'card triggers must be z-30');
+});
