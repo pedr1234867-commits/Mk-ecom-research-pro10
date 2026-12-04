@@ -419,21 +419,22 @@ test('FRESH WEEKLY DROP: deterministic weekly slice + real <7-day pulls, never r
 test('FREE SAVED CAP: 6th save opens the Pro upgrade modal; Pro/Owner/VIP are unlimited', () => {
   const app = readFileSync(new URL('../src/App.tsx', import.meta.url), 'utf8');
   const save = app.slice(app.indexOf('const handleSaveProduct = async'), app.indexOf('const handleDeleteSaved = async'));
-  assert.ok(/freeSavedLimit/.test(save), 'the cap must come from the server setting');
-  assert.ok(/savedItems\.length >= FREE_SAVED_LIMIT/.test(save), 'the cap must block the next save');
+  assert.ok(/ent\?\.saved/.test(save), 'the cap must come from the server-resolved tier');
+  assert.ok(/savedItems\.length >= SAVED_LIMIT/.test(save), 'the cap must block the next save');
   assert.ok(/openUpgradeModal\(/.test(save), 'a blocked save must open the upgrade modal');
+  assert.ok(/\$39\/mo|Pro Plus/.test(save), 'the prompt must point at the plan that lifts the cap');
   assert.ok(!/isPro \|\|/.test(save.split('openUpgradeModal')[0].split('if (')[1] || ''), 'owner/VIP must be exempt via isPro');
 
   const server = readFileSync(new URL('../server/index.js', import.meta.url), 'utf8');
-  assert.ok(/status\(402\)/.test(server) && /freeSavedLimit|FREE_SAVED_LIMIT/.test(server), 'the server must backstop the cap');
+  assert.ok(/status\(402\)/.test(server) && /ent\.saved/.test(server), 'the server must backstop the cap by tier');
   assert.ok(/x-saved-implicit/.test(server) && /x-saved-implicit/.test(app), 'comparison adds must bypass the cap so that feature keeps working');
 });
 
 test('CSV EXPORT is Pro/Owner only and opens the $19/mo upgrade modal for free users', () => {
   const saved = readFileSync(new URL('../src/components/SavedView.tsx', import.meta.url), 'utf8');
   const csv = saved.slice(saved.indexOf('const handleExportCsv'), saved.indexOf('const handleExportExcel'));
-  assert.ok(/if \(!isPro\)/.test(csv), 'CSV must be gated on isPro (Pro + Owner + VIP)');
-  assert.ok(/onRequirePro\(/.test(csv) && /19\/mo/.test(csv), 'a blocked export must ask for the $19/mo upgrade');
+  assert.ok(/if \(!exportAllowed\)/.test(csv), 'CSV must be gated on the export capability (Owner + Pro Plus)');
+  assert.ok(/onRequirePro\(/.test(csv) && /Pro Plus/.test(csv), 'a blocked export must ask for the Pro Plus upgrade');
   assert.ok(!/exportProductsToCsv\(filtered\)\s*;[\s\S]{0,60}catch/.test(csv.split('return;')[0] || ''), 'nothing may be generated before the gate');
 });
 

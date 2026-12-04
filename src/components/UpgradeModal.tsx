@@ -18,9 +18,11 @@ interface Props {
   open: boolean;
   reason?: string | null;
   user: AuthUser | null;
-  effectivePlan: 'free' | 'pro';
+  effectivePlan: 'free' | 'pro' | 'pro_plus' | 'friend' | 'owner';
   isAdminUnlocked: boolean;
   meta: MetaResponse | null;
+  /** Current tier, used to show which plan is active. */
+  tier?: 'free' | 'pro' | 'pro_plus' | 'friend' | 'owner';
   onClose: () => void;
   onOpenAuth: (mode: 'login' | 'signup') => void;
   onPlanUpdated: () => Promise<void>;
@@ -35,6 +37,7 @@ export const UpgradeModal: React.FC<Props> = ({
   effectivePlan,
   isAdminUnlocked,
   meta,
+  tier,
   onClose,
   onOpenAuth,
   onPlanUpdated,
@@ -77,6 +80,29 @@ export const UpgradeModal: React.FC<Props> = ({
     }
     setCheckoutNotice(
       'Lemon Squeezy Checkout is wired and ready! Site Owner: Paste your Lemon Squeezy $19/mo Buy Link + Webhook Secret in Settings → Owner Admin Console to activate live credit card & PayPal billing.'
+    );
+  };
+
+  const saasPlusUrl = (saas as any)?.lemonSqueezyProPlusCheckoutUrl || '';
+  const handleCheckoutPlus = () => {
+    setCheckoutNotice(null);
+    if (!user) {
+      onClose();
+      onOpenAuth('signup');
+      return;
+    }
+    const url = saasPlusUrl || checkoutUrl;
+    if (url) {
+      const sep = url.includes('?') ? '&' : '?';
+      window.open(
+        `${url}${sep}checkout[email]=${encodeURIComponent(user.email)}&checkout[custom][email]=${encodeURIComponent(user.email)}&checkout[custom][plan]=pro_plus`,
+        '_blank',
+        'noopener,noreferrer',
+      );
+      return;
+    }
+    setCheckoutNotice(
+      'Pro Plus ($39/mo) checkout is ready — add your Lemon Squeezy $39/mo Buy Link in Settings → Owner Admin Console (Pro Plus Checkout URL) to activate live billing. Owner & Friend VIP codes already unlock Pro Plus features for free.',
     );
   };
 
@@ -172,166 +198,140 @@ export const UpgradeModal: React.FC<Props> = ({
           )}
 
 
-          {/* Side-by-Side Comparison Cards */}
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-            {/* FREE PLAN CARD */}
-            <div className="rounded-2xl border border-slate-800 bg-slate-950/70 p-5 flex flex-col justify-between gap-5">
-              <div className="space-y-4">
+          {/* ==================== 3-TIER PRICING: FREE / PRO $19 / PRO PLUS $39 ==================== */}
+          <div className="grid grid-cols-1 lg:grid-cols-3 gap-4 items-stretch">
+            {/* ---------- FREE ---------- */}
+            <div className="rounded-2xl border border-slate-800 bg-slate-950/70 p-4 flex flex-col justify-between gap-4">
+              <div className="space-y-3">
                 <div>
                   <div className="flex items-center justify-between">
-                    <span className="text-xs font-extrabold uppercase tracking-wider text-slate-400">
-                      Free Starter
-                    </span>
-                    {effectivePlan === 'free' && (
-                      <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-slate-800 text-slate-300">
-                        Current Plan
-                      </span>
+                    <span className="text-[11px] font-extrabold uppercase tracking-wider text-slate-400">Free Starter</span>
+                    {tier === 'free' && (
+                      <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-slate-800 text-slate-300">Current</span>
                     )}
                   </div>
                   <div className="flex items-baseline gap-1 mt-2">
-                    <span className="text-3xl font-extrabold text-white">$0</span>
-                    <span className="text-xs text-slate-400">/ month forever</span>
+                    <span className="text-2xl font-extrabold text-white">$0</span>
+                    <span className="text-[11px] text-slate-400">/ month forever</span>
                   </div>
-                  <p className="text-xs text-slate-400 mt-1">
-                    Explore verified cached products &amp; profit calculators with zero credit card.
-                  </p>
+                  <p className="text-[11px] text-slate-400 mt-1">Browse the curated catalog with zero credit card.</p>
                 </div>
-
-                <ul className="space-y-2.5 text-xs text-slate-300">
-                  <li className="flex items-start gap-2">
-                    <Check className="w-4 h-4 text-emerald-400 shrink-0 mt-0.5" />
-                    <span>Browse &amp; search cached database (Top 15 products per category)</span>
-                  </li>
-                  <li className="flex items-start gap-2">
-                    <Check className="w-4 h-4 text-emerald-400 shrink-0 mt-0.5" />
-                    <span>Shopify Live Stores &amp; Trending Stores Tracker</span>
-                  </li>
-                  <li className="flex items-start gap-2">
-                    <Check className="w-4 h-4 text-emerald-400 shrink-0 mt-0.5" />
-                    <span>Winning Score (1–100), Saturation Bar &amp; Brand Gating Badges</span>
-                  </li>
-                  <li className="flex items-start gap-2">
-                    <Check className="w-4 h-4 text-emerald-400 shrink-0 mt-0.5" />
-                    <span>Amazon FBA &amp; Shopify Net Profit Calculator + Account Watchlist</span>
-                  </li>
-                  <li className="flex items-start gap-2 text-slate-500">
-                    <Lock className="w-4 h-4 text-slate-600 shrink-0 mt-0.5" />
-                    <span>Live Product Fetching (ScraperAPI) — Pro Only</span>
-                  </li>
-                  <li className="flex items-start gap-2 text-slate-500">
-                    <Lock className="w-4 h-4 text-slate-600 shrink-0 mt-0.5" />
-                    <span>Advanced Product Finder &amp; CSV/Excel Export — Pro Only</span>
-                  </li>
+                <ul className="space-y-2 text-[11.5px] text-slate-300">
+                  <li className="flex items-start gap-2"><Check className="w-3.5 h-3.5 text-emerald-400 shrink-0 mt-0.5" /><span><strong className="text-white">First 5 products</strong> + Winning Score &amp; Saturation badges</span></li>
+                  <li className="flex items-start gap-2"><Check className="w-3.5 h-3.5 text-emerald-400 shrink-0 mt-0.5" /><span><strong className="text-white">3 free live searches</strong> after sign-up</span></li>
+                  <li className="flex items-start gap-2"><Check className="w-3.5 h-3.5 text-emerald-400 shrink-0 mt-0.5" /><span>5 saved items · 2-item compare</span></li>
+                  <li className="flex items-start gap-2 text-slate-500"><Lock className="w-3.5 h-3.5 text-slate-600 shrink-0 mt-0.5" /><span>No full catalog · no CSV export</span></li>
                 </ul>
               </div>
-
               <button
                 type="button"
                 onClick={onClose}
-                className="w-full py-2.5 rounded-xl bg-slate-900 hover:bg-slate-800 border border-slate-700 text-xs font-bold text-slate-200 transition-colors"
+                className="w-full py-2 rounded-xl bg-slate-900 hover:bg-slate-800 border border-slate-700 text-[11.5px] font-bold text-slate-200 transition-colors"
               >
                 Continue on Free Plan
               </button>
             </div>
 
-            {/* PRO PLAN CARD ($19/mo) */}
-            <div className="relative rounded-2xl border-2 border-emerald-500/70 bg-gradient-to-b from-emerald-950/30 via-slate-950/90 to-slate-950 p-5 flex flex-col justify-between gap-5 shadow-xl shadow-emerald-500/10">
-              <span className="absolute -top-3 right-4 inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-gradient-to-r from-amber-400 to-orange-500 text-slate-950 text-[10px] font-extrabold uppercase tracking-wider shadow">
-                <Sparkles className="w-3 h-3" /> Most Popular
-              </span>
-
-              <div className="space-y-4">
+            {/* ---------- PRO $19 ---------- */}
+            <div className="rounded-2xl border border-emerald-500/40 bg-gradient-to-b from-slate-950 via-slate-950 to-slate-900 p-4 flex flex-col justify-between gap-4">
+              <div className="space-y-3">
                 <div>
                   <div className="flex items-center justify-between">
-                    <span className="text-xs font-extrabold uppercase tracking-wider text-emerald-300 flex items-center gap-1.5">
-                      <Crown className="w-3.5 h-3.5 text-amber-400" />
-                      Pro Seller
+                    <span className="text-[11px] font-extrabold uppercase tracking-wider text-emerald-300 flex items-center gap-1.5">
+                      <Crown className="w-3.5 h-3.5 text-emerald-400" /> Pro · Starter
                     </span>
-                    {effectivePlan === 'pro' && (
-                      <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-emerald-500/20 text-emerald-300 border border-emerald-500/40">
-                        ● Active
-                      </span>
+                    {tier === 'pro' && (
+                      <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-emerald-500/20 text-emerald-300 border border-emerald-500/40">● Active</span>
                     )}
                   </div>
                   <div className="flex items-baseline gap-1 mt-2">
-                    <span className="text-3xl font-extrabold text-white">$19</span>
-                    <span className="text-xs text-slate-400">/ month · cancel anytime</span>
+                    <span className="text-2xl font-extrabold text-white">$19</span>
+                    <span className="text-[11px] text-slate-400">/ month · cancel anytime</span>
                   </div>
-                  <p className="text-xs text-slate-300 mt-1">
-                    Full Mk EcomResearch Pro-grade Amazon FBA &amp; Shopify intelligence without limits.
-                  </p>
-                  <div className="mt-2 inline-flex items-center gap-1.5 rounded-lg border border-emerald-500/35 bg-emerald-500/10 px-2.5 py-1.5 text-[10.5px] font-bold text-emerald-300">
-                    <ShieldCheck className="w-3.5 h-3.5" />
-                    7-Day Money-Back Guarantee — cancel anytime
-                  </div>
+                  <p className="text-[11px] text-slate-300 mt-1">Everything you need to research by hand, with the full database.</p>
                 </div>
-
-                <ul className="space-y-2.5 text-xs text-slate-200">
-                  <li className="flex items-start gap-2">
-                    <Zap className="w-4 h-4 text-amber-400 shrink-0 mt-0.5" />
-                    <span>
-                      <strong className="text-white">Unlimited Live Product Fetching</strong> (Real-time Amazon ASINs &amp; Keyword Pulls via ScraperAPI)
-                    </span>
-                  </li>
-                  <li className="flex items-start gap-2">
-                    <Check className="w-4 h-4 text-emerald-400 shrink-0 mt-0.5" />
-                    <span>
-                      <strong className="text-white">Full Database Access</strong> (All 330+ Amazon &amp; Shopify products, no 15/category limit)
-                    </span>
-                  </li>
-                  <li className="flex items-start gap-2">
-                    <Check className="w-4 h-4 text-emerald-400 shrink-0 mt-0.5" />
-                    <span>
-                      <strong className="text-white">Black Box Finder Unlocked</strong> (Price, Score, Max Reviews &amp; Min Revenue filters)
-                    </span>
-                  </li>
-                  <li className="flex items-start gap-2">
-                    <Check className="w-4 h-4 text-emerald-400 shrink-0 mt-0.5" />
-                    <span>
-                      <strong className="text-white">1-Click CSV &amp; Excel Export</strong> for Saved Watchlists &amp; Client Reports
-                    </span>
-                  </li>
-                  <li className="flex items-start gap-2">
-                    <Check className="w-4 h-4 text-emerald-400 shrink-0 mt-0.5" />
-                    <span>Xray Data Table View + Supplier Price Estimator + Multi-Currency FX</span>
-                  </li>
+                <ul className="space-y-2 text-[11.5px] text-slate-200">
+                  <li className="flex items-start gap-2"><Check className="w-3.5 h-3.5 text-emerald-400 shrink-0 mt-0.5" /><span><strong className="text-white">All 350+</strong> Amazon &amp; Shopify products unlocked</span></li>
+                  <li className="flex items-start gap-2"><Check className="w-3.5 h-3.5 text-emerald-400 shrink-0 mt-0.5" /><span><strong className="text-white">Manual Profit Calculator</strong> — you enter supplier cost &amp; weight</span></li>
+                  <li className="flex items-start gap-2"><Check className="w-3.5 h-3.5 text-emerald-400 shrink-0 mt-0.5" /><span><strong className="text-white">30 live keyword searches</strong>/month</span></li>
+                  <li className="flex items-start gap-2"><Check className="w-3.5 h-3.5 text-emerald-400 shrink-0 mt-0.5" /><span>Up to <strong className="text-white">50 saved items</strong> · <strong className="text-white">3-item compare</strong></span></li>
+                  <li className="flex items-start gap-2 text-slate-500"><Lock className="w-3.5 h-3.5 text-slate-600 shrink-0 mt-0.5" /><span>Automatic estimates &amp; monthly projections — Pro Plus only</span></li>
+                  <li className="flex items-start gap-2 text-slate-500"><Lock className="w-3.5 h-3.5 text-slate-600 shrink-0 mt-0.5" /><span>CSV / Excel export — Pro Plus only</span></li>
                 </ul>
               </div>
+              <button
+                type="button"
+                onClick={handleCheckout}
+                className="w-full flex items-center justify-center gap-2 py-2 rounded-xl bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-500/50 text-emerald-200 text-[11.5px] font-extrabold transition-colors"
+              >
+                <Crown className="w-3.5 h-3.5" />
+                {!user ? 'Sign Up — Pro $19/mo' : tier === 'pro' ? 'Manage Pro Billing' : 'Upgrade to Pro — $19/mo'}
+                {checkoutUrl && <ExternalLink className="w-3 h-3" />}
+              </button>
+            </div>
 
+            {/* ---------- PRO PLUS $39 (MOST POPULAR) ---------- */}
+            <div className="relative rounded-2xl border-2 border-amber-400/70 bg-gradient-to-b from-amber-950/25 via-slate-950 to-slate-950 p-4 flex flex-col justify-between gap-4 shadow-xl shadow-amber-500/10">
+              <span className="absolute -top-3 right-4 inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-gradient-to-r from-amber-400 to-orange-500 text-slate-950 text-[10px] font-extrabold uppercase tracking-wider shadow">
+                <Sparkles className="w-3 h-3" /> Most Popular
+              </span>
+              <div className="space-y-3">
+                <div>
+                  <div className="flex items-center justify-between">
+                    <span className="text-[11px] font-extrabold uppercase tracking-wider text-amber-300 flex items-center gap-1.5">
+                      <Zap className="w-3.5 h-3.5 text-amber-400" /> Pro Plus
+                    </span>
+                    {(tier === 'pro_plus' || tier === 'friend' || tier === 'owner') && (
+                      <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-amber-500/20 text-amber-300 border border-amber-500/40">● Active</span>
+                    )}
+                  </div>
+                  <div className="flex items-baseline gap-1 mt-2">
+                    <span className="text-2xl font-extrabold text-white">$39</span>
+                    <span className="text-[11px] text-slate-400">/ month · cancel anytime</span>
+                  </div>
+                  <p className="text-[11px] text-slate-300 mt-1">Everything automatic — profit, projections, exports and unlimited search.</p>
+                  <div className="mt-2 inline-flex items-center gap-1.5 rounded-lg border border-emerald-500/35 bg-emerald-500/10 px-2 py-1 text-[10px] font-bold text-emerald-300">
+                    <ShieldCheck className="w-3 h-3" /> 7-Day Money-Back Guarantee
+                  </div>
+                </div>
+                <ul className="space-y-2 text-[11.5px] text-slate-200">
+                  <li className="flex items-start gap-2"><Zap className="w-3.5 h-3.5 text-amber-400 shrink-0 mt-0.5" /><span><strong className="text-white">100% Automatic Profit</strong> — smart supplier cost (25%), weight (0.45 lb) &amp; FBA fees pre-filled, manual overrides anytime</span></li>
+                  <li className="flex items-start gap-2"><Check className="w-3.5 h-3.5 text-emerald-400 shrink-0 mt-0.5" /><span><strong className="text-white">Est. Monthly Net Profit</strong> projection card (net profit × monthly sales)</span></li>
+                  <li className="flex items-start gap-2"><Check className="w-3.5 h-3.5 text-emerald-400 shrink-0 mt-0.5" /><span><strong className="text-white">Unlimited live searches</strong> + 1-click real BSR fetch</span></li>
+                  <li className="flex items-start gap-2"><Check className="w-3.5 h-3.5 text-emerald-400 shrink-0 mt-0.5" /><span><strong className="text-white">1-Click CSV / Excel export</strong> unlocked</span></li>
+                  <li className="flex items-start gap-2"><Check className="w-3.5 h-3.5 text-emerald-400 shrink-0 mt-0.5" /><span><strong className="text-white">Unlimited saved</strong> · <strong className="text-white">4-item compare</strong></span></li>
+                  <li className="flex items-start gap-2"><Check className="w-3.5 h-3.5 text-emerald-400 shrink-0 mt-0.5" /><span>Advanced Black Box &amp; Saturation checker + 🔥 Fresh Weekly VIP Drops</span></li>
+                </ul>
+              </div>
               <div className="space-y-2">
                 <button
                   type="button"
-                  onClick={handleCheckout}
-                  className="w-full flex items-center justify-center gap-2 py-2.5 rounded-xl bg-gradient-to-r from-emerald-500 to-sky-500 hover:from-emerald-400 hover:to-sky-400 text-slate-950 text-xs sm:text-sm font-extrabold shadow-lg shadow-emerald-500/20 transition-all"
+                  onClick={handleCheckoutPlus}
+                  className="w-full flex items-center justify-center gap-2 py-2.5 rounded-xl bg-gradient-to-r from-amber-400 to-orange-500 hover:from-amber-300 hover:to-orange-400 text-slate-950 text-xs font-extrabold shadow-lg shadow-amber-500/20 transition-all"
                 >
-                  <Crown className="w-4 h-4" />
-                  {!user
-                    ? 'Sign Up & Upgrade to Pro ($19/mo)'
-                    : effectivePlan === 'pro'
-                    ? 'Manage Pro Billing (Lemon Squeezy)'
-                    : 'Upgrade to Pro — $19/mo'}
-                  {checkoutUrl && <ExternalLink className="w-3.5 h-3.5" />}
+                  <Zap className="w-4 h-4" />
+                  {!user ? 'Sign Up — Pro Plus $39/mo' : tier === 'pro_plus' ? 'Manage Pro Plus Billing' : 'Upgrade to Pro Plus — $39/mo'}
+                  {saasPlusUrl && <ExternalLink className="w-3.5 h-3.5" />}
                 </button>
-
                 <div className="flex items-center justify-center gap-1.5 text-[10px] text-slate-400">
-                  <ShieldCheck className="w-3.5 h-3.5 text-emerald-400" />
-                  <span>Secure checkout powered by Lemon Squeezy · Instant webhook activation</span>
+                  <ShieldCheck className="w-3 h-3.5 text-emerald-400" />
+                  <span>Lemon Squeezy · instant webhook activation</span>
                 </div>
-
-                {isAdminUnlocked && user && (
-                  <button
-                    type="button"
-                    disabled={togglingDemo}
-                    onClick={handleAdminTestTogglePro}
-                    className="w-full py-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 border border-amber-500/40 text-[11px] font-bold text-amber-300 flex items-center justify-center gap-1.5"
-                  >
-                    {togglingDemo && <Loader2 className="w-3 h-3 animate-spin" />}
-                    Owner Test: Switch {user.email} to {user.plan === 'pro' ? 'Free Plan' : 'Pro Plan'}
-                  </button>
-                )}
               </div>
             </div>
           </div>
+
+          {isAdminUnlocked && user && (
+            <button
+              type="button"
+              disabled={togglingDemo}
+              onClick={handleAdminTestTogglePro}
+              className="w-full py-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 border border-amber-500/40 text-[11px] font-bold text-amber-300 flex items-center justify-center gap-1.5"
+            >
+              {togglingDemo && <Loader2 className="w-3 h-3 animate-spin" />}
+              Owner Test: Switch {user.email} to {user.plan === 'pro' ? 'Free Plan' : 'Pro Plan'}
+            </button>
+          )}
 
           {checkoutNotice && (
             <div className="rounded-xl bg-sky-500/10 border border-sky-500/35 p-3 text-xs text-sky-200 leading-relaxed">

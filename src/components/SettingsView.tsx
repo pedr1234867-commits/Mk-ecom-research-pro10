@@ -130,6 +130,8 @@ export const SettingsView: React.FC<Props> = ({
   const [inviteLabel, setInviteLabel] = useState('');
   const [inviteDays, setInviteDays] = useState(30);
   const [inviteMaxUses, setInviteMaxUses] = useState(1);
+  /** Which plan the invite code grants: FRIEND (free product+calc), PRO ($19), PRO PLUS ($39). */
+  const [invitePlan, setInvitePlan] = useState<'friend' | 'pro' | 'pro_plus'>('friend');
   const [inviteCodes, setInviteCodes] = useState<
     Array<{ code: string; label: string; days: number; maxUses: number; uses: number; revoked: boolean; createdAt: number; expiresAt: number; status: string }>
   >([]);
@@ -173,11 +175,13 @@ export const SettingsView: React.FC<Props> = ({
         method: 'POST',
         headers: adminHeaders(),
         credentials: 'same-origin',
-        body: JSON.stringify({ label: inviteLabel, days: inviteDays, maxUses: inviteMaxUses }),
+        body: JSON.stringify({ label: inviteLabel, days: inviteDays, maxUses: inviteMaxUses, plan: invitePlan }),
       });
       const d = await res.json().catch(() => ({}) as any);
       if (res.ok && d.code?.code) {
-        setInviteMsg(`Created ${d.code.code} — copy it and send to your friend.`);
+        setInviteMsg(
+          `Created ${d.code.code} (${d.code.plan === 'pro_plus' ? 'Pro Plus $39' : d.code.plan === 'pro' ? 'Pro $19' : 'Friend VIP'}) — copy it and send it over.`,
+        );
         setInviteLabel('');
         await loadInviteCodes();
       } else {
@@ -1401,6 +1405,38 @@ export const SettingsView: React.FC<Props> = ({
             </button>
           </div>
 
+          {/* Plan the code grants */}
+          <div className="text-xs">
+            <label className="block text-[10px] font-semibold text-slate-400 mb-1">Invite type (what the code unlocks)</label>
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+              {([
+                { key: 'friend', title: 'FRIEND', sub: 'Free products + calculator · no settings, no CSV', tone: 'emerald' },
+                { key: 'pro', title: 'PRO · $19', sub: 'All 350+ products · manual calculator · 30 searches', tone: 'sky' },
+                { key: 'pro_plus', title: 'PRO PLUS · $39', sub: 'Automatic profit · CSV · unlimited everything', tone: 'amber' },
+              ] as const).map((opt) => {
+                const active = invitePlan === opt.key;
+                const tone =
+                  opt.tone === 'amber'
+                    ? active ? 'border-amber-400/70 bg-amber-500/12 text-amber-200' : 'border-slate-800 bg-slate-950/60 text-slate-300'
+                    : opt.tone === 'sky'
+                    ? active ? 'border-sky-400/70 bg-sky-500/12 text-sky-200' : 'border-slate-800 bg-slate-950/60 text-slate-300'
+                    : active ? 'border-emerald-400/70 bg-emerald-500/12 text-emerald-200' : 'border-slate-800 bg-slate-950/60 text-slate-300';
+                return (
+                  <button
+                    key={opt.key}
+                    type="button"
+                    onClick={() => setInvitePlan(opt.key)}
+                    aria-pressed={active}
+                    className={`text-left rounded-xl border px-3 py-2 transition-colors ${tone} ${active ? 'ring-1 ring-inset ring-white/10' : 'hover:border-slate-700'}`}
+                  >
+                    <div className="text-[11px] font-extrabold tracking-wide">{opt.title}</div>
+                    <div className="text-[10px] text-slate-400 leading-tight mt-0.5">{opt.sub}</div>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
           {/* generator */}
           <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-xs">
             <div className="col-span-2">
@@ -1444,7 +1480,7 @@ export const SettingsView: React.FC<Props> = ({
             className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-emerald-500 hover:bg-emerald-400 disabled:opacity-50 text-slate-950 text-xs font-extrabold transition-colors"
           >
             {inviteBusy ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Plus className="w-3.5 h-3.5" />}
-            {inviteBusy ? 'Generating…' : 'Generate VIP Invite Code'}
+            {inviteBusy ? 'Generating…' : `Generate ${invitePlan === 'pro_plus' ? 'PRO PLUS ($39)' : invitePlan === 'pro' ? 'PRO ($19)' : 'FRIEND'} Code`}
           </button>
 
           {inviteMsg && (

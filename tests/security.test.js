@@ -82,7 +82,11 @@ test('SECURITY 4: VIP unlock (server-verified password) reveals the full catalog
 
     const me = await fetch(`${base}/api/auth/me`, { headers: { 'x-client-id': cid } }).then((r) => r.json());
     assert.equal(me.isAdmin, true);
-    assert.equal(me.effectivePlan, 'pro');
+    // Tier 1 = Master Owner: the owner device resolves to the top tier ('owner'), never 'free'
+    assert.ok(['owner', 'pro_plus', 'pro'].includes(me.effectivePlan), `owner device must be privileged, got ${me.effectivePlan}`);
+    assert.equal(me.tier, 'owner');
+    assert.equal(me.entitlements.csv, true);
+    assert.equal(me.entitlements.settings, true);
 
     const full = await fetch(`${base}/api/catalog?platform=all&includeLive=false`, {
       headers: { 'x-client-id': cid },
@@ -160,4 +164,78 @@ test('SECURITY 6: Admin-only routes reject public visitors (Sync Categories Live
     assert.equal(JSON.stringify(meta).includes(process.env.OWNER_PASSWORD), false, 'password must never be in /api/meta');
     assert.equal(JSON.stringify(meta.settings).toLowerCase().includes('scraperapi_key'), false, 'raw key names must not be exposed');
   });
+});
+
+// ==================== 3-TIER ACCESS CONTROL ====================
+process.env.ALLOW_IP_OWNER_SESSIONS = 'false';
+
+import { ENTITLEMENTS } from '../server/index.js';
+
+test('TIERS: public visitor is Tier 3 (5 products, 3 live searches, no settings, no CSV)', () => {
+  const free = ENTITLEMENTS.free;
+  assert.equal(free.products, 5);
+  assert.equal(free.liveSearches, 3);
+  assert.equal(free.saved, 5);
+  assert.equal(free.compare, 2);
+  assert.equal(free.settings, false, 'public visitors must never reach Settings & APIs');
+  assert.equal(free.admin, false);
+  assert.equal(free.csv, false);
+  assert.equal(free.autoProfit, false);
+});
+
+test('TIERS: Friend VIP gets products + calculator but NEVER settings, admin or CSV export', () => {
+  const friend = ENTITLEMENTS.friend;
+  assert.equal(friend.products, -1, 'full product access');
+  assert.equal(friend.autoProfit, true, 'full calculator access');
+  assert.equal(friend.settings, false, 'Friend VIP must not see Settings & APIs');
+  assert.equal(friend.admin, false, 'Friend VIP must not reach the Owner console');
+  assert.equal(friend.csv, false, 'Friend VIP must not bulk-export');
+  assert.equal(friend.compare, 4);
+});
+
+test('TIERS: Pro ($19) is manual-only (30 searches, 50 saved, 3 compare, no CSV, no auto profit)', () => {
+  const pro = ENTITLEMENTS.pro;
+  assert.equal(pro.liveSearches, 30);
+  assert.equal(pro.saved, 50);
+  assert.equal(pro.compare, 3);
+  assert.equal(pro.csv, false);
+  assert.equal(pro.autoProfit, false, 'automatic profit stays a Pro Plus feature');
+  assert.equal(pro.products, -1);
+});
+
+test('TIERS: Pro Plus ($39) unlocks automatic profit, CSV, unlimited search & saved', () => {
+  const plus = ENTITLEMENTS.pro_plus;
+  assert.equal(plus.csv, true);
+  assert.equal(plus.autoProfit, true);
+  assert.equal(plus.liveSearches, -1);
+  assert.equal(plus.saved, -1);
+  assert.equal(plus.compare, 4);
+  // Owner is a strict superset of every tier
+  const owner = ENTITLEMENTS.owner;
+  for (const key of ['csv', 'settings', 'admin', 'autoProfit', 'blackbox']) {
+    assert.equal(owner[key], true, `owner must keep ${key}`);
+  }
+});
+
+test('TIERS: invite codes are plan-prefixed FRIEND- / PRO- / PROPLUS- and carry their tier', () => {
+  const server = fs.readFileSync(new URL('../server/index.js', import.meta.url), 'utf8');
+  assert.ok(/prefix: 'FRIEND'/.test(server), 'friend codes are FRIEND- prefixed');
+  assert.ok(/prefix: 'PRO'/.test(server), 'pro codes are PRO- prefixed');
+  assert.ok(/prefix: 'PROPLUS'/.test(server), 'pro plus codes are PROPLUS- prefixed');
+  assert.ok(/plan: entry\.plan \|\| 'friend'/.test(server), 'redeeming stores the code\'s tier on the pass');
+  const settings = fs.readFileSync(new URL('../src/components/SettingsView.tsx', import.meta.url), 'utf8');
+  assert.ok(/invitePlan/.test(settings), 'the owner console must expose the invite plan');
+  assert.ok(/opt\.key/.test(settings) && /setInvitePlan\(opt\.key\)/.test(settings), 'all three code types are selectable');
+  assert.ok(/plan: invitePlan/.test(settings), 'the chosen plan is sent with the request');
+});
+
+test('SEARCH: any keyword hits the live endpoint when cached matches are thin, and saves the pull', () => {
+  const app = fs.readFileSync(new URL('../src/App.tsx', import.meta.url), 'utf8');
+  assert.ok(/handleUniversalSearch/.test(app), 'the search bar must use the universal handler');
+  assert.ok(/'\/api\/search\/live'/.test(app), 'the client must call the live search endpoint');
+  assert.ok(/cachedMatches\.length >= 6/.test(app), 'cached matches short-circuit the live pull');
+  const server = fs.readFileSync(new URL('../server/index.js', import.meta.url), 'utf8');
+  assert.ok(/app\.post\('\/api\/search\/live'/.test(server), 'the endpoint must exist');
+  assert.ok(/const MIN_MATCHES = 6/.test(server), 'live pull triggers under 6 cached matches');
+  assert.ok(/saveProductOverride\(enriched\)/.test(server), 'fresh pulls are persisted to the database');
 });

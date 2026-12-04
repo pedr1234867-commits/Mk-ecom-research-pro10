@@ -170,6 +170,87 @@ function isProMember(req, user) {
   return false;
 }
 
+/**
+ * ==================== STRICT 3-TIER ACCESS CONTROL ====================
+ * Tier 1  owner     — Master Owner (OWNER_PASSWORD / admin PIN): literally everything.
+ * Tier 2  friend    — FRIEND-... VIP code: full product + calculator access, NO settings, NO
+ *                     admin console, NO CSV/Excel export (they can never see API keys or dump the DB).
+ * Tier 2b pro       — $19/mo: all products + MANUAL calculator, 30 live searches/month, 50 saved, 3 compare.
+ * Tier 2c pro_plus  — $39/mo: automatic profit + projections, unlimited searches, CSV export,
+ *                     unlimited saved, 4 compare, black box, fresh weekly VIP drops.
+ * Tier 3  free      — public visitor: 5 products, 3 live searches, 5 saved, 2 compare.
+ */
+export const ENTITLEMENTS = {
+  owner: {
+    tier: 'owner', label: 'Master Owner',
+    products: -1, liveSearches: -1, saved: -1, compare: 4,
+    csv: true, settings: true, admin: true, autoProfit: true, freshDrops: true, blackbox: true,
+  },
+  friend: {
+    tier: 'friend', label: 'Friend VIP',
+    products: -1, liveSearches: -1, saved: -1, compare: 4,
+    csv: false, settings: false, admin: false, autoProfit: true, freshDrops: true, blackbox: true,
+  },
+  pro_plus: {
+    tier: 'pro_plus', label: 'Pro Plus ($39/mo)',
+    products: -1, liveSearches: -1, saved: -1, compare: 4,
+    csv: true, settings: false, admin: false, autoProfit: true, freshDrops: true, blackbox: true,
+  },
+  pro: {
+    tier: 'pro', label: 'Pro ($19/mo)',
+    products: -1, liveSearches: 30, saved: 50, compare: 3,
+    csv: false, settings: false, admin: false, autoProfit: false, freshDrops: false, blackbox: false,
+  },
+  free: {
+    tier: 'free', label: 'Free Starter',
+    products: 5, liveSearches: 3, saved: 5, compare: 2,
+    csv: false, settings: false, admin: false, autoProfit: false, freshDrops: false, blackbox: false,
+  },
+};
+
+function resolveTier(req, user) {
+  if (isAdminRequest(req)) return 'owner';
+  const pass = getActiveVipPass(req);
+  if (pass) {
+    const p = String(pass.plan || 'friend').toLowerCase().replace(/[\s-]/g, '_');
+    if (p.includes('plus')) return 'pro_plus';
+    if (p === 'pro') return 'pro';
+    if (p === 'owner') return 'owner';
+    return 'friend';
+  }
+  const plan = String(user?.plan || 'free').toLowerCase().replace(/[\s-]/g, '_');
+  if (plan.includes('plus')) return 'pro_plus';
+  if (plan === 'owner') return 'owner';
+  if (plan === 'pro') return 'pro';
+  return 'free';
+}
+
+function entitlementsFor(req, user) {
+  const tier = resolveTier(req, user);
+  return { ...ENTITLEMENTS[tier], tier, plan: tier === 'free' ? 'free' : tier };
+}
+
+/** Monthly live-search counter (Pro = 30/month, Pro Plus/Owner/Friend = unlimited). */
+function monthlySearchKey(req) {
+  const d = new Date();
+  return `${getClientIdentity(req)}:${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, '0')}`;
+}
+function getMonthlySearchUsage(req) {
+  const store = readStore();
+  return Number(store.searchUsage?.[monthlySearchKey(req)] || 0);
+}
+function bumpMonthlySearchUsage(req) {
+  const store = readStore();
+  store.searchUsage = store.searchUsage || {};
+  const key = monthlySearchKey(req);
+  store.searchUsage[key] = Number(store.searchUsage[key] || 0) + 1;
+  // keep the map bounded
+  const keys = Object.keys(store.searchUsage);
+  if (keys.length > 500) keys.slice(0, keys.length - 500).forEach((k) => delete store.searchUsage[k]);
+  writeStore(store);
+  return store.searchUsage[key];
+}
+
 function getClientIdentity(req) {
   const cid = String(req.headers['x-client-id'] || '').trim();
   if (cid) return cid.slice(0, 64);
@@ -254,7 +335,8 @@ export function hiresImageUrl(url) {
   }
 }
 
-export function enrichProduct(product, settings = {}) {
+export function enrichProduct(product, settings = {}, options = {}) {
+  const autoProfit = options.autoProfit !== false; // Pro Plus / Friend / Owner only (see tiers)
   const merged = {
     platform: settings.defaultPlatform || 'amazon',
     shippingMode: settings.defaultShippingMode || 'sea_ddp',
@@ -283,7 +365,7 @@ export function enrichProduct(product, settings = {}) {
   };
   const priceForDefaults = rawValue(merged.sellingPrice);
   const financialInputs = { ...merged };
-  if (rawValue(merged.supplierCost) === null && priceForDefaults !== null) {
+  if (autoProfit && rawValue(merged.supplierCost) === null && priceForDefaults !== null) {
     const est = Math.round(priceForDefaults * 0.25 * 100) / 100;
     financialInputs.supplierCost = {
       value: est > 0 ? est : 0.01,
@@ -292,7 +374,7 @@ export function enrichProduct(product, settings = {}) {
       smartDefault: true,
     };
   }
-  if (rawValue(merged.weightLb) === null) {
+  if (autoProfit && rawValue(merged.weightLb) === null) {
     financialInputs.weightLb = {
       value: 0.45,
       status: 'estimated',
@@ -575,11 +657,34 @@ export function createApp() {
   app.get('/api/auth/me', (req, res) => {
     const user = getAuthUser(req);
     const isAdmin = isAdminRequest(req);
+    const ent = entitlementsFor(req, user);
     res.json({
       authenticated: Boolean(user),
-      user: sanitizeUser(user),
-      effectivePlan: isProMember(req, user) ? 'pro' : 'free',
+      user: sanitizeUser(user) && {
+        ...sanitizeUser(user),
+        plan: ent.tier === 'free' ? 'free' : ent.tier === 'owner' ? user?.plan || 'owner' : ent.tier,
+      },
+      effectivePlan: ent.tier === 'free' ? 'free' : ent.tier,
+      tier: ent.tier,
+      entitlements: ent,
       isAdmin,
+      monthlyLiveSearches: getMonthlySearchUsage(req),
+    });
+  });
+
+  // Current visitor's tier + what they may use (guests included, no auth required)
+  app.get('/api/entitlements', (req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    const user = getAuthUser(req);
+    const ent = entitlementsFor(req, user);
+    res.json({
+      ...ent,
+      authenticated: Boolean(user),
+      monthlyLiveSearches: getMonthlySearchUsage(req),
+      liveSearchResetAt: (() => {
+        const d = new Date();
+        return new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth() + 1, 1)).toISOString();
+      })(),
     });
   });
 
@@ -701,16 +806,28 @@ export function createApp() {
     const store = readStore();
     store.inviteCodes = store.inviteCodes || [];
 
-    const label = String(req.body?.label || '').trim().slice(0, 60) || 'Friend / Trial';
+    const label = String(req.body?.label || '').trim().slice(0, 60) || PLAN_LABEL_FALLBACK;
     const days = Math.max(1, Math.min(365, Number(req.body?.days) || 30));
     const maxUses = Math.max(1, Math.min(50, Number(req.body?.maxUses) || 1));
 
-    let code = generateInviteCode();
+    const PLAN_LABEL_FALLBACK = 'Invite';
+    const PLAN_MAP = {
+      friend: { plan: 'friend', prefix: 'FRIEND', label: 'Friend VIP' },
+      pro: { plan: 'pro', prefix: 'PRO', label: 'Pro ($19/mo)' },
+      pro_plus: { plan: 'pro_plus', prefix: 'PROPLUS', label: 'Pro Plus ($39/mo)' },
+    };
+    const requested = String(req.body?.plan || 'friend').toLowerCase().replace(/[\s-]/g, '_');
+    const planInfo = PLAN_MAP[requested] || PLAN_MAP.friend;
+
+    let code = `${planInfo.prefix}-${randomInviteSegment(4)}-${randomInviteSegment(4)}`;
     let guard = 0;
-    while (store.inviteCodes.some((c) => c.code === code) && guard++ < 20) code = generateInviteCode();
+    while (store.inviteCodes.some((c) => c.code === code) && guard++ < 20) {
+      code = `${planInfo.prefix}-${randomInviteSegment(4)}-${randomInviteSegment(4)}`;
+    }
 
     const entry = {
       code,
+      plan: planInfo.plan,
       label,
       days,
       maxUses,
@@ -781,7 +898,7 @@ export function createApp() {
     store.vipPasses[cid] = {
       code: entry.code,
       label: entry.label || 'VIP Invite',
-      plan: 'pro',
+      plan: entry.plan || 'friend',
       createdAt: Date.now(),
       expiresAt,
       revoked: false,
@@ -796,7 +913,9 @@ export function createApp() {
     res.json({
       verified: true,
       vipMode: true,
-      plan: 'pro',
+      plan: entry.plan || 'friend',
+      tier: entry.plan || 'friend',
+      entitlements: ENTITLEMENTS[entry.plan || 'friend'],
       label: entry.label,
       code: entry.code,
       expiresAt,
@@ -1407,6 +1526,140 @@ export function createApp() {
     }
   });
 
+  // ==================== UNIVERSAL LIVE KEYWORD SEARCH ====================
+  // One call the search bar uses: always returns matching cached products, and when the cached
+  // matches are thin (< 6) it automatically runs a LIVE ScraperAPI Amazon search + a live Shopify
+  // store scan for that exact keyword, persists everything and returns the fresh products.
+  app.post('/api/search/live', async (req, res) => {
+    try {
+      const query = String(req.body?.query || '').trim().slice(0, 120);
+      if (!query) return res.status(400).json({ error: 'Type a keyword to search.' });
+      const store = readStore();
+      const authUser = getAuthUser(req);
+      const ent = entitlementsFor(req, authUser);
+      const byokScraperApiKey = String(req.headers['x-user-scraperapi-key'] || '').trim();
+      const MIN_MATCHES = 6;
+
+      const q = query.toLowerCase();
+      const tokens = q.split(/\s+/).filter(Boolean);
+      const matches = (p) => {
+        const hay = `${p.title || ''} ${p.brand || ''} ${p.category || ''} ${p.asin || ''} ${(p.tags || []).join(' ')} ${p.description || ''}`.toLowerCase();
+        return tokens.every((t) => hay.includes(t));
+      };
+
+      // cached matches = seed catalog + live store feed + this visitor's saved items + live overrides
+      const pool = new Map();
+      for (const p of SEED_PRODUCTS || []) pool.set(p.id, p);
+      for (const p of getAllProductOverrides() || []) if (p?.id) pool.set(p.id, p);
+      for (const p of getSavedProductsForUser(authUser?.id) || []) if (p?.id) pool.set(p.id, p);
+      const catalogItems = [...pool.values()].filter(matches);
+
+      const cached = catalogItems.map((p) => enrichProduct(p, store.settings, { autoProfit: ent.autoProfit }));
+
+      // Enough local results? Return instantly — no credits burned.
+      if (cached.length >= MIN_MATCHES) {
+        return res.json({
+          query, triggeredLive: false, cachedCount: cached.length, liveCount: 0,
+          items: cached.slice(0, 40), tier: ent.tier, note: 'Matched the cached database.',
+        });
+      }
+
+      // ---- live pull needs a signed-in account (public = 3 free searches after sign-up) ----
+      const unlimited = ent.liveSearches === -1;
+      const usedBefore = getMonthlySearchUsage(req);
+      if (!byokScraperApiKey && !unlimited) {
+        if (!authUser && ent.tier === 'free') {
+          return res.status(402).json({
+            requiresSignup: true,
+            cachedCount: cached.length,
+            items: cached,
+            error: 'Sign up free to get 3 live keyword searches, or upgrade to Pro Plus ($39/mo) for unlimited live search.',
+          });
+        }
+        if (ent.tier === 'pro' && usedBefore >= ent.liveSearches) {
+          return res.status(402).json({
+            requiresUpgrade: true,
+            cachedCount: cached.length,
+            items: cached,
+            used: usedBefore,
+            limit: ent.liveSearches,
+            error: `You have used all ${ent.liveSearches} live keyword searches this month. Upgrade to Pro Plus ($39/mo) for unlimited search.`,
+          });
+        }
+        if (ent.tier === 'free') {
+          const quota = getDailyQuotaStatus(getClientIdentity(req));
+          if (quota.exhausted) {
+            return res.status(402).json({
+              requiresUpgrade: true, cachedCount: cached.length, items: cached,
+              error: `You have used all ${quota.limit} free live searches for today. Upgrade to Pro Plus ($39/mo) for unlimited search.`,
+            });
+          }
+        }
+      }
+
+      const effectiveKeys = { ...store.settings.apiKeys, ...(byokScraperApiKey ? { byokScraperApiKey } : {}) };
+      const liveItems = [];
+
+      // 1) Amazon live keyword search
+      try {
+        const amazon = await searchLiveAmazonProducts(query, effectiveKeys, 1);
+        for (const p of amazon?.items || []) liveItems.push({ ...p, platform: 'amazon' });
+      } catch (err) {
+        console.log(`[search-live] amazon failed: ${String(err.message).slice(0, 120)}`);
+      }
+
+      // 2) Shopify live store scan — keyword-filtered from the tracked stores
+      try {
+        const feed = await getLiveShopifyFeed(false);
+        const shopify = (feed?.products || []).filter(matches).slice(0, 10);
+        for (const p of shopify) liveItems.push({ ...p, platform: 'shopify' });
+      } catch (err) {
+        console.log(`[search-live] shopify failed: ${String(err.message).slice(0, 120)}`);
+      }
+
+      // ---- persist the fresh pulls so the next search is instant (saved to the database) ----
+      const persisted = [];
+      const seen = new Set(cached.map((p) => p.id));
+      for (const raw of liveItems) {
+        try {
+          const enriched = enrichProduct({ ...raw, fetchedVia: 'Live keyword search' }, store.settings);
+          if (seen.has(enriched.id)) continue;
+          seen.add(enriched.id);
+          saveProductOverride(enriched);
+          if (enriched.asin) {
+            setCachedAsin(enriched.asin, { ...enriched, id: `live-amz-${enriched.asin}` }, 'Live keyword search', { permanent: true });
+          }
+          persisted.push(enriched);
+        } catch { /* one bad row must never kill the search */ }
+      }
+
+      let monthly = usedBefore;
+      if (persisted.length > 0 || liveItems.length > 0) {
+        if (!byokScraperApiKey && !unlimited) {
+          if (ent.tier === 'pro') monthly = bumpMonthlySearchUsage(req);
+          else incrementDailyQuotaUsage(getClientIdentity(req));
+        }
+      }
+
+      res.json({
+        query,
+        triggeredLive: true,
+        cachedCount: cached.length,
+        liveCount: persisted.length,
+        savedToDatabase: persisted.length,
+        items: [...persisted, ...cached].slice(0, 40),
+        tier: ent.tier,
+        monthlySearches: monthly,
+        monthlyLimit: ent.liveSearches,
+        note: persisted.length
+          ? `${persisted.length} fresh product(s) pulled live and saved to your database.`
+          : 'No new live products for that keyword — showing cached matches.',
+      });
+    } catch (err) {
+      res.status(400).json({ error: err.message || 'Live search failed' });
+    }
+  });
+
   // ==================== SAVE REAL USER INPUTS (zero fake data) ====================
   // Persists a product exactly as the user entered it (real supplier cost → real profit margin)
   // so the verified margin appears on the card and survives restarts / other devices.
@@ -2006,8 +2259,9 @@ export function createApp() {
         id: input.id || `prod-${crypto.randomUUID().slice(0, 8)}`,
         ...input,
       };
-      const enriched = enrichProduct(product, store.settings);
-      res.json(enriched);
+      const ent = entitlementsFor(req, getAuthUser(req));
+      const enriched = enrichProduct(product, store.settings, { autoProfit: ent.autoProfit });
+      res.json({ ...enriched, entitlements: ent });
     } catch (err) {
       res.status(400).json({ error: err.message || 'Analysis failed' });
     }
@@ -2204,19 +2458,15 @@ export function createApp() {
     const idx = list.findIndex((p) => p.id === id);
     // SaaS plan limit: a free visitor tracks up to 5 products. Pro / Owner / VIP = unlimited.
     // Comparison adds (max 4) carry x-saved-implicit so that feature never breaks.
-    const FREE_SAVED_LIMIT = (() => {
-      const stored = Number(store?.settings?.saas?.freeSavedLimit);
-      const fromEnv = Number(process.env.FREE_SAVED_LIMIT);
-      if (Number.isFinite(stored) && stored > 0) return stored;
-      if (Number.isFinite(fromEnv) && fromEnv > 0) return fromEnv;
-      return 5;
-    })();
+    const ent = entitlementsFor(req, authUser);
+    const FREE_SAVED_LIMIT = ent.saved === -1 ? Infinity : ent.saved;
     const implicitFromCompare = String(req.headers['x-saved-implicit'] || '') === '1';
     if (idx < 0 && !implicitFromCompare && !isProMember(req, authUser) && list.length >= FREE_SAVED_LIMIT) {
       return res.status(402).json({
-        error: `Free plan tracks up to ${FREE_SAVED_LIMIT} saved products. Upgrade to Pro ($19/mo) for unlimited tracking.`,
+        error: `Your ${ent.label} plan tracks up to ${FREE_SAVED_LIMIT} saved products. Upgrade to Pro Plus ($39/mo) for an unlimited watchlist.`,
         upgradeRequired: true,
         limit: FREE_SAVED_LIMIT,
+        tier: ent.tier,
         savedCount: list.length,
       });
     }
@@ -2280,7 +2530,8 @@ export function createApp() {
       return res.status(400).json({ error: 'ids must be an array' });
     }
     const store = readStore();
-    store.compareIds = [...new Set(ids)].slice(0, 4);
+    const ent = entitlementsFor(req, getAuthUser(req));
+    store.compareIds = [...new Set(ids)].slice(0, ent.compare);
     writeStore(store);
     res.json({ ids: store.compareIds });
   });

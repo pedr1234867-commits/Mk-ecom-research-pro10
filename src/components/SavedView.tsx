@@ -23,6 +23,8 @@ interface Props {
   currency: string;
   user: AuthUser | null;
   isPro: boolean;
+  /** CSV/Excel export capability — Master Owner + Pro Plus only. */
+  canExport?: boolean;
   onInspect: (p: EnrichedProduct) => void;
   onDelete: (id: string) => void;
   onToggleCompare: (p: EnrichedProduct) => void;
@@ -36,6 +38,7 @@ export const SavedView: React.FC<Props> = ({
   currency,
   user,
   isPro,
+  canExport,
   onInspect,
   onDelete,
   onToggleCompare,
@@ -59,9 +62,11 @@ export const SavedView: React.FC<Props> = ({
     return true;
   });
 
+  const exportAllowed = canExport ?? isPro;
+
   const handleExportCsv = () => {
-    if (!isPro) {
-      onRequirePro('CSV & Excel Export is a Pro feature ($19/mo). Upgrade to Pro to export your saved product research!');
+    if (!exportAllowed) {
+      onRequirePro('CSV & Excel export is a Pro Plus feature ($39/mo). Upgrade to Pro Plus to bulk-export your research — Friend VIP and Pro plans cannot download the database.');
       return;
     }
     const csv = exportProductsToCsv(filtered);
@@ -75,8 +80,8 @@ export const SavedView: React.FC<Props> = ({
   };
 
   const handleExportExcel = () => {
-    if (!isPro) {
-      onRequirePro('CSV & Excel Export is a Pro feature ($19/mo). Upgrade to Pro to download Excel spreadsheets!');
+    if (!exportAllowed) {
+      onRequirePro('Excel export is a Pro Plus feature ($39/mo). Upgrade to Pro Plus to download spreadsheets — Friend VIP and Pro plans cannot bulk-export the database.');
       return;
     }
     const xml = exportProductsToExcel(filtered);

@@ -108,6 +108,22 @@ export default function App() {
   const [vipModalOpen, setVipModalOpen] = useState(false);
   const [dailyPick, setDailyPick] = useState<DailyWinningPick | null>(null);
   const [savedItems, setSavedItems] = useState<EnrichedProduct[]>([]);
+  /** Server-resolved tier + capabilities (owner / friend / pro_plus / pro / free). */
+  const [ent, setEnt] = useState<{
+    tier: 'owner' | 'friend' | 'pro_plus' | 'pro' | 'free';
+    label: string;
+    products: number;
+    liveSearches: number;
+    saved: number;
+    compare: number;
+    csv: boolean;
+    settings: boolean;
+    admin: boolean;
+    autoProfit: boolean;
+    freshDrops: boolean;
+    blackbox: boolean;
+    monthlyLiveSearches?: number;
+  } | null>(null);
   /** Optimistic bookkeeping: a broken/split backend must never erase a save the user just made. */
   const savedItemsRef = useRef<EnrichedProduct[]>([]);
   const pendingSaveIdsRef = useRef<Set<string>>(new Set());
@@ -132,6 +148,15 @@ export default function App() {
   } | null>(null);
 
   const [searchQuery, setSearchQuery] = useState('');
+  const [searchBusy, setSearchBusy] = useState(false);
+  const [liveSearch, setLiveSearch] = useState<{
+    query: string;
+    items: EnrichedProduct[];
+    cachedCount: number;
+    liveCount: number;
+    note: string | null;
+    pending: boolean;
+  } | null>(null);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [asinFetchingIds, setAsinFetchingIds] = useState<string[]>([]);
   const [asinFetchErrors, setAsinFetchErrors] = useState<Record<string, string>>({});
@@ -283,6 +308,7 @@ export default function App() {
       if (a) {
         setAuthUser(a.user || null);
         if (a.isAdmin) setIsAdminUnlocked(true);
+        if (a.entitlements) setEnt(a.entitlements);
       }
       if (s) {
         const serverItems: EnrichedProduct[] = s.items || [];
@@ -302,7 +328,12 @@ export default function App() {
       // 2) Unblock the UI immediately — meta/compare stream in afterwards
       setLoading(false);
 
-      const [m, cmp] = await Promise.all([fetchJson('/api/meta', 8000), fetchJson('/api/compare', 6000)]);
+      const [m, cmp, entRes] = await Promise.all([
+        fetchJson('/api/meta', 8000),
+        fetchJson('/api/compare', 6000),
+        fetchJson('/api/entitlements', 5000),
+      ]);
+      if (entRes) setEnt(entRes as any);
       if (m) setMeta(m);
       else setMeta((prev) => prev ?? FALLBACK_META);
       if (cmp) {
@@ -569,6 +600,75 @@ export default function App() {
       setFetchError('Network error while fetching live data.');
     } finally {
       setFetchingUrl(false);
+    }
+  };
+
+  /**
+   * UNIVERSAL KEYWORD SEARCH (the top search bar).
+   * 1. Shows every cached match instantly.
+   * 2. If fewer than 6 matches exist, automatically fires the LIVE ScraperAPI Amazon search +
+   *    Shopife store scan for that exact keyword, shows the 15–20 fresh products and SAVES them.
+   */
+  const handleUniversalSearch = async (rawKeyword: string) => {
+    const keyword = rawKeyword.trim();
+    if (!keyword) {
+      setLiveSearch(null);
+      return;
+    }
+    const q = keyword.toLowerCase();
+    const tokens = q.split(/\s+/).filter(Boolean);
+    const matches = (p: EnrichedProduct) => {
+      const hay = `${p.title || ''} ${p.brand || ''} ${p.category || ''} ${p.asin || ''} ${(p.tags || []).join(' ')}`.toLowerCase();
+      return tokens.every((t) => hay.includes(t));
+    };
+    const cachedMatches = allCatalog.filter(matches);
+    // instant local paint — no waiting on the network
+    setLiveSearch({ query: keyword, items: cachedMatches, cachedCount: cachedMatches.length, liveCount: 0, note: null, pending: cachedMatches.length < 6 });
+    setTab((cur) => (cur === 'saved' || cur === 'settings' || cur === 'compare' || cur === 'calculator' ? 'amazon' : cur));
+
+    if (cachedMatches.length >= 6) {
+      setLiveSearch({ query: keyword, items: cachedMatches, cachedCount: cachedMatches.length, liveCount: 0, note: 'Matched the cached database instantly.', pending: false });
+      return;
+    }
+
+    setSearchBusy(true);
+    try {
+      const res = await fetch('/api/search/live', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', ...getRequestHeaders() },
+        body: JSON.stringify({ query: keyword }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (res.status === 402) {
+        setLiveSearch({
+          query: keyword,
+          items: (data.items || cachedMatches) as EnrichedProduct[],
+          cachedCount: Number(data.cachedCount ?? cachedMatches.length),
+          liveCount: 0,
+          note: null,
+          pending: false,
+        });
+        openUpgradeModal(data.error);
+        return;
+      }
+      if (!res.ok) throw new Error(data.error || 'Live search failed');
+      const items = (data.items || []) as EnrichedProduct[];
+      setLiveSearch({
+        query: keyword,
+        items,
+        cachedCount: Number(data.cachedCount || 0),
+        liveCount: Number(data.liveCount || 0),
+        note: data.note || null,
+        pending: false,
+      });
+      if (data.liveCount) {
+        showToast(`${data.liveCount} live product${data.liveCount === 1 ? '' : 's'} pulled for “${keyword}” and saved.`);
+        refreshAll();
+      }
+    } catch (err: any) {
+      setLiveSearch((cur) => (cur ? { ...cur, pending: false, note: err?.message || 'Live search failed — showing cached matches.' } : cur));
+    } finally {
+      setSearchBusy(false);
     }
   };
 
@@ -873,10 +973,12 @@ export default function App() {
   const handleSaveProduct = async (p: EnrichedProduct) => {
     if (savedItems.some((sv) => sv.id === p.id)) return; // already saved — nothing to do
     // ---- SaaS plan limit: free visitors track up to 5 products (Pro/Owner/VIP = unlimited) ----
-    const FREE_SAVED_LIMIT = Number(meta?.settings?.saas?.freeSavedLimit ?? 5) || 5;
-    if (!isPro && savedItems.length >= FREE_SAVED_LIMIT) {
+    const SAVED_LIMIT = ent?.saved ?? 5; // -1 = unlimited
+    if (SAVED_LIMIT !== -1 && savedItems.length >= SAVED_LIMIT) {
       openUpgradeModal(
-        `Free plan tracks up to ${FREE_SAVED_LIMIT} saved products. Upgrade to Pro ($19/mo) to save unlimited products to your watchlist.`,
+        ent?.tier === 'pro'
+          ? `Pro tracks up to ${SAVED_LIMIT} saved products. Upgrade to Pro Plus ($39/mo) for an unlimited watchlist.`
+          : `Your ${ent?.label || 'Free'} plan tracks up to ${SAVED_LIMIT} saved products. Upgrade to Pro Plus ($39/mo) for an unlimited watchlist.`,
       );
       return;
     }
@@ -946,8 +1048,14 @@ export default function App() {
 
   const handleToggleCompare = async (p: EnrichedProduct) => {
     const exists = compareItems.some((c) => c.id === p.id);
-    if (!exists && compareItems.length >= 4) {
-      showToast('Max 4 products in comparison — remove one first');
+    const COMPARE_LIMIT = ent?.compare ?? 4;
+    if (!exists && compareItems.length >= COMPARE_LIMIT) {
+      showToast(
+        COMPARE_LIMIT >= 4
+          ? 'Max 4 products in comparison — remove one first'
+          : `Your plan compares up to ${COMPARE_LIMIT} products. Upgrade to Pro Plus ($39/mo) for 4-item side-by-side compare.`,
+      );
+      if (COMPARE_LIMIT < 4) openUpgradeModal(`Side-by-side comparison is limited to ${COMPARE_LIMIT} products on your plan. Pro Plus ($39/mo) unlocks 4-item compare, unlimited saved items and CSV export.`);
       return;
     }
     // ---- optimistic: the column appears / disappears immediately ----
@@ -1230,7 +1338,15 @@ export default function App() {
     : Math.max(lockedCatalogCount, Math.max(0, filteredSectionProducts.length - freeLimitedProducts.length));
   // Every card also reads the device cache of verified /dp results, so a BSR fetched anywhere
   // (outer card OR the Calculator) shows up on every card for that ASIN.
-  const displayedProducts = freeLimitedProducts.slice(0, visibleCount).map((p) => applyLocalRealData(p));
+  // A live keyword search overrides the grid with exactly what was found (cached + freshly pulled).
+  const searchResultProducts = liveSearch
+    ? isPro
+      ? liveSearch.items
+      : liveSearch.items.slice(0, FREE_CARDS_LIMIT)
+    : null;
+  const displayedProducts = (searchResultProducts ?? freeLimitedProducts.slice(0, visibleCount)).map((p) =>
+    applyLocalRealData(p),
+  );
 
   const desktopNav: Array<{
     id: Tab;
@@ -1248,11 +1364,14 @@ export default function App() {
     { id: 'calculator', label: 'Calculator', Icon: Calculator, accent: 'text-sky-400' },
     { id: 'compare', label: 'Compare', Icon: GitCompare, badge: compareItems.length, accent: 'text-fuchsia-400' },
     { id: 'saved', label: 'Saved', Icon: Bookmark, badge: savedItems.length, accent: 'text-amber-400' },
-    { id: 'settings', label: 'Settings & APIs', Icon: Settings, accent: 'text-slate-400' },
+    // Settings & APIs is strictly Master Owner only — Friend VIP / Pro / public never see it.
+    ...(ent?.settings
+      ? [{ id: 'settings' as Tab, label: 'Settings & APIs', Icon: Settings, accent: 'text-slate-400' }]
+      : []),
   ];
 
   // Phones: Dashboard · Amazon · Shopify · Calculator · Saved (Black Box / Trending Stores / Compare live in the ☰ drawer)
-  const mobileNav = [desktopNav[0], desktopNav[1], desktopNav[2], desktopNav[5], desktopNav[7]];
+  const mobileNav = [desktopNav[0], desktopNav[1], desktopNav[2], desktopNav[5], desktopNav[7]].filter(Boolean);
   const rates = meta?.fx.rates || { USD: 1 };
   const scraperCount = meta?.settings.apiKeys.scraperKeyCount ?? (meta?.settings.apiKeys.hasScraperApi ? 1 : 0);
   const activeAmazonProvider = hasByokKey
@@ -1365,8 +1484,9 @@ export default function App() {
             })}
         </nav>
 
-        {/* Settings + account */}
+        {/* Settings + account — the Settings entry is Master Owner only */}
         <div className="pt-2.5 mt-2 space-y-1.5 border-t border-[#1E293B]">
+          {ent?.settings && (
           <button
             type="button"
             onClick={() => setTab('settings')}
@@ -1377,6 +1497,7 @@ export default function App() {
             <Settings className={`w-[17px] h-[17px] shrink-0 ${tab === 'settings' ? 'text-emerald-400' : 'text-slate-400'}`} />
             Settings &amp; APIs
           </button>
+          )}
 
           {!isPro ? (
             <button
@@ -1517,12 +1638,17 @@ export default function App() {
                   setVisibleCount(24);
                 }}
                 onKeyDown={(e) => {
-                  if (e.key === 'Enter' && tab === 'amazon' && activeAmazonProvider && searchQuery.trim()) {
+                  if (e.key === 'Enter') {
                     e.preventDefault();
-                    handleQuickLiveAmazonSearch(searchQuery.trim(), 1);
+                    if (searchQuery.trim()) handleUniversalSearch(searchQuery.trim());
+                    else setLiveSearch(null);
+                  }
+                  if (e.key === 'Escape') {
+                    setLiveSearch(null);
+                    setSearchQuery('');
                   }
                 }}
-                placeholder="Search for products, niches or keywords..."
+                placeholder="Search ANY keyword — press Enter for live results..."
                 className="w-full rounded-full bg-[#131A22] border border-[#1E293B] pl-10 pr-3 py-2.5 text-[12.5px] text-white placeholder-slate-500 focus:outline-none focus:border-emerald-500/60 transition-colors"
               />
             </div>
@@ -1608,7 +1734,8 @@ export default function App() {
                 <PlusCircle className="w-4 h-4" />
               </button>
 
-              {/* Settings (mobile) */}
+              {/* Settings (mobile) — Master Owner only */}
+              {ent?.settings && (
               <button
                 type="button"
                 onClick={() => setTab('settings')}
@@ -1621,6 +1748,7 @@ export default function App() {
               >
                 <Settings className="w-4 h-4" />
               </button>
+              )}
             </div>
           </div>
 
@@ -2268,6 +2396,40 @@ export default function App() {
                     </div>
                   ) : (
                     <>
+                      {liveSearch && (
+                        <div className="mb-3 rounded-2xl border border-emerald-500/35 bg-emerald-500/[0.06] px-3.5 py-2.5 flex flex-wrap items-center gap-x-3 gap-y-1.5">
+                          <span className="inline-flex items-center gap-1.5 text-[12px] font-bold text-emerald-200">
+                            {searchBusy || liveSearch.pending ? (
+                              <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                            ) : (
+                              <Search className="w-3.5 h-3.5" />
+                            )}
+                            {searchBusy || liveSearch.pending ? 'Searching live…' : `${liveSearch.items.length} result${liveSearch.items.length === 1 ? '' : 's'}`}
+                            <span className="text-slate-400 font-medium">for</span>
+                            <span className="text-white">“{liveSearch.query}”</span>
+                          </span>
+                          {liveSearch.liveCount > 0 && (
+                            <span className="text-[11px] font-bold px-2 py-0.5 rounded-full bg-emerald-500/20 text-emerald-300 border border-emerald-500/40">
+                              ⚡ {liveSearch.liveCount} live &amp; saved to Supabase
+                            </span>
+                          )}
+                          {liveSearch.cachedCount > 0 && (
+                            <span className="text-[11px] text-slate-400">{liveSearch.cachedCount} cached match{liveSearch.cachedCount === 1 ? '' : 'es'}</span>
+                          )}
+                          {liveSearch.note && <span className="text-[11px] text-slate-400">{liveSearch.note}</span>}
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setLiveSearch(null);
+                              setSearchQuery('');
+                            }}
+                            className="ml-auto text-[11px] font-bold text-slate-300 hover:text-white underline decoration-dotted"
+                          >
+                            Clear search
+                          </button>
+                        </div>
+                      )}
+
                       <ErrorBoundary sectionName="Product Catalog">
                         {viewMode === 'table' ? (
                           <ProductTableView
@@ -2490,6 +2652,9 @@ export default function App() {
                     }}
                     onRealDataFetched={applyFetchedRealData}
                     onFetchRealBsr={handleFetchAsinData}
+                    autoProfit={ent?.autoProfit ?? true}
+                    tier={ent?.tier ?? 'owner'}
+                    onRequireUpgrade={openUpgradeModal}
                   />
                 </ErrorBoundary>
               )}
@@ -2524,6 +2689,7 @@ export default function App() {
                     currency={currency}
                     user={authUser}
                     isPro={isPro}
+                    canExport={ent?.csv ?? false}
                     onInspect={handleInspectProduct}
                     onDelete={handleDeleteSaved}
                     onToggleCompare={handleToggleCompare}
@@ -2537,7 +2703,7 @@ export default function App() {
               )}
 
               {/* ==================== SETTINGS & APK ==================== */}
-              {tab === 'settings' && (
+              {tab === 'settings' && ent?.settings && (
                 <ErrorBoundary sectionName="Settings">
                   <SettingsView
                     meta={meta}

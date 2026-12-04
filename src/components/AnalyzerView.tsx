@@ -33,6 +33,13 @@ import { ProductReviewCard } from './ProductReviewCard';
 import { formatMoney, formatCompactMoney } from '../utils/format';
 import { getAuthToken, getByokKey, getOrCreateClientId, getOwnerPin } from '../utils/storage';
 
+const LockIcon = () => (
+  <svg viewBox="0 0 24 24" className="w-3.5 h-3.5" fill="none" stroke="currentColor" strokeWidth="2">
+    <rect x="4" y="11" width="16" height="9" rx="2" />
+    <path d="M8 11V8a4 4 0 0 1 8 0v3" />
+  </svg>
+);
+
 const requestHeaders = (): Record<string, string> => {
   const headers: Record<string, string> = { 'x-client-id': getOrCreateClientId() };
   const token = getAuthToken();
@@ -59,6 +66,10 @@ interface Props {
     note?: string | null;
     errorMessage?: string;
   }>;
+  /** Automatic profit (25% cost / 0.45 lb baselines + monthly projection) = Pro Plus, Friend VIP, Owner. */
+  autoProfit?: boolean;
+  tier?: 'owner' | 'friend' | 'pro_plus' | 'pro' | 'free';
+  onRequireUpgrade?: (reason?: string) => void;
   /** Called after a REAL /dp fetch so every card in the app gets the same BSR & sales. */
   onRealDataFetched?: (payload: {
     productId?: string | null;
@@ -78,6 +89,9 @@ export const AnalyzerView: React.FC<Props> = ({
   onProductUpdated,
   onRealDataFetched,
   onFetchRealBsr,
+  autoProfit = true,
+  tier = 'owner',
+  onRequireUpgrade,
 }) => {
   const [draft, setDraft] = useState<EnrichedProduct>(product);
   const [imgError, setImgError] = useState(false);
@@ -675,7 +689,25 @@ export const AnalyzerView: React.FC<Props> = ({
           </span>
         </div>
 
-        {monthlyProfit.value !== null ? (
+        {!autoProfit ? (
+          <div className="mt-3 rounded-xl border border-amber-500/35 bg-amber-500/5 p-3.5 space-y-2">
+            <div className="flex items-center gap-2 text-[12px] font-bold text-amber-200">
+              <LockIcon /> Locked on the {tier === 'pro' ? 'Pro ($19/mo)' : 'Free'} plan
+            </div>
+            <p className="text-[11px] text-slate-300 leading-relaxed">
+              Automatic monthly profit projections (Net Profit × Monthly Sales, plus the 15% conservative
+              market-share figure) are a <strong className="text-white">Pro Plus ($39/mo)</strong> feature,
+              alongside automatic supplier-cost / weight baselines and unlimited live search.
+            </p>
+            <button
+              type="button"
+              onClick={() => onRequireUpgrade?.('Unlock the automatic Est. Monthly Net Profit projection and smart baseline supplier cost/weight with Pro Plus ($39/mo).')}
+              className="w-full sm:w-auto px-4 py-2 rounded-xl bg-gradient-to-r from-amber-400 to-orange-500 text-slate-950 text-[11.5px] font-extrabold hover:from-amber-300 hover:to-orange-400"
+            >
+              Unlock with Pro Plus — $39/mo
+            </button>
+          </div>
+        ) : monthlyProfit.value !== null ? (
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 mt-3">
             <div className="rounded-xl border border-slate-800 bg-slate-950/60 p-3">
               <div className="text-[10.5px] text-slate-400">Full Market Share</div>
@@ -1100,6 +1132,11 @@ export const AnalyzerView: React.FC<Props> = ({
                 }`}
               />
               <p className="text-[10px] text-slate-500 truncate">{f.inputs.supplierCost.source}</p>
+              {!autoProfit && f.inputs.supplierCost.value === null && (
+                <p className="text-[10px] text-slate-400">
+                  Manual calculator — type your real Alibaba quote (Pro Plus auto-fills a 25% baseline instead).
+                </p>
+              )}
               {f.inputs.supplierCost.status === 'estimated' && (
                 <p className="text-[10px] text-amber-300/90">
                   Pre-filled automatically at 25% of the selling price — type your real Alibaba quote and it switches to VER instantly.
