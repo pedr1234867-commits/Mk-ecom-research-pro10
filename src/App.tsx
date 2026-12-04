@@ -121,6 +121,28 @@ const LazyView: React.FC<{ children: React.ReactNode }> = ({ children }) => (
   </Suspense>
 );
 
+
+/**
+ * First-paint shell for a genuinely cold visit (no SWR cache yet). It mirrors the real
+ * layout so the app looks alive instantly — it never shows invented numbers, just shape.
+ */
+const StartupSkeleton: React.FC = () => (
+  <div className="space-y-4 animate-pulse" aria-busy="true" aria-live="polite">
+    <div className="rounded-2xl border border-[#1E293B] bg-gradient-to-br from-emerald-900/20 to-[#0F1620] h-[150px]" />
+    <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-3">
+      {[0, 1, 2, 3].map((i) => (
+        <div key={i} className="rounded-2xl border border-[#1E293B] bg-[#131A22] h-[92px]" />
+      ))}
+    </div>
+    <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-3">
+      {[0, 1, 2].map((i) => (
+        <div key={i} className="rounded-2xl border border-[#1E293B] bg-[#131A22] h-[260px]" />
+      ))}
+    </div>
+    <p className="text-center text-[11px] text-slate-500 pt-1">Loading the verified 350+ product catalogue…</p>
+  </div>
+);
+
 /**
  * Instant-startup hydration: read the cached catalogue + meta synchronously so the very
  * first React render already has real products, counts and prices — no spinner, no
@@ -2009,10 +2031,7 @@ export default function App() {
         {/* Main Scroll Area */}
         <main className="flex-1 px-3 sm:px-5 py-4 w-full max-w-[1400px] mx-auto pb-20 sm:pb-8 min-w-0">
           {(loading && allCatalog.length === 0) || (!meta && allCatalog.length === 0) ? (
-            <div className="flex flex-col items-center justify-center py-24 gap-3 text-slate-400">
-              <Loader2 className="w-8 h-8 animate-spin text-emerald-400" />
-              <p className="text-xs">Loading live real Shopify stores &amp; Amazon research engines...</p>
-            </div>
+            <StartupSkeleton />
           ) : (
             <>
               {/* ==================== DASHBOARD HOME ==================== */}
