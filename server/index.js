@@ -1476,18 +1476,9 @@ export function createApp() {
       const isPro = isProMember(req, authUser);
       let quota = getDailyQuotaStatus(clientKey);
 
-      // FREE TRIAL CREDITS: a signed-up free user gets a small daily allowance of live pulls
-      // (default 3/day, owner-adjustable). Anonymous visitors still spend 0 server credits.
+      // FREE TRIAL CREDITS: every visitor — guest or signed-up free user — gets a small daily
+      // allowance of live pulls (default 3/day, owner-adjustable), tracked per device.
       if (!isPro && !byokScraperApiKey) {
-        if (!authUser) {
-          return res.status(402).json({
-            requiresSignup: true,
-            requiresPro: true,
-            dailyQuota: quota,
-            error:
-              'Create a free account to get 3 free live search credits, or upgrade to Pro ($19/mo) for unlimited live ScraperAPI pulls.',
-          });
-        }
         if (quota.exhausted) {
           return res.status(402).json({
             requiresPro: true,
@@ -1568,14 +1559,6 @@ export function createApp() {
       const unlimited = ent.liveSearches === -1;
       const usedBefore = getMonthlySearchUsage(req);
       if (!byokScraperApiKey && !unlimited) {
-        if (!authUser && ent.tier === 'free') {
-          return res.status(402).json({
-            requiresSignup: true,
-            cachedCount: cached.length,
-            items: cached,
-            error: 'Sign up free to get 3 live keyword searches, or upgrade to Pro Plus ($39/mo) for unlimited live search.',
-          });
-        }
         if (ent.tier === 'pro' && usedBefore >= ent.liveSearches) {
           return res.status(402).json({
             requiresUpgrade: true,
@@ -1918,6 +1901,7 @@ export function createApp() {
         savedToDatabase: didPersist,
         monthlySalesSaved: monthlyMetric?.value ?? null,
         hasRealBsr: verified.bsr !== null,
+        dailyQuota: getDailyQuotaStatus(clientKey),
         provider: merged.fetchedVia || 'Amazon /dp page',
         asin: extracted,
         resolvedFromTitle,

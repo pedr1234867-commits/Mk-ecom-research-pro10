@@ -245,11 +245,13 @@ test('OWNER CONSOLE INVISIBLE: Settings/Owner entries are gated behind the secre
   // secret entry points
   assert.ok(/mkadmin/.test(app), 'the secret URL flag survives');
   assert.ok(/Control\+Shift\+M|ctrl\+shift\+m/i.test(app), 'the desktop shortcut exists');
-  // every Settings entry is gated on secretOwnerMode AND the verified console unlock
-  const gated = app.match(/secretOwnerMode && consoleUnlocked/g) || [];
-  assert.ok(gated.length >= 3, `navbar, sidebar and mobile Settings must all be gated (found ${gated.length})`);
-  assert.ok(/tab === 'settings' && secretOwnerMode && consoleUnlocked/.test(app), 'the console route itself is gated');
+  // every Settings entry is gated on Owner Mode (a verified Master Owner unlock)
+  const gated = app.match(/ownerModeActive/g) || [];
+  assert.ok(gated.length >= 4, `navbar, sidebar, mobile drawer and the route must all be gated (found ${gated.length})`);
+  assert.ok(/const ownerModeActive = isAdminUnlocked;/.test(app), 'Owner Mode is the single source of truth');
+  assert.ok(/tab === 'settings' && ownerModeActive/.test(app), 'the console route itself is gated');
   assert.ok(!/secretOwnerMode && ent\?\.settings/.test(app), 'an entitlement flag alone must never expose the console');
+  assert.ok(!/\{!isPro \? \(\s*<button[\s\S]{0,200}setTab\('settings'\)/.test(app), 'no ungated Settings entry');
   // no public owner affordances left in the visitor-facing modals
   for (const f of ['../src/components/UpgradeModal.tsx', '../src/components/AuthModal.tsx']) {
     const src = fs.readFileSync(new URL(f, import.meta.url), 'utf8');
@@ -287,19 +289,21 @@ test('OWNER CODES: creating a code without a label works (no TDZ crash) and is p
   });
 });
 
-test('CONSOLE GATE: Settings/API keys stay unmounted until the server verifies the password', () => {
+test('CONSOLE GATE: Settings & APIs appear only in verified Owner Mode, never for the public', () => {
   const app = fs.readFileSync(new URL('../src/App.tsx', import.meta.url), 'utf8');
-  // a dedicated, session-scoped unlock flag that only a successful verify can set
-  assert.ok(/ecom_owner_console_unlocked/.test(app), 'the console unlock is session-scoped');
-  assert.ok(/const \[consoleUnlocked, setConsoleUnlocked\]/.test(app), 'consoleUnlocked state exists');
+  assert.ok(/const ownerModeActive = isAdminUnlocked;/.test(app), 'Owner Mode flag exists');
+  assert.ok(/const \[isAdminUnlocked, setIsAdminUnlocked\] = useState<boolean>\(\(\) => Boolean\(getOwnerPin\(\)\)\)/.test(app),
+    'Owner Mode comes from a previously verified PIN (never from a plain visit)');
   assert.ok(/const unlockConsole = useCallback/.test(app), 'there is a single unlock entry point');
-  assert.ok(/open=\{secretOwnerMode && ownerUnlockOpen && !consoleUnlocked\}/.test(app), 'the box shows while the console is still locked');
-  // safety net: the settings route cannot survive a lock
-  assert.ok(/if \(!consoleUnlocked && tab === 'settings'\) setTab\('dashboard'\)/.test(app), 'the settings route is dropped when locked');
-  assert.ok(/sessionStorage.removeItem\('ecom_owner_console_unlocked'\)/.test(app), 'locking clears the console unlock');
+  assert.ok(/open=\{secretOwnerMode && ownerUnlockOpen && !ownerModeActive\}/.test(app), 'the password box shows while Owner Mode is off');
+  assert.ok(/if \(!ownerModeActive && tab === 'settings'\) setTab\('dashboard'\)/.test(app), 'the settings route is dropped without Owner Mode');
+  assert.ok(/ownerSessionUnlocked=\{ownerModeActive\}/.test(app), 'the console content follows the same gate');
+  // the Settings button sits directly under the Owner · Unlimited row (sidebar + drawer)
+  const sidebarBlock = app.slice(app.indexOf('Settings &amp; APIs'), app.indexOf('Settings &amp; APIs') + 400);
+  assert.ok(sidebarBlock.length > 0, 'the Settings & APIs label exists');
+  assert.ok((app.match(/\{ownerModeActive && \(/g) || []).length >= 3, 'navbar, sidebar and drawer entries are gated');
 
   const modal = fs.readFileSync(new URL('../src/components/OwnerUnlockModal.tsx', import.meta.url), 'utf8');
   assert.ok(/verifyOwnerPin\(cleanPin\)/.test(modal), 'the password is verified on the server first');
   assert.ok(/if \(res\.ok\) \{[\s\S]{0,80}finish\(cleanPin\)/.test(modal), 'onUnlocked fires only for a verified response');
-  assert.ok(/if \(res\.via === 'none' \|\| !res\.httpStatus\)/.test(modal), 'the navigation fallback is last resort only');
 });

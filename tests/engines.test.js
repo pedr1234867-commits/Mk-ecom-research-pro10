@@ -428,7 +428,7 @@ test('SaaS Admin PIN Protection & Daily Public User Live Search Quota', async ()
   }
 });
 
-test('SaaS V15 Auth, Per-User Watchlist Isolation, 0-Credit Free Plan Lock & Lemon Squeezy Webhook', async () => {
+test('SaaS V15 Auth, Per-User Watchlist Isolation, 3-Free-Credit Guest Allowance & Lemon Squeezy Webhook', async () => {
   const app = createApp();
   const server = app.listen(0);
   const { port } = server.address();
@@ -492,15 +492,32 @@ test('SaaS V15 Auth, Per-User Watchlist Isolation, 0-Credit Free Plan Lock & Lem
     assert.equal(savedA.items.length, 1);
     assert.equal(savedB.items.length, 0, 'User B must NOT see User A saved products');
 
-    // 4a. Anonymous visitors spend 0 server credits (402 requiresSignup)
-    const anonSearch = await fetch(`${base}/api/amazon/search`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ query: 'kitchen gadgets' }),
+    // 4a. Guests get the SAME 3 free live-search credits per day (no signup wall).
+    const anonQuota = await (await fetch(`${base}/api/quota`, { headers: { 'x-client-id': `guest-${suffix}` } })).json();
+    assert.equal(anonQuota.freeCreditsPerDay, 3);
+    assert.equal(anonQuota.remaining, 3, 'a fresh guest starts with 3 free live credits');
+
+    // a guest search is NOT walled behind signup any more
+    const guestId = `guest-${suffix}`;
+    const guestHeaders = { 'Content-Type': 'application/json', 'x-client-id': guestId };
+    const guestSearch = await fetch(`${base}/api/amazon/search`, {
+      method: 'POST', headers: guestHeaders, body: JSON.stringify({ query: `kitchen gadgets ${suffix}` }),
     });
-    assert.equal(anonSearch.status, 402);
-    const anonBody = await anonSearch.json();
-    assert.equal(anonBody.requiresSignup, true);
+    if (guestSearch.status === 402) {
+      const body = await guestSearch.json();
+      assert.notEqual(body.requiresSignup, true, 'guests must never be stopped by a signup wall');
+    }
+
+    // once the 3 free daily credits are spent, the same guest is asked to upgrade
+    const guestQuota = getDailyQuotaStatus(guestId);
+    for (let i = guestQuota.used; i < guestQuota.limit; i += 1) incrementDailyQuotaUsage(guestId);
+    const guestBlocked = await fetch(`${base}/api/amazon/search`, {
+      method: 'POST', headers: guestHeaders, body: JSON.stringify({ query: `pet toys ${suffix}` }),
+    });
+    assert.equal(guestBlocked.status, 402, 'an exhausted guest quota is blocked until tomorrow');
+    const guestBlockedBody = await guestBlocked.json();
+    assert.equal(guestBlockedBody.requiresPro, true);
+    assert.equal(guestBlockedBody.dailyQuota.remaining, 0);
 
     // 4b. Signed-up free users get 3 free live credits per day (then 402 requiresPro)
     const quotaBody = await (

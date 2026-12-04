@@ -227,19 +227,15 @@ export default function App() {
   const [hasByokKey, setHasByokKey] = useState<boolean>(() => Boolean(getByokKey()));
   // Free signed-up users get a small daily allowance of live pulls (default 3/day)
   const [liveQuota, setLiveQuota] = useState<{ remaining: number; limit: number; exhausted: boolean } | null>(null);
+  /** Catalogue loading state — the grid must never render a misleading "0 of 0". */
+  const [catalogState, setCatalogState] = useState<'loading' | 'ready' | 'error'>('loading');
   const [isAdminUnlocked, setIsAdminUnlocked] = useState<boolean>(() => Boolean(getOwnerPin()));
   /**
-   * CONSOLE GATE. Settings & APIs / Owner Admin Console exist in the DOM only after the Master
-   * Owner password has been verified by the server in THIS browser session. Closing the password
-   * box without a valid password leaves the console completely unmounted.
+   * OWNER MODE. True only for a verified Master Owner: the PIN stored after a successful
+   * server verification, or a server-confirmed owner session. Public visitors and FRIEND
+   * invite holders can never satisfy this, so Settings & APIs stays invisible to them.
    */
-  const [consoleUnlocked, setConsoleUnlocked] = useState<boolean>(() => {
-    try {
-      return sessionStorage.getItem('ecom_owner_console_unlocked') === '1';
-    } catch {
-      return false;
-    }
-  });
+  const ownerModeActive = isAdminUnlocked;
 
   // VIP invite pass (friend / trial access) — server-validated, cached locally for instant UI
   const [vipPassActive, setVipPassActive] = useState<boolean>(() => isVipPassActive());
@@ -247,7 +243,9 @@ export default function App() {
   const [vipPassExpiry, setVipPassExpiry] = useState<number | null>(() => getVipPass()?.expiresAt ?? null);
 
   const isPro = authUser?.plan === 'pro' || isAdminUnlocked || vipPassActive;
-  const freeCreditsLeft = !isPro && !hasByokKey && authUser ? liveQuota?.remaining ?? 3 : 0;
+  // Every visitor — guest or free account — gets 3 free live-search credits per day
+  // (tracked server-side per device); Pro / BYOK / owner are unlimited.
+  const freeCreditsLeft = !isPro && !hasByokKey ? liveQuota?.remaining ?? 3 : 0;
   const canFetchLive = isPro || hasByokKey || freeCreditsLeft > 0;
   const FREE_TOP_PER_CATEGORY = meta?.settings?.saas?.freeTopPerCategory ?? 15;
   const FREE_CARDS_LIMIT = meta?.security?.freeCardsLimit ?? 5;
@@ -269,10 +267,10 @@ export default function App() {
     if (secretOwnerMode) setOwnerUnlockOpen(true);
   }, [secretOwnerMode]);
 
-  // Hard safety: while the console is locked there is no settings route at all.
+  // Hard safety: without Owner Mode there is no settings route at all.
   useEffect(() => {
-    if (!consoleUnlocked && tab === 'settings') setTab('dashboard');
-  }, [consoleUnlocked, tab]);
+    if (!ownerModeActive && tab === 'settings') setTab('dashboard');
+  }, [ownerModeActive, tab]);
 
   const openUpgradeModal = (reason?: string) => {
     setUpgradeReason(reason || null);
@@ -317,11 +315,25 @@ export default function App() {
     }
   };
 
+  /**
+   * Loads the FULL catalogue for every visitor (logged out, free, friend, pro, owner).
+   * Retries with a longer deadline so a cold Vercel function or a flaky mobile
+   * connection can never leave the grid on "Showing 0 of 0".
+   */
+  const fetchCatalog = async (): Promise<any | null> => {
+    for (let attempt = 1; attempt <= 3; attempt += 1) {
+      const data = await fetchJson('/api/catalog?platform=all&includeLive=true', attempt === 1 ? 15000 : 20000);
+      if (data && Array.isArray(data.items) && data.items.length > 0) return data;
+      if (attempt < 3) await new Promise((resolve) => setTimeout(resolve, attempt === 1 ? 600 : 1400));
+    }
+    return null;
+  };
+
   const refreshAll = useCallback(async () => {
     try {
       // 1) Catalog FIRST — it now comes from the built-in seed/cache, so it lands in ms
       const [c, a, s, q] = await Promise.all([
-        fetchJson('/api/catalog?platform=all&includeLive=true', 9000),
+        fetchCatalog(),
         fetchJson('/api/auth/me', 6000),
         fetchJson('/api/saved', 6000),
         fetchJson('/api/quota', 5000),
@@ -352,6 +364,9 @@ export default function App() {
         setDailyPick(c.dailyPick || null);
         setLiveFeedMeta(c.liveFeedMeta || null);
         setActiveProduct((prev) => prev || c.items?.[0] || null);
+        setCatalogState('ready');
+      } else {
+        setCatalogState((prev) => (prev === 'ready' ? prev : 'error'));
       }
       if (a) {
         setAuthUser(a.user || null);
@@ -403,29 +418,28 @@ export default function App() {
     }
   }, []);
 
-  /** Unlock the Owner Console — called ONLY after POST /api/admin/verify-pin returns 200 OK. */
+  // If the catalogue ever failed to load, keep retrying quietly (back online / tab refocus).
+  useEffect(() => {
+    if (catalogState !== 'error') return;
+    const retry = () => {
+      if (document.visibilityState === 'visible') refreshAll();
+    };
+    window.addEventListener('online', retry);
+    document.addEventListener('visibilitychange', retry);
+    const timer = setInterval(retry, 20000);
+    return () => {
+      window.removeEventListener('online', retry);
+      document.removeEventListener('visibilitychange', retry);
+      clearInterval(timer);
+    };
+  }, [catalogState, refreshAll]);
+
+  /** Unlock Owner Mode — called ONLY after POST /api/admin/verify-pin returns 200 OK. */
   const unlockConsole = useCallback(() => {
-    try {
-      sessionStorage.setItem('ecom_owner_console_unlocked', '1');
-    } catch {
-      /* ignore */
-    }
-    setConsoleUnlocked(true);
     setIsAdminUnlocked(true);
     setSecretOwnerMode(true);
     setOwnerUnlockOpen(false);
     setTab('settings');
-  }, []);
-
-  /** Close/lock the console — Settings, API keys and the Owner Console leave the DOM again. */
-  const lockConsole = useCallback(() => {
-    try {
-      sessionStorage.removeItem('ecom_owner_console_unlocked');
-    } catch {
-      /* ignore */
-    }
-    setConsoleUnlocked(false);
-    setTab('dashboard');
   }, []);
 
   // Immediate Owner Mode activation — never waits for storage/network round-trips
@@ -456,13 +470,7 @@ export default function App() {
         /* ignore */
       }
       if (pendingConsole) {
-        // server-verified navigation unlock → mount the Owner Console now
-        try {
-          sessionStorage.setItem('ecom_owner_console_unlocked', '1');
-        } catch {
-          /* ignore */
-        }
-        setConsoleUnlocked(true);
+        // server-verified navigation unlock → Owner Mode is on, open Settings & APIs
         setSecretOwnerMode(true);
         setTab('settings');
       }
@@ -479,12 +487,6 @@ export default function App() {
   const handleOwnerLocked = useCallback(() => {
     clearOwnerPin();
     setIsAdminUnlocked(false);
-    try {
-      sessionStorage.removeItem('ecom_owner_console_unlocked');
-    } catch {
-      /* ignore */
-    }
-    setConsoleUnlocked(false);
     setTab('dashboard');
     setToast('Owner Mode locked. Back to the standard plan.');
     setTimeout(() => setToast(null), 3800);
@@ -804,6 +806,13 @@ export default function App() {
         setFetchError(`No live Amazon results for "${keyword}" right now — showing your cached catalogue instead. Try another keyword or your own free ScraperAPI key.`);
         return;
       }
+      if (data.dailyQuota && typeof data.dailyQuota.remaining === 'number') {
+        setLiveQuota({
+          remaining: Number(data.dailyQuota.remaining),
+          limit: Number(data.dailyQuota.limit ?? 3),
+          exhausted: Boolean(data.dailyQuota.exhausted),
+        });
+      }
       await refreshAll();
       setLiveAmazonQuery(keyword);
       setLiveAmazonPage(page);
@@ -993,6 +1002,13 @@ export default function App() {
         return { ok: false, errorMessage: msg };
       }
       clearTimeout(timer);
+      if (data.dailyQuota && typeof data.dailyQuota.remaining === 'number') {
+        setLiveQuota({
+          remaining: Number(data.dailyQuota.remaining),
+          limit: Number(data.dailyQuota.limit ?? 3),
+          exhausted: Boolean(data.dailyQuota.exhausted),
+        });
+      }
       // GLOBAL SYNC: patch every view + the device cache from the REAL response.
       applyFetchedRealData({
         productId: p.id,
@@ -1464,8 +1480,8 @@ export default function App() {
     { id: 'saved', label: 'Saved', Icon: Bookmark, badge: savedItems.length, accent: 'text-amber-400' },
     // Settings & APIs / Owner Console is INVISIBLE unless the secret /?mkadmin=1 mode is active
     // AND the Master Owner has actually unlocked (server-verified).
-    ...(secretOwnerMode && consoleUnlocked
-      ? [{ id: 'settings' as Tab, label: 'Owner Console', Icon: Settings, accent: 'text-amber-400' }]
+    ...(ownerModeActive
+      ? [{ id: 'settings' as Tab, label: 'Settings & APIs', Icon: Settings, accent: 'text-amber-400' }]
       : []),
   ];
 
@@ -1587,19 +1603,6 @@ export default function App() {
         <div className="pt-2.5 mt-2 space-y-1.5 border-t border-[#1E293B]">
           <InstallAppButton variant="sidebar" />
 
-          {secretOwnerMode && consoleUnlocked && (
-          <button
-            type="button"
-            onClick={() => setTab('settings')}
-            className={`w-full flex items-center gap-3 px-3 py-2 rounded-xl text-[13px] font-semibold transition-colors ${
-              tab === 'settings' ? 'bg-emerald-500/12 text-white' : 'text-slate-400 hover:text-white hover:bg-[#131A22]'
-            }`}
-          >
-            <Settings className={`w-[17px] h-[17px] shrink-0 ${tab === 'settings' ? 'text-emerald-400' : 'text-slate-400'}`} />
-            Owner Console
-          </button>
-          )}
-
           {!isPro ? (
             <button
               type="button"
@@ -1631,6 +1634,20 @@ export default function App() {
                 </button>
               )}
             </div>
+          )}
+
+          {/* Settings & APIs — visible ONLY in Owner Mode, directly under Owner · Unlimited */}
+          {ownerModeActive && (
+            <button
+              type="button"
+              onClick={() => setTab('settings')}
+              className={`w-full flex items-center gap-3 px-3 py-2 rounded-xl text-[13px] font-semibold transition-colors ${
+                tab === 'settings' ? 'bg-emerald-500/12 text-white' : 'text-slate-400 hover:text-white hover:bg-[#131A22]'
+              }`}
+            >
+              <Settings className={`w-[17px] h-[17px] shrink-0 ${tab === 'settings' ? 'text-emerald-400' : 'text-slate-400'}`} />
+              Settings &amp; APIs
+            </button>
           )}
 
           {authUser ? (
@@ -1837,7 +1854,7 @@ export default function App() {
               </div>
 
               {/* Settings (mobile) — Master Owner only */}
-              {secretOwnerMode && consoleUnlocked && (
+              {ownerModeActive && (
               <button
                 type="button"
                 onClick={() => setTab('settings')}
@@ -2012,7 +2029,7 @@ export default function App() {
                           </button>
                         )}
 
-                        {!isPro && !hasByokKey && authUser && liveQuota && (
+                        {!isPro && !hasByokKey && liveQuota && (
                           <span
                             className={`inline-flex items-center gap-1 text-[10px] font-bold px-2.5 py-0.5 rounded-full border ${
                               liveQuota.exhausted
@@ -2074,7 +2091,7 @@ export default function App() {
                           if (tab === 'amazon' && !canFetchLive) {
                             e.preventDefault();
                             openUpgradeModal(
-                              'Fetch Live Product (real-time ScraperAPI pulls) is a Pro feature ($19/mo). Upgrade to Pro to unlock unlimited live fetching without limits!'
+                              'You have used your 3 free live-search credits for today. Upgrade to Pro ($19/mo) for unlimited live Amazon pulls, or come back tomorrow for 3 more free credits.'
                             );
                             return;
                           }
@@ -2098,8 +2115,10 @@ export default function App() {
                         <span>
                           {tab === 'shopify'
                             ? 'Import Free Store / Product'
-                            : canFetchLive
+                            : isPro || hasByokKey
                             ? 'Fetch Live Product / Search'
+                            : freeCreditsLeft > 0
+                            ? `Fetch Live Product (${freeCreditsLeft} Free Credit${freeCreditsLeft === 1 ? '' : 's'} Left)`
                             : 'Fetch Live Product'}
                         </span>
                         {tab === 'amazon' && !canFetchLive && (
@@ -2395,6 +2414,25 @@ export default function App() {
                     </div>
                   )}
 
+                  {catalogState !== 'ready' && filteredSectionProducts.length === 0 && (
+                    <div className="rounded-xl border border-amber-500/35 bg-amber-500/10 px-3.5 py-3 text-[12px] font-semibold text-amber-100 flex flex-wrap items-center gap-2">
+                      <AlertCircle className="w-4 h-4 shrink-0" />
+                      {catalogState === 'loading'
+                        ? 'Loading all 350+ verified products…'
+                        : 'The product catalogue did not load (slow connection or a cold server). Your data is safe.'}
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setCatalogState('loading');
+                          refreshAll();
+                        }}
+                        className="ml-auto inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-amber-400 hover:bg-amber-300 text-slate-950 text-[11px] font-extrabold"
+                      >
+                        <RefreshCw className="w-3.5 h-3.5" /> Retry now
+                      </button>
+                    </div>
+                  )}
+
                   {/* Xray-style niche KPI summary bar */}
                   <XraySummaryBar
                     products={filteredSectionProducts}
@@ -2411,6 +2449,10 @@ export default function App() {
                           <strong className="text-white">{searchTotal}</strong> match
                           {searchTotal === 1 ? '' : 'es'} for &ldquo;{trimmedSearch}&rdquo;
                         </>
+                      ) : catalogState !== 'ready' && filteredSectionProducts.length === 0 ? (
+                        <span>
+                          {catalogState === 'loading' ? 'Loading the full catalogue…' : 'Catalogue unavailable — retrying'}
+                        </span>
                       ) : (
                         <>
                           Showing <strong className="text-white">{displayedProducts.length}</strong> of{' '}
@@ -2805,7 +2847,7 @@ export default function App() {
               )}
 
               {/* ==================== SETTINGS & APK ==================== */}
-              {tab === 'settings' && secretOwnerMode && consoleUnlocked && (
+              {tab === 'settings' && ownerModeActive && (
                 <ErrorBoundary sectionName="Settings">
                   <SettingsView
                     meta={meta}
@@ -2815,7 +2857,7 @@ export default function App() {
                     onOwnerUnlocked={handleOwnerUnlocked}
                     onOwnerLocked={handleOwnerLocked}
                     onOpenVipAccess={() => setVipModalOpen(true)}
-                    ownerSessionUnlocked={consoleUnlocked}
+                    ownerSessionUnlocked={ownerModeActive}
                   />
                 </ErrorBoundary>
               )}
@@ -2891,20 +2933,6 @@ export default function App() {
 
             {/* Settings, currency, upgrade, account */}
             <div className="px-2.5 pb-5 pt-2 border-t border-[#1E293B] space-y-2">
-              <button
-                type="button"
-                onClick={() => {
-                  setTab('settings');
-                  setMobileMenuOpen(false);
-                }}
-                className={`w-full flex items-center gap-3 px-3 py-2.5 rounded-xl text-[13.5px] font-semibold transition-colors ${
-                  tab === 'settings' ? 'bg-emerald-500/12 text-white' : 'text-slate-400 hover:text-white hover:bg-[#131A22]'
-                }`}
-              >
-                <Settings className={`w-[18px] h-[18px] shrink-0 ${tab === 'settings' ? 'text-emerald-400' : 'text-slate-400'}`} />
-                Settings &amp; APIs
-              </button>
-
               <div>
                 <div className="text-[9.5px] uppercase tracking-wider text-slate-500 font-bold px-1 mb-1">Display Currency</div>
                 <select
@@ -2937,6 +2965,23 @@ export default function App() {
                   <ShieldCheck className="w-3.5 h-3.5 text-emerald-400" />
                   {isAdminUnlocked ? 'Owner · Unlimited' : 'Pro Plan Active'}
                 </div>
+              )}
+
+              {/* Settings & APIs — Owner Mode only, right under Owner · Unlimited */}
+              {ownerModeActive && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setTab('settings');
+                    setMobileMenuOpen(false);
+                  }}
+                  className={`w-full flex items-center gap-3 px-3 py-2.5 rounded-xl text-[13.5px] font-semibold transition-colors ${
+                    tab === 'settings' ? 'bg-emerald-500/12 text-white' : 'text-emerald-300 hover:text-white hover:bg-[#131A22]'
+                  }`}
+                >
+                  <Settings className={`w-[18px] h-[18px] shrink-0 ${tab === 'settings' ? 'text-emerald-400' : 'text-emerald-400'}`} />
+                  Settings &amp; APIs
+                </button>
               )}
 
               {authUser ? (
@@ -3058,7 +3103,7 @@ export default function App() {
 
       {/* SECRET OWNER UNLOCK — only reachable via /?mkadmin=1 or Ctrl+Shift+M */}
       <OwnerUnlockModal
-        open={secretOwnerMode && ownerUnlockOpen && !consoleUnlocked}
+        open={secretOwnerMode && ownerUnlockOpen && !ownerModeActive}
         onClose={() => setOwnerUnlockOpen(false)}
         onUnlocked={() => {
           unlockConsole();
