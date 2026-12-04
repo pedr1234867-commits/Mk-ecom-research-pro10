@@ -2623,6 +2623,18 @@ export function createApp() {
   // Serve built frontend in production (disable cache on index.html so updates always load immediately)
   const distDir = path.resolve(__dirname, '../dist');
   if (fs.existsSync(distDir)) {
+    // PWA files must never be served from a stale cache layer.
+    app.get('/sw.js', (req, res) => {
+      res.setHeader('Cache-Control', 'public, max-age=0, must-revalidate');
+      res.setHeader('Service-Worker-Allowed', '/');
+      res.type('application/javascript');
+      res.sendFile(path.join(distDir, 'sw.js'));
+    });
+    app.get('/manifest.json', (req, res) => {
+      res.setHeader('Cache-Control', 'public, max-age=0, must-revalidate');
+      res.type('application/manifest+json');
+      res.sendFile(path.join(distDir, 'manifest.json'));
+    });
     app.use(
       express.static(distDir, {
         index: false,

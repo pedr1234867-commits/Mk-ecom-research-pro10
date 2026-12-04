@@ -44,6 +44,8 @@ import { OwnerUnlockModal } from './components/OwnerUnlockModal';
 import { VipAccessModal } from './components/VipAccessModal';
 import { LockedProductCard } from './components/LockedProductCard';
 import { Footer } from './components/Footer';
+import { InstallAppButton } from './components/InstallAppButton';
+import { InstallBanner } from './components/InstallBanner';
 import { getVipPass, setVipPass, clearVipPass, isVipPassActive } from './utils/vipPass';
 import { verifyOwnerPin, ownerUnlockUrl } from './utils/ownerUnlock';
 import { UpgradeModal } from './components/UpgradeModal';
@@ -1583,6 +1585,8 @@ export default function App() {
 
         {/* Settings + account — the Settings entry is Master Owner only */}
         <div className="pt-2.5 mt-2 space-y-1.5 border-t border-[#1E293B]">
+          <InstallAppButton variant="sidebar" />
+
           {secretOwnerMode && consoleUnlocked && (
           <button
             type="button"
@@ -1826,6 +1830,11 @@ export default function App() {
               >
                 <PlusCircle className="w-4 h-4" />
               </button>
+
+              {/* Install App (mobile) — native prompt or iOS/macOS instructions */}
+              <div className="lg:hidden">
+                <InstallAppButton variant="mobile" />
+              </div>
 
               {/* Settings (mobile) — Master Owner only */}
               {secretOwnerMode && consoleUnlocked && (
@@ -3004,6 +3013,9 @@ export default function App() {
           })}
         </div>
       </nav>
+
+      {/* Smart, dismissible cross-device install banner (hidden once installed) */}
+      <InstallBanner />
 
       {/* Toast Notification */}
       {toast && (

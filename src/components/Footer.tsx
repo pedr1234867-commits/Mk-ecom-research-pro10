@@ -1,4 +1,5 @@
 import React, { useState } from 'react';
+import { InstallAppButton } from './InstallAppButton';
 import { ShieldCheck, FileText, Lock, RotateCcw, Mail, X, ExternalLink, CreditCard } from 'lucide-react';
 
 type DocKey = 'terms' | 'privacy' | 'refund' | 'contact';
@@ -398,6 +399,8 @@ export const Footer: React.FC<{ onOpenSupport?: () => void }> = ({ onOpenSupport
                 </button>
               </React.Fragment>
             ))}
+            <span className="text-slate-700">·</span>
+            <InstallAppButton variant="footer" />
           </div>
 
           <div className="flex flex-col sm:flex-row items-center justify-center gap-1.5 sm:gap-3 text-[10px] text-slate-500">
