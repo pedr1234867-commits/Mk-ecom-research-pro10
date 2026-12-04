@@ -243,13 +243,26 @@ export const AnalyzerView: React.FC<Props> = ({
         : { value: parsed, status, source };
     recalc({ [field]: nextMetric } as Partial<EnrichedProduct>).then((updated) => {
       if (!updated) return;
-      // REAL data only: once the user types a real supplier cost / price / weight, save it
-      // permanently so the verified margin shows on the product card (Supabase-backed store).
-      if (updated.financials?.inputs?.supplierCost?.value != null || updated.financials?.inputs?.sellingPrice?.value != null) {
+      // REAL data only: persist ONLY numbers the user actually verified (typed). Automatic
+      // 25% / 0.45 lb baselines are labelled estimates and are never written to the database.
+      const inputs = updated.financials?.inputs;
+      const verifiedCost = inputs?.supplierCost?.status === 'verified' ? inputs.supplierCost : null;
+      const verifiedWeight = inputs?.weightLb?.status === 'verified' ? inputs.weightLb : null;
+      if (verifiedCost || verifiedWeight) {
         fetch('/api/products/save-real-inputs', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json', ...requestHeaders() },
-          body: JSON.stringify({ product: updated }),
+          body: JSON.stringify({
+            product: {
+              ...updated,
+              supplierCost: verifiedCost
+                ? { value: verifiedCost.value, status: 'verified', source: verifiedCost.source }
+                : null,
+              weightLb: verifiedWeight
+                ? { value: verifiedWeight.value, status: 'verified', source: verifiedWeight.source }
+                : null,
+            },
+          }),
         }).catch(() => {});
       }
     });
@@ -288,6 +301,21 @@ export const AnalyzerView: React.FC<Props> = ({
 
   const f = draft.financials;
   const active = f.active;
+  // ---- Automatic Est. Monthly Net Profit (unit profit × monthly units, plus 15% conservative) ----
+  const monthlyUnitsValue = draft.bsrDemand?.monthlyUnits?.value ?? null;
+  const unitProfitValue = active.netProfit.value;
+  const monthlyProfit = {
+    unitProfit: unitProfitValue,
+    units: monthlyUnitsValue,
+    value:
+      unitProfitValue !== null && monthlyUnitsValue !== null
+        ? Math.round(unitProfitValue * monthlyUnitsValue * 100) / 100
+        : null,
+    conservative:
+      unitProfitValue !== null && monthlyUnitsValue !== null
+        ? Math.round(unitProfitValue * monthlyUnitsValue * 0.15 * 100) / 100
+        : null,
+  };
   const bsr = draft.bsrDemand;
   const rates = meta.fx.rates;
 
@@ -630,6 +658,68 @@ export const AnalyzerView: React.FC<Props> = ({
               : active.breakEvenUnits.source}
           </div>
         </div>
+      </div>
+
+      {/* ==================== EST. MONTHLY NET PROFIT PROJECTION ==================== */}
+      <div className="rounded-2xl border border-emerald-500/30 bg-gradient-to-br from-slate-900 via-slate-900 to-emerald-950/25 p-4">
+        <div className="flex items-center justify-between gap-2 flex-wrap">
+          <div className="flex items-center gap-2">
+            <DollarSign className="w-4 h-4 text-emerald-400" />
+            <h4 className="text-sm font-semibold text-white">Est. Monthly Net Profit</h4>
+            <span className="text-[9px] font-bold uppercase tracking-wide px-1.5 py-0.5 rounded border border-amber-500/35 bg-amber-500/10 text-amber-300">
+              Est.
+            </span>
+          </div>
+          <span className="text-[10px] text-slate-400">
+            Net Profit / Unit × Monthly Sales — recalculates automatically
+          </span>
+        </div>
+
+        {monthlyProfit.value !== null ? (
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 mt-3">
+            <div className="rounded-xl border border-slate-800 bg-slate-950/60 p-3">
+              <div className="text-[10.5px] text-slate-400">Full Market Share</div>
+              <div className="text-xl sm:text-2xl font-bold text-emerald-400 tabular-nums mt-1">
+                {formatMoney(monthlyProfit.value, currency, rates)}
+                <span className="text-[10px] font-semibold text-slate-400">/mo</span>
+              </div>
+              <div className="text-[10px] text-slate-500 mt-1 tabular-nums">
+                {formatMoney(monthlyProfit.unitProfit, currency, rates)} × {(monthlyProfit.units ?? 0).toLocaleString()} units
+              </div>
+            </div>
+
+            <div className="rounded-xl border border-slate-800 bg-slate-950/60 p-3">
+              <div className="text-[10.5px] text-slate-400">15% Conservative Share</div>
+              <div className="text-xl sm:text-2xl font-bold text-sky-300 tabular-nums mt-1">
+                {formatMoney(monthlyProfit.conservative, currency, rates)}
+                <span className="text-[10px] font-semibold text-slate-400">/mo</span>
+              </div>
+              <div className="text-[10px] text-slate-500 mt-1 tabular-nums">
+                {Math.round((monthlyProfit.units ?? 0) * 0.15).toLocaleString()} units · realistic new-launch capture
+              </div>
+            </div>
+
+            <div className="rounded-xl border border-slate-800 bg-slate-950/60 p-3">
+              <div className="text-[10.5px] text-slate-400">Yearly Run-Rate (conservative)</div>
+              <div className="text-xl sm:text-2xl font-bold text-white tabular-nums mt-1">
+                {formatMoney((monthlyProfit.conservative ?? 0) * 12, currency, rates)}
+              </div>
+              <div className="text-[10px] text-slate-500 mt-1">
+                {formatMoney(monthlyProfit.value * 12, currency, rates)} at full share
+              </div>
+            </div>
+          </div>
+        ) : (
+          <p className="text-[11px] text-slate-400 mt-3">
+            Add a selling price and a monthly sales figure (or a real BSR) to project monthly profit automatically.
+          </p>
+        )}
+
+        <p className="text-[10px] text-slate-500 mt-2.5">
+          {f.inputs.supplierCost.status === 'verified'
+            ? `Projection only — based on your VERIFIED supplier cost of ${formatMoney(f.inputs.supplierCost.value ?? 0, currency, rates)} × the monthly units shown above.`
+            : 'Projection only — supplier cost is an automatic 25% baseline until you enter your real Alibaba quote, which flips it to VER and refreshes every figure above.'}
+        </p>
       </div>
 
       {/* NEW: Amazon BSR Sales Velocity Estimator + Keepa 90-Day Price History Row */}
@@ -1005,9 +1095,16 @@ export const AnalyzerView: React.FC<Props> = ({
                   handleMetricChange('supplierCost', e.target.value, 'verified', 'Verified supplier quote (user entered)')
                 }
                 placeholder="Enter real supplier cost"
-                className="w-full rounded-xl bg-slate-950 border border-slate-800 px-3 py-2 text-sm text-white placeholder-rose-400/70 focus:outline-none focus:border-sky-500"
+                className={`w-full rounded-xl bg-slate-950 border px-3 py-2 text-sm text-white placeholder-rose-400/70 focus:outline-none focus:border-sky-500 ${
+                  f.inputs.supplierCost.status === 'estimated' ? 'border-amber-500/35' : 'border-slate-800'
+                }`}
               />
               <p className="text-[10px] text-slate-500 truncate">{f.inputs.supplierCost.source}</p>
+              {f.inputs.supplierCost.status === 'estimated' && (
+                <p className="text-[10px] text-amber-300/90">
+                  Pre-filled automatically at 25% of the selling price — type your real Alibaba quote and it switches to VER instantly.
+                </p>
+              )}
             </div>
           </div>
 

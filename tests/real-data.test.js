@@ -332,3 +332,63 @@ test('COMPARE PICKER: searchable input + filtered dropdown replaces the plain se
   assert.ok(/p\.asin/.test(cmp) && /p\.category/.test(cmp), 'search must cover title, category and ASIN');
   assert.ok(/onAdd\(p\.id\)/.test(cmp), 'clicking a result must add it to the comparison');
 });
+
+// ==================== AUTOMATIC SMART DEFAULTS (always labelled Est.) ====================
+import { enrichProduct } from '../server/index.js';
+
+test('AUTO PROFIT: missing supplier cost/weight are pre-filled as 25% of price and 0.45 lb — labelled estimated, never verified', () => {
+  const p = enrichProduct({
+    id: 'auto-1',
+    title: 'Test Widget',
+    platform: 'amazon',
+    category: 'home_kitchen',
+    sellingPrice: { value: 40, status: 'verified', source: 'Amazon listing' },
+    supplierCost: null,
+    weightLb: null,
+  });
+  const inputs = p.financials.inputs;
+  assert.equal(inputs.supplierCost.value, 10, '25% of a $40 selling price');
+  assert.equal(inputs.supplierCost.status, 'estimated', 'must be labelled EST, not VER');
+  assert.equal(inputs.weightLb.value, 0.45);
+  assert.equal(inputs.weightLb.status, 'estimated');
+  assert.notEqual(p.financials.active.netProfit.value, null, 'net profit must be complete automatically');
+  assert.notEqual(p.financials.active.marginPct.value, null, 'margin must be complete automatically');
+  assert.notEqual(p.financials.active.fbaFulfillmentFee.value, null, 'FBA fee breakdown must be complete');
+});
+
+test('AUTO PROFIT: a real user quote/weight overrides the baseline and stays VERIFIED', () => {
+  const p = enrichProduct({
+    id: 'auto-2',
+    title: 'Test Widget',
+    platform: 'amazon',
+    category: 'home_kitchen',
+    sellingPrice: 40,
+    supplierCost: { value: 4.25, status: 'verified', source: 'Verified supplier quote (user entered)' },
+    weightLb: { value: 1.2, status: 'verified', source: 'User-verified packaged weight' },
+  });
+  assert.equal(p.financials.inputs.supplierCost.value, 4.25);
+  assert.equal(p.financials.inputs.supplierCost.status, 'verified');
+  assert.equal(p.financials.inputs.weightLb.value, 1.2);
+  assert.equal(p.financials.inputs.weightLb.status, 'verified');
+});
+
+test('AUTO PROFIT: estimates are never persisted as real inputs (only VER is saved)', () => {
+  const analyzer = readFileSync(new URL('../src/components/AnalyzerView.tsx', import.meta.url), 'utf8');
+  const start = analyzer.indexOf("const verifiedCost");
+  const save = analyzer.slice(start, analyzer.indexOf('const handleRunSupplierLookup'));
+  assert.ok(/status === 'verified'/.test(save), 'the save call must be gated on verified provenance');
+  assert.ok(/supplierCost: verifiedCost/.test(save) && /weightLb: verifiedWeight/.test(save), 'estimates must be stripped before saving');
+});
+
+test('MONTHLY PROFIT CARD: net profit per unit x monthly sales + 15% conservative share', () => {
+  const analyzer = readFileSync(new URL('../src/components/AnalyzerView.tsx', import.meta.url), 'utf8');
+  assert.ok(/Est\. Monthly Net Profit/.test(analyzer), 'the projection card must exist in the calculator');
+  assert.ok(/unitProfitValue \* monthlyUnitsValue/.test(analyzer), 'full market share = unit profit x monthly units');
+  assert.ok(/0\.15/.test(analyzer), 'a 15% conservative market-share figure must be computed');
+  assert.ok(/Full Market Share/.test(analyzer) && /15% Conservative Share/.test(analyzer), 'both figures must be shown');
+});
+
+test('CARD BADGE: estimated supplier cost shows a subtle Est. tag next to the margin', () => {
+  const card = readFileSync(new URL('../src/components/ProductGridCard.tsx', import.meta.url), 'utf8');
+  assert.ok(/supplierCostIsEstimate/.test(card) && /Est\./.test(card), 'the margin chip needs the Est. tag');
+});

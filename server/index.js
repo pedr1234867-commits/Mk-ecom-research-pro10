@@ -266,8 +266,48 @@ export function enrichProduct(product, settings = {}) {
   const rankCategoryKey = merged.bsrCategory ? categoryKeyFromAmazonLabel(merged.bsrCategory) : null;
   if (rankCategoryKey) merged.category = rankCategoryKey;
 
-  const financials = calculateFinancials(merged);
+  // ==================== AUTOMATIC SMART DEFAULTS (always labelled Est.) ====================
+  // Every card + the calculator show a complete Net Profit / Margin / FBA fee breakdown without
+  // waiting for the user. These are clearly-labelled ESTIMATES, never "Verified":
+  //   • Supplier unit cost → 25% of the selling price (typical Alibaba→Amazon sourcing ratio)
+  //   • Packaged weight    → 0.45 lb (average small-parcel unit)
+  // The moment the user types a real Alibaba quote or weight, that field carries status
+  // 'verified' and overwrites the baseline everywhere (saved permanently).
+  const rawValue = (field) => {
+    if (field === null || field === undefined) return null;
+    const v = typeof field === 'object' ? field.value : field;
+    if (v === null || v === undefined || v === '') return null;
+    const n = Number(v);
+    return Number.isFinite(n) && n > 0 ? n : null;
+  };
+  const priceForDefaults = rawValue(merged.sellingPrice);
+  const financialInputs = { ...merged };
+  if (rawValue(merged.supplierCost) === null && priceForDefaults !== null) {
+    const est = Math.round(priceForDefaults * 0.25 * 100) / 100;
+    financialInputs.supplierCost = {
+      value: est > 0 ? est : 0.01,
+      status: 'estimated',
+      source: `Est. baseline — 25% of $${priceForDefaults.toFixed(2)} selling price · type your Alibaba quote to verify`,
+      smartDefault: true,
+    };
+  }
+  if (rawValue(merged.weightLb) === null) {
+    financialInputs.weightLb = {
+      value: 0.45,
+      status: 'estimated',
+      source: 'Est. baseline — 0.45 lb average packaged weight · type the real weight to verify',
+      smartDefault: true,
+    };
+  }
+
+  const financials = calculateFinancials(financialInputs);
   const authenticity = analyzeAuthenticityRisk(merged);
+
+  // Surface the automatic defaults on the product itself so cards & the calculator agree,
+  // while keeping the user's real (verified) numbers untouched when present.
+  if (financialInputs.supplierCost !== merged.supplierCost) merged.supplierCost = financialInputs.supplierCost;
+  if (financialInputs.weightLb !== merged.weightLb) merged.weightLb = financialInputs.weightLb;
+
   const review = generateProductReview(merged, financials, authenticity);
   let bsrDemand = estimateBsrDemand({
     bsr: merged.bsr,

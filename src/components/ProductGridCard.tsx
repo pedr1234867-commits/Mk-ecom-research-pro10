@@ -75,6 +75,9 @@ export const ProductGridCard: React.FC<Props> = ({
   const price = product.financials.inputs.sellingPrice.value;
   const realBsr = product.bsrDemand?.bsr?.value ?? product.bsr ?? null;
   const supplierCostValue = product.financials?.inputs?.supplierCost?.value ?? null;
+  const supplierCostStatus = product.financials?.inputs?.supplierCost?.status ?? 'missing';
+  const supplierCostIsEstimate = supplierCostStatus === 'estimated';
+  const netProfitValue = product.financials?.active?.netProfit?.value ?? null;
   const landedDeps: string[] = product.financials?.inputs?.landedUnitCost?.missingDependencies || [];
   const monthlyUnits = product.bsrDemand?.monthlyUnits?.value ?? null;
   // Shopify has NO Amazon BSR — its demand figure is a labelled store estimate, never a BSR.
@@ -238,7 +241,17 @@ export const ProductGridCard: React.FC<Props> = ({
               Profit Margin:
             </span>
             {marginPct != null ? (
-              <span className="text-[12.5px] font-bold text-emerald-400 tabular-nums">{Math.round(marginPct)}%</span>
+              <span className="inline-flex items-center gap-1.5">
+                <span className="text-[12.5px] font-bold text-emerald-400 tabular-nums">{Math.round(marginPct)}%</span>
+                {supplierCostIsEstimate && (
+                  <span
+                    className="text-[8.5px] font-bold uppercase tracking-wide px-1 py-[1px] rounded border border-amber-500/35 bg-amber-500/10 text-amber-300/90"
+                    title={`Estimate only — supplier cost pre-filled at 25% of the selling price ($${supplierCostValue?.toFixed(2)}). Type your real Alibaba quote in the calculator to switch this to VER.`}
+                  >
+                    Est.
+                  </span>
+                )}
+              </span>
             ) : (
               <button
                 type="button"
