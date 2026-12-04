@@ -76,7 +76,7 @@ export const CompareView: React.FC<Props> = ({
 
   return (
     <div className="space-y-4 pb-8">
-      <div className="rounded-2xl border border-slate-800 bg-slate-900/80 p-4 flex flex-wrap items-center justify-between gap-3">
+      <div className="rounded-2xl border border-slate-800 bg-slate-900/80 p-4 flex flex-wrap items-center justify-between gap-3 min-w-0">
         <div className="flex items-center gap-2.5">
           <div className="p-2 rounded-xl bg-sky-500/15 text-sky-400 border border-sky-500/30">
             <GitCompare className="w-5 h-5" />
@@ -90,7 +90,7 @@ export const CompareView: React.FC<Props> = ({
         </div>
 
         {items.length < 4 && availableToAdd.length > 0 && (
-          <div className="relative" ref={pickerRef}>
+          <div className="relative w-full sm:w-auto" ref={pickerRef}>
             <div className="relative">
               <Search className="w-3.5 h-3.5 text-slate-500 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
               <input
@@ -114,7 +114,7 @@ export const CompareView: React.FC<Props> = ({
                 }}
                 placeholder="+ Add product to compare… (title, category or ASIN)"
                 aria-label="Search products to add to comparison"
-                className="w-full sm:w-[320px] text-xs bg-slate-950 border border-slate-700 rounded-xl pl-8 pr-8 py-2 text-slate-200 placeholder-slate-500 focus:outline-none focus:border-emerald-500"
+                className="w-full sm:w-[330px] text-[11.5px] sm:text-xs bg-slate-950 border border-slate-700 rounded-xl pl-8 pr-8 py-2 text-slate-200 placeholder-slate-500 focus:outline-none focus:border-emerald-500"
               />
               {query && (
                 <button

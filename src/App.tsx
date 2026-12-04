@@ -116,6 +116,13 @@ export default function App() {
     savedItemsRef.current = savedItems;
   }, [savedItems]);
   const [compareItems, setCompareItems] = useState<EnrichedProduct[]>([]);
+  /** Compare picks made in this session — a stale server echo must not erase them. */
+  const compareItemsRef = useRef<EnrichedProduct[]>([]);
+  const pendingCompareAddRef = useRef<Map<string, EnrichedProduct>>(new Map());
+  const pendingCompareRemoveRef = useRef<Set<string>>(new Set());
+  useEffect(() => {
+    compareItemsRef.current = compareItems;
+  }, [compareItems]);
   const [activeProduct, setActiveProduct] = useState<EnrichedProduct | null>(null);
   const [liveFeedMeta, setLiveFeedMeta] = useState<{
     storesSucceeded: number;
@@ -298,7 +305,17 @@ export default function App() {
       const [m, cmp] = await Promise.all([fetchJson('/api/meta', 8000), fetchJson('/api/compare', 6000)]);
       if (m) setMeta(m);
       else setMeta((prev) => prev ?? FALLBACK_META);
-      if (cmp) setCompareItems(cmp.items || []);
+      if (cmp) {
+        const serverItems: EnrichedProduct[] = cmp.items || [];
+        const serverIds = new Set(serverItems.map((i: EnrichedProduct) => i.id));
+        pendingCompareAddRef.current.forEach((prod, id) => { if (serverIds.has(id)) pendingCompareAddRef.current.delete(id); });
+        pendingCompareRemoveRef.current.forEach((id) => { if (!serverIds.has(id)) pendingCompareRemoveRef.current.delete(id); });
+        const kept = [...pendingCompareAddRef.current.values()].filter((p) => !serverIds.has(p.id));
+        setCompareItems([
+          ...serverItems.filter((p) => !pendingCompareRemoveRef.current.has(p.id)),
+          ...kept,
+        ]);
+      }
     } catch {
       // never leave the user on the loading screen
     } finally {
@@ -909,33 +926,49 @@ export default function App() {
   };
 
   const handleToggleCompare = async (p: EnrichedProduct) => {
-    if (!p.isSaved && !p.isReferenceSample && !p.isLiveStoreFeed) {
-      await fetch('/api/saved', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(p),
-      });
-    }
     const exists = compareItems.some((c) => c.id === p.id);
-    let nextIds: string[];
-    if (exists) {
-      nextIds = compareItems.filter((c) => c.id !== p.id).map((c) => c.id);
-    } else {
-      if (compareItems.length >= 4) {
-        showToast('Max 4 products in comparison — remove one first');
-        return;
-      }
-      nextIds = [...compareItems.map((c) => c.id), p.id];
+    if (!exists && compareItems.length >= 4) {
+      showToast('Max 4 products in comparison — remove one first');
+      return;
     }
-    const res = await fetch('/api/compare', {
-      method: 'PUT',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ ids: nextIds }),
-    });
-    if (res.ok) {
-      await refreshAll();
+    // ---- optimistic: the column appears / disappears immediately ----
+    const snapshot = compareItems;
+    if (exists) {
+      pendingCompareRemoveRef.current.add(p.id);
+      pendingCompareAddRef.current.delete(p.id);
+      setCompareItems((items) => items.filter((c) => c.id !== p.id));
+      showToast('Removed from Comparison');
+    } else {
+      pendingCompareAddRef.current.set(p.id, p);
+      pendingCompareRemoveRef.current.delete(p.id);
+      setCompareItems((items) => [...items, p]);
+      showToast('Added to Comparison');
+    }
+    const nextIds = exists
+      ? snapshot.filter((c) => c.id !== p.id).map((c) => c.id)
+      : [...snapshot.map((c) => c.id), p.id];
+
+    try {
+      if (!p.isSaved && !p.isReferenceSample && !p.isLiveStoreFeed) {
+        fetch('/api/saved', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(p),
+        }).catch(() => undefined);
+      }
+      const res = await fetch('/api/compare', {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ ids: nextIds }),
+      });
+      if (!res.ok) throw new Error('compare rejected');
       setActiveProduct((cur) => (cur && cur.id === p.id ? { ...cur, isCompared: !exists } : cur));
-      showToast(exists ? 'Removed from Comparison' : 'Added to Comparison');
+      refreshAll(); // background — never blocks the picker
+    } catch {
+      pendingCompareAddRef.current.delete(p.id);
+      pendingCompareRemoveRef.current.delete(p.id);
+      setCompareItems(snapshot); // revert only on real failure
+      showToast('Could not update the comparison — server rejected it. Nothing was changed.');
     }
   };
 
