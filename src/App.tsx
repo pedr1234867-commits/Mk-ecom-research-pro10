@@ -2169,35 +2169,39 @@ export default function App() {
 
               {/* ==================== DEDICATED AMAZON & SHOPIFY SECTIONS ==================== */}
               {(tab === 'amazon' || tab === 'shopify') && (
-                <div className="space-y-3">
+                <div className="flex flex-col gap-3">
+                  {/* While a search is live the RESULTS come first: the dashboard widgets below are
+                      pushed under them with order-last, so nothing has to be scrolled into view. */}
                   {/* Phones: Xray Market Scan bar (the header pill is desktop-only) */}
                   <button
                     type="button"
                     onClick={() => setXrayOpen(true)}
-                    className="sm:hidden w-full flex items-center justify-center gap-2 py-2.5 rounded-xl bg-cyan-500/12 border border-cyan-500/35 text-[12px] font-extrabold text-cyan-200"
+                    className={`sm:hidden w-full flex items-center justify-center gap-2 py-2.5 rounded-xl bg-cyan-500/12 border border-cyan-500/35 text-[12px] font-extrabold text-cyan-200 ${isSearching ? 'order-last' : ''}`}
                   >
                     <ScanLine className="w-4 h-4" /> Xray Market Scan
                     {!xrayUnlocked && <Lock className="w-3.5 h-3.5 opacity-80" />}
                   </button>
 
                   {/* ✨ Ask AI Hunter — plain-English product finder, right below the search bar */}
-                  <Suspense
-                    fallback={
-                      <div className="rounded-2xl border border-slate-800 bg-[#0E141B] px-3.5 py-3 text-[11.5px] text-slate-500">
-                        Loading Ask AI Hunter…
-                      </div>
-                    }
-                  >
-                    <AskAIHunter
-                      products={allCatalog.length ? allCatalog : filteredSectionProducts}
-                      unlocked={aiHunterUnlocked}
-                      onUpgrade={openUpgradeModal}
-                      variant="bar"
-                    />
-                  </Suspense>
+                  <div className={isSearching ? 'order-last' : ''}>
+                    <Suspense
+                      fallback={
+                        <div className="rounded-2xl border border-slate-800 bg-[#0E141B] px-3.5 py-3 text-[11.5px] text-slate-500">
+                          Loading Ask AI Hunter…
+                        </div>
+                      }
+                    >
+                      <AskAIHunter
+                        products={allCatalog.length ? allCatalog : filteredSectionProducts}
+                        unlocked={aiHunterUnlocked}
+                        onUpgrade={openUpgradeModal}
+                        variant="bar"
+                      />
+                    </Suspense>
+                  </div>
 
                   {/* 1. Page title + live-sync status (search & sort live in the header) */}
-                  <div className="rounded-2xl border border-[#1E293B] bg-[#131A22] p-3.5 space-y-2.5">
+                  <div className={`rounded-2xl border border-[#1E293B] bg-[#131A22] p-3.5 space-y-2.5 ${isSearching ? 'order-last' : ''}`}>
                   <div className="flex flex-wrap items-start justify-between gap-2">
                     <div className="min-w-0">
                       <h1 className="text-xl sm:text-[26px] font-extrabold tracking-tight leading-tight text-white">
@@ -2377,7 +2381,7 @@ export default function App() {
                   </div>
 
                   {/* 2. Slim Collapsible Daily Winning Pick Spotlight Strip (Cleanly tucked below search) */}
-                  {tab === 'amazon' && dailyPick && (
+                  {!isSearching && tab === 'amazon' && dailyPick && (
                     <ErrorBoundary sectionName="Daily Winning Pick">
                       <DailyWinningPickCard
                         dailyPick={dailyPick}
@@ -2390,8 +2394,8 @@ export default function App() {
                     </ErrorBoundary>
                   )}
 
-                  {/* 3. Dedicated Category Sections Strip */}
-                  <CategoryStrip
+                  {/* 3. Dedicated Category Sections Strip (dashboard only — never pushes results down) */}
+                  {!isSearching && <CategoryStrip
                     selected={selectedCategory}
                     counts={categoryCounts}
                     totalCount={sectionBaseProducts.length}
@@ -2401,63 +2405,65 @@ export default function App() {
                       setTab(p);
                       setSelectedCategory('all');
                     }}
-                  />
+                  />}
 
-                  {/* Risk / Live-search filter bar (search + sort live in the top header) */}
-                  <div className="flex flex-wrap items-center gap-2">
-                    {tab === 'amazon' && activeAmazonProvider && searchQuery.trim().length >= 2 && (
+                  {/* Risk / Live-search filter bar — dashboard only: while a search is on, nothing filters the results */}
+                  {!isSearching && (
+                    <div className="flex flex-wrap items-center gap-2">
+                      {!isSearching && tab === 'amazon' && activeAmazonProvider && searchQuery.trim().length >= 2 && (
+                        <button
+                          type="button"
+                          disabled={searchBusy}
+                          onClick={() => handleUniversalSearch(searchQuery.trim())}
+                          className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full bg-emerald-500 hover:bg-emerald-400 text-slate-950 text-[11.5px] font-extrabold shrink-0 transition-colors"
+                        >
+                          {fetchingUrl ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Search className="w-3.5 h-3.5" />}
+                          Search LIVE Amazon: &ldquo;{searchQuery.trim().slice(0, 18)}&rdquo;
+                        </button>
+                      )}
+                      <select
+                        value={riskFilter}
+                        onChange={(e) => {
+                          setRiskFilter(e.target.value as 'all' | 'LOW' | 'MODERATE' | 'HIGH' | 'CRITICAL');
+                          setVisibleCount(24);
+                        }}
+                        className="rounded-full bg-[#131A22] border border-[#1E293B] px-3 py-2 text-[11.5px] font-semibold text-slate-200 focus:outline-none focus:border-emerald-500"
+                      >
+                        <option value="all">All Risks</option>
+                        <option value="LOW">Low Risk (Safe)</option>
+                        <option value="MODERATE">Moderate Risk</option>
+                        <option value="HIGH">High Risk</option>
+                        <option value="CRITICAL">Critical Counterfeit</option>
+                      </select>
                       <button
                         type="button"
-                        disabled={searchBusy}
-                        onClick={() => handleUniversalSearch(searchQuery.trim())}
-                        className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full bg-emerald-500 hover:bg-emerald-400 text-slate-950 text-[11.5px] font-extrabold shrink-0 transition-colors"
+                        onClick={() => {
+                          setCompleteOnly((v) => !v);
+                          setVisibleCount(24);
+                        }}
+                        className={`px-3.5 py-2 rounded-full text-[11.5px] font-semibold border transition-colors ${
+                          completeOnly
+                            ? 'bg-emerald-500/15 text-emerald-300 border-emerald-500/40'
+                            : 'bg-[#131A22] text-slate-300 border-[#1E293B] hover:border-[#2A3A4D]'
+                        }`}
+                        title="Show only products that already have real supplier cost + full Monthly/Yearly Net Profit"
                       >
-                        {fetchingUrl ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Search className="w-3.5 h-3.5" />}
-                        Search LIVE Amazon: &ldquo;{searchQuery.trim().slice(0, 18)}&rdquo;
+                        {completeOnly ? '✓ Complete Profit Only' : 'Complete Profit Ready'}
                       </button>
-                    )}
-                    <select
-                      value={riskFilter}
-                      onChange={(e) => {
-                        setRiskFilter(e.target.value as 'all' | 'LOW' | 'MODERATE' | 'HIGH' | 'CRITICAL');
-                        setVisibleCount(24);
-                      }}
-                      className="rounded-full bg-[#131A22] border border-[#1E293B] px-3 py-2 text-[11.5px] font-semibold text-slate-200 focus:outline-none focus:border-emerald-500"
-                    >
-                      <option value="all">All Risks</option>
-                      <option value="LOW">Low Risk (Safe)</option>
-                      <option value="MODERATE">Moderate Risk</option>
-                      <option value="HIGH">High Risk</option>
-                      <option value="CRITICAL">Critical Counterfeit</option>
-                    </select>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setCompleteOnly((v) => !v);
-                        setVisibleCount(24);
-                      }}
-                      className={`px-3.5 py-2 rounded-full text-[11.5px] font-semibold border transition-colors ${
-                        completeOnly
-                          ? 'bg-emerald-500/15 text-emerald-300 border-emerald-500/40'
-                          : 'bg-[#131A22] text-slate-300 border-[#1E293B] hover:border-[#2A3A4D]'
-                      }`}
-                      title="Show only products that already have real supplier cost + full Monthly/Yearly Net Profit"
-                    >
-                      {completeOnly ? '✓ Complete Profit Only' : 'Complete Profit Ready'}
-                    </button>
-                    {searchQuery.trim() && (
-                      <button
-                        type="button"
-                        onClick={() => setSearchQuery('')}
-                        className="px-3 py-2 rounded-full text-[11.5px] font-semibold text-slate-400 hover:text-white border border-[#1E293B]"
-                      >
-                        Clear search
-                      </button>
-                    )}
-                  </div>
+                      {searchQuery.trim() && (
+                        <button
+                          type="button"
+                          onClick={() => setSearchQuery('')}
+                          className="px-3 py-2 rounded-full text-[11.5px] font-semibold text-slate-400 hover:text-white border border-[#1E293B]"
+                        >
+                          Clear search
+                        </button>
+                      )}
+                    </div>
+                  )}
 
                   {/* Advanced Winning Filters Row (Price Range, Min Winning Score, Low Competition, High Profit) */}
-                  <div className="rounded-xl border border-slate-800/80 bg-slate-900/60 px-3 py-2.5 flex flex-wrap items-center gap-2 text-xs">
+                  <div className={`rounded-xl border border-slate-800/80 bg-slate-900/60 px-3 py-2.5 flex flex-wrap items-center gap-2 text-xs ${isSearching ? 'order-last' : ''}`}>
                     {/* Price Range Quick Presets */}
                     <div className="flex items-center gap-1 flex-wrap">
                       <span className="text-[10px] font-bold uppercase text-slate-500 mr-0.5">Price:</span>
@@ -2751,22 +2757,18 @@ export default function App() {
                   )}
 
                   {/* Xray-style niche KPI summary bar */}
-                  <XraySummaryBar
-                    products={filteredSectionProducts}
-                    currency={currency}
-                    rates={rates}
-                  />
+                  {!isSearching && (
+                    <XraySummaryBar
+                      products={filteredSectionProducts}
+                      currency={currency}
+                      rates={rates}
+                    />
+                  )}
 
                   {/* Results count + view switcher (cards vs Xray table) */}
                   <div className="flex items-center justify-between gap-2 flex-wrap text-xs text-slate-400 px-0.5">
                     <span>
-                      {isSearching ? (
-                        <>
-                          Showing <strong className="text-white">{displayedProducts.length}</strong> of{' '}
-                          <strong className="text-white">{resultsCountForQuery}</strong> match
-                          {resultsCountForQuery === 1 ? '' : 'es'} for &ldquo;{trimmedSearch}&rdquo;
-                        </>
-                      ) : catalogState !== 'ready' && filteredSectionProducts.length === 0 ? (
+                      {isSearching ? null : catalogState !== 'ready' && filteredSectionProducts.length === 0 ? (
                         <span>
                           {catalogState === 'loading' ? 'Loading the full catalogue…' : 'Catalogue unavailable — retrying'}
                         </span>
@@ -2890,9 +2892,7 @@ export default function App() {
                             ) : (
                               <Search className="w-3.5 h-3.5" />
                             )}
-                            {searchBusy || liveSearch.pending ? 'Searching live…' : `${liveSearch.items.length} result${liveSearch.items.length === 1 ? '' : 's'}`}
-                            <span className="text-slate-400 font-medium">for</span>
-                            <span className="text-white">“{liveSearch.query}”</span>
+                            {searchBusy || liveSearch.pending ? 'Searching live Amazon & Shopify…' : 'Live search'}
                           </span>
                           {liveSearch.liveCount > 0 && (
                             <span className="text-[11px] font-bold px-2 py-0.5 rounded-full bg-emerald-500/20 text-emerald-300 border border-emerald-500/40">
