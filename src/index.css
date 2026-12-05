@@ -33,6 +33,51 @@
   }
 }
 
+/* ============================================================================
+   WINDOWS / EDGE NATIVE DROPDOWNS
+   Chromium paints <option> popups with the OS default (white bg, white text on
+   our dark theme = invisible). color-scheme + an explicit option colour makes
+   every <select> menu dark and readable on Windows, macOS, Linux and Android.
+   ========================================================================== */
+select {
+  color-scheme: dark;
+}
+
+select option,
+select optgroup {
+  background-color: #131a22;
+  color: #ffffff;
+}
+
+select option:checked,
+select option:hover {
+  background-color: #1e293b;
+  color: #ffffff;
+}
+
+/* ============================================================================
+   iOS PWA MODALS — keep the header clear of the status bar / Dynamic Island.
+   .modal-shell owns the safe-area padding; .modal-card caps its height so the
+   title and the ✕ button are never clipped or blurred under the notch.
+   ========================================================================== */
+.modal-shell {
+  padding-top: max(1rem, env(safe-area-inset-top, 0px));
+  padding-bottom: max(0.75rem, env(safe-area-inset-bottom, 0px));
+}
+
+.modal-card {
+  max-height: calc(100vh - max(1.5rem, env(safe-area-inset-top, 0px)) - env(safe-area-inset-bottom, 0px));
+  max-height: calc(100dvh - max(1.5rem, env(safe-area-inset-top, 0px)) - env(safe-area-inset-bottom, 0px));
+}
+
+/* Solid (never blurred) header strip for every modal / drawer. */
+.modal-head {
+  position: sticky;
+  top: 0;
+  z-index: 20;
+  background-color: #0b0f14;
+}
+
 ::-webkit-scrollbar {
   width: 6px;
   height: 6px;

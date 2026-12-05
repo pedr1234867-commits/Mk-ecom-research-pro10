@@ -30,6 +30,7 @@ import {
   Menu,
   X,
   ScanLine,
+  ArrowLeft,
 } from 'lucide-react';
 import { AuthUser, EnrichedProduct, MetaResponse, DailyWinningPick } from './types';
 import { ProductCard } from './components/ProductCard';
@@ -243,6 +244,8 @@ export default function App() {
     pending: boolean;
   } | null>(null);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  // Where the mobile ← Back button returns to (the last browsing tab, never Calculator itself).
+  const lastMainTabRef = useRef<Tab>('dashboard');
   const [asinFetchingIds, setAsinFetchingIds] = useState<string[]>([]);
   const [asinFetchErrors, setAsinFetchErrors] = useState<Record<string, string>>({});
   const [serverSearch, setServerSearch] = useState<{ key: string; total: number; items: EnrichedProduct[] }>({
@@ -321,6 +324,16 @@ export default function App() {
   // Pro Plus Elite capability flags come from the server entitlements (owner always has them).
   const xrayUnlocked = Boolean(ent?.xray) || isAdminUnlocked;
   const aiHunterUnlocked = Boolean(ent?.aiHunter) || isAdminUnlocked;
+  // Navbar plan pill: free visitors see a single "Upgrade" CTA, paying members see their plan.
+  const planBadgeLabel = (() => {
+    if (isAdminUnlocked) return 'Owner';
+    if (ent?.tier === 'elite') return 'Elite Plan';
+    if (ent?.tier === 'pro_plus') return 'Pro Plus Plan';
+    if (ent?.tier === 'friend') return 'Friend VIP';
+    if (ent?.tier === 'pro') return 'Pro Plan';
+    if (isPro) return 'Pro Plan';
+    return null;
+  })();
   // Every visitor — guest or free account — gets 3 free live-search credits per day
   // (tracked server-side per device); Pro / BYOK / owner are unlimited.
   const freeCreditsLeft = !isPro && !hasByokKey ? liveQuota?.remaining ?? 3 : 0;
@@ -697,6 +710,11 @@ export default function App() {
     observer.observe(el);
     return () => observer.disconnect();
   }, [tab, visibleCount, allCatalog.length]);
+
+  // Remember the last non-detail tab so ← Back lands where the user came from.
+  useEffect(() => {
+    if (tab !== 'calculator') lastMainTabRef.current = tab;
+  }, [tab]);
 
   const handleRefreshLiveFeed = async () => {
     setRefreshingLive(true);
@@ -1572,6 +1590,10 @@ export default function App() {
   const displayedProducts = (searchResultProducts ?? freeLimitedProducts.slice(0, visibleCount)).map((p) =>
     applyLocalRealData(p),
   );
+  // How many results exist in total vs. how many are painted right now (drives the
+  // "Show all matching results" control — every match is always reachable).
+  const totalAvailableProducts = searchResultProducts ? searchResultProducts.length : freeLimitedProducts.length;
+  const hasMoreProducts = displayedProducts.length < totalAvailableProducts;
 
   const desktopNav: Array<{
     id: Tab;
@@ -1918,12 +1940,27 @@ export default function App() {
                 <button
                   type="button"
                   onClick={() => openUpgradeModal()}
-                  className="hidden sm:inline-flex items-center gap-1.5 px-3 py-2 rounded-full bg-emerald-500 hover:bg-emerald-400 text-slate-950 text-[11.5px] font-extrabold transition-colors"
+                  title="Upgrade your research plan"
+                  className="hidden sm:inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full bg-gradient-to-r from-emerald-500 to-teal-400 hover:from-emerald-400 hover:to-teal-300 text-slate-950 text-[11.5px] font-extrabold tracking-tight shadow-lg shadow-emerald-500/20 transition-colors"
                 >
                   <Crown className="w-3.5 h-3.5" />
-                  Upgrade to Pro
+                  Upgrade
                 </button>
-              ) : null}
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => openUpgradeModal()}
+                  title="Your current plan"
+                  className={`hidden sm:inline-flex items-center gap-1.5 px-3 py-2 rounded-full border text-[11.5px] font-extrabold transition-colors ${
+                    isAdminUnlocked
+                      ? 'bg-amber-500/12 border-amber-500/35 text-amber-200 hover:bg-amber-500/20'
+                      : 'bg-emerald-500/12 border-emerald-500/35 text-emerald-200 hover:bg-emerald-500/20'
+                  }`}
+                >
+                  <Crown className="w-3.5 h-3.5" />
+                  {planBadgeLabel}
+                </button>
+              )}
 
               {authUser ? (
                 <div className="inline-flex items-center gap-1.5 px-2.5 py-2 rounded-full bg-[#131A22] border border-[#1E293B] text-[11px]">
@@ -2009,16 +2046,36 @@ export default function App() {
           </nav>
 
           {/* Compact sort for phones */}
-          <div className="md:hidden flex items-center gap-2 px-3 pb-2">
+          <div className="md:hidden flex items-center gap-2 px-3 pb-2 overflow-x-auto no-scrollbar">
+            {/* ← Back — one tap out of any sub-page in the installed PWA / mobile browser */}
+            {tab !== 'dashboard' && (
+              <button
+                type="button"
+                onClick={() => {
+                  const back = lastMainTabRef.current;
+                  setTab(tab === 'calculator' && back && back !== 'calculator' ? back : 'dashboard');
+                  setSelectedCategory('all');
+                }}
+                className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-full bg-[#131A22] border border-[#1E293B] text-slate-200 active:bg-[#1B2530] text-[10.5px] font-extrabold shrink-0"
+                aria-label="Back to previous page"
+                title="Back"
+              >
+                <ArrowLeft className="w-3.5 h-3.5" /> Back
+              </button>
+            )}
             <button
               type="button"
               onClick={() => openUpgradeModal()}
-              className="sm:hidden inline-flex items-center gap-1 px-2.5 py-1.5 rounded-full bg-emerald-500 text-slate-950 text-[10.5px] font-extrabold"
+              className={`sm:hidden inline-flex items-center gap-1 px-2.5 py-1.5 rounded-full text-[10.5px] font-extrabold shrink-0 ${
+                isPro
+                  ? 'bg-emerald-500/12 border border-emerald-500/35 text-emerald-200'
+                  : 'bg-gradient-to-r from-emerald-500 to-teal-400 text-slate-950 shadow shadow-emerald-500/20'
+              }`}
+              title={isPro ? 'Your current plan' : 'Upgrade your research plan'}
             >
-              <Crown className="w-3 h-3" /> Pro $19
+              <Crown className="w-3 h-3" /> {isPro ? planBadgeLabel : 'Upgrade'}
             </button>
-            <div className="ml-auto flex items-center gap-1 rounded-full bg-[#131A22] border border-[#1E293B] pl-2.5 pr-1 py-0.5">
-              <span className="text-[10px] font-semibold text-slate-500">Sort:</span>
+            <div className="ml-auto flex items-center gap-1 rounded-full bg-[#131A22] border border-[#1E293B] pl-2.5 pr-1 py-0.5 shrink-0">
               <select
                 value={sortBy}
                 onChange={(e) => {
@@ -2646,6 +2703,31 @@ export default function App() {
                     </div>
                   </div>
 
+                  {/* Full-result control — every match is one tap away, never a "handful" */}
+                  {isSearching && isPro && hasMoreProducts && (
+                    <div className="mb-3 flex flex-wrap items-center gap-x-3 gap-y-2 rounded-xl border border-emerald-500/30 bg-emerald-500/[0.06] px-3 py-2">
+                      <span className="text-[11.5px] font-bold text-emerald-200">
+                        Showing {displayedProducts.length} of {totalAvailableProducts || searchTotal} matching products for “{trimmedSearch}”
+                      </span>
+                      <div className="ml-auto flex items-center gap-2">
+                        <button
+                          type="button"
+                          onClick={() => setVisibleCount((n) => n + 24)}
+                          className="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 text-[11px] font-bold text-white"
+                        >
+                          Show 24 more
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setVisibleCount(totalAvailableProducts + 1)}
+                          className="px-3 py-1.5 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-slate-950 text-[11px] font-extrabold"
+                        >
+                          Show all {totalAvailableProducts || searchTotal} matching results
+                        </button>
+                      </div>
+                    </div>
+                  )}
+
                   {/* Product Grid with REAL Photos & REAL Verified Prices */}
                   {filteredSectionProducts.length === 0 ? (
                     <div className="rounded-2xl border border-dashed border-slate-800 bg-slate-900/40 p-10 text-center space-y-3">
@@ -2797,14 +2879,23 @@ export default function App() {
                       )}
 
                       <div className="flex items-center justify-center gap-3 flex-wrap pt-2">
-                        {displayedProducts.length < freeLimitedProducts.length && <div ref={loadMoreRef} className="h-px w-full" aria-hidden />}
-                        {displayedProducts.length < freeLimitedProducts.length && (
+                        {hasMoreProducts && <div ref={loadMoreRef} className="h-px w-full" aria-hidden />}
+                        {hasMoreProducts && (
                           <button
                             type="button"
                             onClick={() => setVisibleCount((n) => n + 24)}
                             className="px-6 py-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-700 text-xs font-bold text-white transition-colors"
                           >
-                            Show More Loaded ({freeLimitedProducts.length - displayedProducts.length} remaining)
+                            Load 24 more ({totalAvailableProducts - displayedProducts.length} remaining)
+                          </button>
+                        )}
+                        {hasMoreProducts && (
+                          <button
+                            type="button"
+                            onClick={() => setVisibleCount(totalAvailableProducts + 1)}
+                            className="px-6 py-2.5 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 text-xs font-extrabold transition-colors"
+                          >
+                            Show all {totalAvailableProducts} results
                           </button>
                         )}
 

@@ -1583,7 +1583,8 @@ export function createApp() {
       if (cached.length >= MIN_MATCHES) {
         return res.json({
           query, triggeredLive: false, cachedCount: cached.length, liveCount: 0,
-          items: cached.slice(0, 40), tier: ent.tier, note: 'Matched the cached database.',
+          // EVERY cached match is returned — the client paginates, nothing is silently dropped.
+          items: cached.slice(0, 250), tier: ent.tier, note: 'Matched the cached database.',
         });
       }
 
@@ -1615,10 +1616,28 @@ export function createApp() {
       const effectiveKeys = { ...store.settings.apiKeys, ...(byokScraperApiKey ? { byokScraperApiKey } : {}) };
       const liveItems = [];
 
-      // 1) Amazon live keyword search
+      // 1) Amazon live keyword search — ONE page is ~24 products; when a page comes back thin
+      //    and this account isn't burning a metered free/pro credit, top up with page 2 so a
+      //    live search always paints 20+ full products (prices, BSR-ready cards) not "a few".
+      const canTopUp = unlimited || Boolean(byokScraperApiKey);
       try {
-        const amazon = await searchLiveAmazonProducts(query, effectiveKeys, 1);
-        for (const p of amazon?.items || []) liveItems.push({ ...p, platform: 'amazon' });
+        const page1 = await searchLiveAmazonProducts(query, effectiveKeys, 1);
+        let amazonItems = page1?.items || [];
+        if (amazonItems.length < 20 && canTopUp) {
+          try {
+            const page2 = await searchLiveAmazonProducts(query, effectiveKeys, 2);
+            const seenAsins = new Set(amazonItems.map((p) => p.asin));
+            for (const p of page2?.items || []) {
+              if (p?.asin && !seenAsins.has(p.asin)) {
+                seenAsins.add(p.asin);
+                amazonItems.push(p);
+              }
+            }
+          } catch (err) {
+            console.log(`[search-live] amazon page 2 failed: ${String(err.message).slice(0, 120)}`);
+          }
+        }
+        for (const p of amazonItems.slice(0, 48)) liveItems.push({ ...p, platform: 'amazon' });
       } catch (err) {
         console.log(`[search-live] amazon failed: ${String(err.message).slice(0, 120)}`);
       }
@@ -1626,7 +1645,7 @@ export function createApp() {
       // 2) Shopify live store scan — keyword-filtered from the tracked stores
       try {
         const feed = await getLiveShopifyFeed(false);
-        const shopify = (feed?.products || []).filter(matches).slice(0, 10);
+        const shopify = (feed?.products || []).filter(matches).slice(0, 20);
         for (const p of shopify) liveItems.push({ ...p, platform: 'shopify' });
       } catch (err) {
         console.log(`[search-live] shopify failed: ${String(err.message).slice(0, 120)}`);
@@ -1662,7 +1681,7 @@ export function createApp() {
         cachedCount: cached.length,
         liveCount: persisted.length,
         savedToDatabase: persisted.length,
-        items: [...persisted, ...cached].slice(0, 40),
+        items: [...persisted, ...cached].slice(0, 250),
         tier: ent.tier,
         monthlySearches: monthly,
         monthlyLimit: ent.liveSearches,

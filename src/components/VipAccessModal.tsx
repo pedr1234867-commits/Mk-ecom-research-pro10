@@ -142,9 +142,9 @@ export const VipAccessModal: React.FC<Props> = ({
   const expiryLabel = vipPassExpiry ? new Date(vipPassExpiry).toLocaleDateString() : null;
 
   return (
-    <div className="fixed inset-0 z-[70] flex items-center justify-center bg-slate-950/85 backdrop-blur-sm p-4">
-      <div className="w-full max-w-md rounded-2xl bg-slate-900 border border-amber-500/40 shadow-2xl overflow-hidden">
-        <div className="flex items-center justify-between px-4 py-3 bg-gradient-to-r from-amber-500/25 via-amber-500/10 to-transparent border-b border-slate-800">
+    <div className="modal-shell fixed inset-0 z-[70] flex items-end sm:items-center justify-center bg-slate-950/85 backdrop-blur-sm px-3 sm:p-4 pb-3">
+      <div className="modal-card w-full max-w-md rounded-2xl bg-slate-900 border border-amber-500/40 shadow-2xl overflow-hidden flex flex-col">
+        <div className="modal-head flex items-center justify-between px-4 py-3 bg-[#0B0F14] border-b border-slate-800 rounded-t-2xl">
           <div className="flex items-center gap-2">
             <div className="w-8 h-8 rounded-xl bg-gradient-to-br from-amber-400 to-orange-500 flex items-center justify-center">
               <Crown className="w-4 h-4 text-slate-950" strokeWidth={2.5} />
@@ -159,7 +159,7 @@ export const VipAccessModal: React.FC<Props> = ({
           </button>
         </div>
 
-        <div className="p-4 space-y-3">
+        <div className="p-4 space-y-3 overflow-y-auto">
           <div className="grid grid-cols-2 gap-1.5 text-[10px] text-slate-300">
             <div className="flex items-center gap-1 rounded-lg bg-slate-950/70 border border-slate-800 px-2 py-1.5">
               <Zap className="w-3 h-3 text-emerald-400" /> Unlimited live credits

@@ -323,17 +323,17 @@ const LegalModal: React.FC<{ docKey: DocKey; onClose: () => void }> = ({ docKey,
   const Icon = doc.icon;
   return (
     <div
-      className="fixed inset-0 z-[70] flex items-end sm:items-center justify-center bg-slate-950/80 backdrop-blur-sm p-0 sm:p-4"
+      className="modal-shell fixed inset-0 z-[70] flex items-end sm:items-center justify-center bg-slate-950/80 backdrop-blur-sm px-0 sm:p-4"
       onClick={onClose}
       role="dialog"
       aria-modal="true"
       aria-label={doc.title}
     >
       <div
-        className="w-full sm:max-w-2xl max-h-[88vh] overflow-y-auto rounded-t-3xl sm:rounded-3xl border border-slate-700/70 bg-gradient-to-b from-slate-900 to-slate-950 shadow-2xl shadow-black/60"
+        className="modal-card w-full sm:max-w-2xl overflow-y-auto rounded-t-3xl sm:rounded-3xl border border-slate-700/70 bg-gradient-to-b from-slate-900 to-slate-950 shadow-2xl shadow-black/60"
         onClick={(e) => e.stopPropagation()}
       >
-        <div className="sticky top-0 z-10 flex items-center justify-between gap-3 px-5 py-4 border-b border-slate-800 bg-slate-900/95 backdrop-blur">
+        <div className="modal-head flex items-center justify-between gap-3 px-5 py-4 border-b border-slate-800 bg-[#0B0F14]">
           <div className="flex items-center gap-2.5 min-w-0">
             <div className="w-8 h-8 rounded-lg bg-emerald-500/15 border border-emerald-500/30 flex items-center justify-center shrink-0">
               <Icon className="w-4 h-4 text-emerald-400" />

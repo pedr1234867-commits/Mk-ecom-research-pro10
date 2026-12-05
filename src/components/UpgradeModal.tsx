@@ -156,10 +156,10 @@ export const UpgradeModal: React.FC<Props> = ({
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-slate-950/85 backdrop-blur-sm overflow-y-auto">
-      <div className="w-full max-w-3xl rounded-2xl border border-slate-800 bg-slate-900 shadow-2xl overflow-hidden my-auto max-h-[92vh] flex flex-col">
-        {/* Header */}
-        <div className="px-5 py-4 border-b border-slate-800 bg-gradient-to-r from-slate-950 via-slate-900 to-emerald-950/30 flex items-center justify-between gap-3">
+    <div className="modal-shell fixed inset-0 z-50 flex items-end sm:items-center justify-center px-3 sm:p-4 pb-3 bg-slate-950/85 backdrop-blur-sm overflow-y-auto">
+      <div className="modal-card w-full max-w-3xl rounded-2xl border border-slate-800 bg-slate-900 shadow-2xl overflow-hidden my-auto flex flex-col">
+        {/* Header — solid, never blurred or clipped under the iPhone status bar */}
+        <div className="modal-head px-4 sm:px-5 py-3.5 sm:py-4 border-b border-slate-800 bg-[#0B0F14] flex items-center justify-between gap-3 rounded-t-2xl">
           <div className="flex items-center gap-2.5">
             <div className="w-9 h-9 rounded-xl bg-gradient-to-br from-amber-400 to-orange-500 flex items-center justify-center shrink-0">
               <Crown className="w-5 h-5 text-slate-950" />
@@ -223,7 +223,17 @@ export const UpgradeModal: React.FC<Props> = ({
                 </span>
               </div>
               <div className="text-[10.5px] text-slate-400">
-                Free forever: first 5 products, 3 live searches/day, 5 saved, 2-item compare.
+                {tier === 'owner'
+                  ? 'Everything unlocked forever: full 350+ database, unlimited live searches, Xray Scanner & Ask AI Hunter.'
+                  : tier === 'elite'
+                    ? 'Everything in Pro Plus plus the Xray Market Scanner and Ask AI Hunter — unlimited searches, 10-product compare.'
+                    : tier === 'pro_plus'
+                      ? 'Everything automatic: unlimited live searches, real BSR fetch, CSV export, 200 saved, 5-item compare.'
+                      : tier === 'pro'
+                        ? 'Full 350+ database, manual profit calculator, 30 live searches/month, 50 saved, 3-item compare.'
+                        : tier === 'friend'
+                          ? 'Friend VIP access: full database and unlimited live searches while your invite is active.'
+                          : 'Free forever: first 5 products, 3 live searches/day, 5 saved, 2-item compare.'}
               </div>
             </div>
             <button
@@ -231,7 +241,7 @@ export const UpgradeModal: React.FC<Props> = ({
               onClick={onClose}
               className="px-2.5 py-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 border border-slate-700 text-[10.5px] font-bold text-slate-200 shrink-0"
             >
-              Continue on Free
+              {tier === 'free' ? 'Continue on Free' : 'Done'}
             </button>
           </div>
 

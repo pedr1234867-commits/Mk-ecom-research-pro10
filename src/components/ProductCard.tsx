@@ -186,7 +186,7 @@ export const ProductCard: React.FC<Props> = ({
       : 'text-rose-300';
 
   return (
-    <div className="w-full max-w-full rounded-2xl border border-slate-800 bg-slate-900/90 hover:border-slate-700/90 overflow-hidden transition-all shadow-sm">
+    <div data-product-card="true" className="w-full max-w-full rounded-2xl border border-slate-800 bg-slate-900/90 hover:border-slate-700/90 transition-all shadow-sm overflow-hidden">
       {/* Main Responsive Layout: Stacks cleanly on Mobile & Split-Screen (< xl); 3-Column Grid on Wide Desktop (xl+) */}
       <div className="p-3.5 sm:p-4 grid grid-cols-1 xl:grid-cols-[120px_minmax(0,1fr)_270px] gap-3.5 xl:gap-4 items-stretch min-w-0">
         {/* LEFT COLUMN: Product Photo (+ Compact Header on Mobile & Split-Screen) */}

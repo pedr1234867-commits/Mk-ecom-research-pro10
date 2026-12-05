@@ -63,9 +63,9 @@ export const OwnerUnlockModal: React.FC<Props> = ({ open, onClose, onUnlocked })
   };
 
   return (
-    <div className="fixed inset-0 z-[60] flex items-center justify-center bg-slate-950/80 backdrop-blur-sm p-4">
-      <div className="w-full max-w-md rounded-2xl bg-slate-900 border border-amber-500/40 shadow-2xl shadow-black/60 overflow-hidden">
-        <div className="flex items-center justify-between px-4 py-3 bg-gradient-to-r from-amber-500/20 to-transparent border-b border-slate-800">
+    <div className="modal-shell fixed inset-0 z-[60] flex items-end sm:items-center justify-center bg-slate-950/80 backdrop-blur-sm px-3 sm:p-4 pb-3">
+      <div className="modal-card w-full max-w-md rounded-2xl bg-slate-900 border border-amber-500/40 shadow-2xl shadow-black/60 overflow-hidden flex flex-col">
+        <div className="modal-head flex items-center justify-between px-4 py-3 bg-[#0B0F14] border-b border-slate-800 rounded-t-2xl">
           <div className="flex items-center gap-2">
             <div className="w-8 h-8 rounded-xl bg-amber-400 flex items-center justify-center">
               <KeyRound className="w-4 h-4 text-slate-950" strokeWidth={2.5} />
@@ -80,7 +80,7 @@ export const OwnerUnlockModal: React.FC<Props> = ({ open, onClose, onUnlocked })
           </button>
         </div>
 
-        <div className="p-4 space-y-3">
+        <div className="p-4 space-y-3 overflow-y-auto">
           <div className="text-[11px] text-slate-400 leading-relaxed">
             Enter the master owner password. Nothing is revealed until the server verifies it.
           </div>

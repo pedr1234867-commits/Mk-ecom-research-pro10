@@ -30,9 +30,9 @@ export const InstallInstructionsModal: React.FC<Props> = ({ open, onClose }) => 
   // Portaled to <body> so the overlay is always viewport-centred, even when triggered
   // from inside the sidebar (whose backdrop-filter would otherwise trap position: fixed).
   const content = (
-    <div className="fixed inset-0 z-[70] flex items-end sm:items-center justify-center bg-slate-950/80 backdrop-blur-sm p-0 sm:p-4 overflow-y-auto">
+    <div className="modal-shell fixed inset-0 z-[70] flex items-end sm:items-center justify-center bg-slate-950/80 backdrop-blur-sm px-0 sm:p-4 overflow-y-auto">
       <div className="w-full sm:max-w-md rounded-t-3xl sm:rounded-2xl bg-slate-900 border border-emerald-500/35 shadow-2xl shadow-black/60 overflow-hidden">
-        <div className="flex items-center justify-between px-4 py-3 bg-gradient-to-r from-emerald-500/20 to-transparent border-b border-slate-800">
+        <div className="modal-head flex items-center justify-between px-4 py-3 bg-[#0B0F14] border-b border-slate-800 rounded-t-3xl sm:rounded-t-2xl">
           <div className="flex items-center gap-2.5 min-w-0">
             <img src="/icons/icon-192.png" alt="Mk EcomResearch Pro" className="w-9 h-9 rounded-xl shrink-0" />
             <div className="min-w-0">

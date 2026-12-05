@@ -124,7 +124,7 @@ export const ProductGridCard: React.FC<Props> = ({
   const img = product.imageUrl || '';
 
   return (
-    <div className="group flex flex-col rounded-2xl bg-[#131A22] border border-[#1E293B] hover:border-[#2A3A4D] transition-colors overflow-visible">
+    <div data-product-card="true" className="group flex flex-col rounded-2xl bg-[#131A22] border border-[#1E293B] hover:border-[#2A3A4D] transition-colors overflow-visible">
       {/* ---------- Image ---------- */}
       <div className="relative rounded-t-2xl overflow-hidden bg-white">
         <button

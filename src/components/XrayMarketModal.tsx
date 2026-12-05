@@ -109,10 +109,10 @@ export const XrayMarketModal: React.FC<Props> = ({
   const hiddenCount = unlocked ? 0 : Math.max(0, rows.length - 3);
 
   return (
-    <div className="fixed inset-0 z-50 flex items-start justify-center p-2 sm:p-4 bg-slate-950/85 backdrop-blur-sm overflow-y-auto">
-      <div className="w-full max-w-6xl rounded-2xl border border-slate-800 bg-[#0B0F14] shadow-2xl my-2 sm:my-6 flex flex-col">
+    <div className="modal-shell fixed inset-0 z-50 flex items-start justify-center px-2 sm:p-4 pb-2 bg-slate-950/85 backdrop-blur-sm overflow-y-auto">
+      <div className="modal-card w-full max-w-6xl rounded-2xl border border-slate-800 bg-[#0B0F14] shadow-2xl my-2 sm:my-6 flex flex-col">
         {/* header */}
-        <div className="px-4 sm:px-5 py-3.5 border-b border-slate-800 bg-gradient-to-r from-slate-950 via-[#0B0F14] to-cyan-950/30 flex items-start justify-between gap-3 sticky top-0 rounded-t-2xl z-10">
+        <div className="modal-head px-4 sm:px-5 py-3.5 border-b border-slate-800 bg-[#0B0F14] flex items-start justify-between gap-3 rounded-t-2xl">
           <div className="flex items-start gap-2.5 min-w-0">
             <div className="w-9 h-9 rounded-xl bg-gradient-to-br from-cyan-400 to-sky-500 flex items-center justify-center shrink-0">
               <ScanLine className="w-5 h-5 text-slate-950" />

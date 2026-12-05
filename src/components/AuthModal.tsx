@@ -96,13 +96,13 @@ export const AuthModal: React.FC<Props> = ({
 
   return (
     <div
-      className="fixed inset-0 z-50 overflow-y-auto overscroll-contain bg-slate-950/80 backdrop-blur-sm flex items-start sm:items-center justify-center p-3 sm:p-4"
+      className="modal-shell fixed inset-0 z-50 overflow-y-auto overscroll-contain bg-slate-950/80 backdrop-blur-sm flex items-start sm:items-center justify-center px-3 sm:p-4 pb-3"
       role="dialog"
       aria-modal="true"
     >
-      <div className="w-full max-w-md my-auto rounded-2xl border border-slate-800 bg-slate-900 shadow-2xl overflow-visible max-h-none">
+      <div className="w-full max-w-md my-auto rounded-2xl border border-slate-800 bg-slate-900 shadow-2xl overflow-visible">
         {/* Top Bar */}
-        <div className="px-5 py-4 border-b border-slate-800 flex items-center justify-between gap-2 bg-slate-950/60">
+        <div className="modal-head px-5 py-3.5 border-b border-slate-800 flex items-center justify-between gap-2 bg-[#0B0F14] rounded-t-2xl">
           <div className="flex items-center gap-2">
             <div className="w-8 h-8 rounded-xl bg-gradient-to-br from-emerald-400 to-sky-500 flex items-center justify-center">
               <Sparkles className="w-4 h-4 text-slate-950" />
