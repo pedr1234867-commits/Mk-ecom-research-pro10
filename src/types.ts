@@ -337,6 +337,10 @@ export interface MetaResponse {
     hasCustomAdminPin?: boolean;
     saas?: {
       lemonSqueezyCheckoutUrl: string;
+      /** $39 Pro Plus checkout (optional — falls back to the Pro URL). */
+      lemonSqueezyProPlusCheckoutUrl?: string;
+      /** $59 Pro Plus Elite checkout (optional — falls back to Pro Plus / Pro). */
+      lemonSqueezyEliteCheckoutUrl?: string;
       hasLemonSqueezyWebhook: boolean;
       supabaseUrl: string;
       supabaseAnonKey: string;

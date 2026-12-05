@@ -29,6 +29,7 @@ import {
   User,
   Menu,
   X,
+  ScanLine,
 } from 'lucide-react';
 import { AuthUser, EnrichedProduct, MetaResponse, DailyWinningPick } from './types';
 import { ProductCard } from './components/ProductCard';
@@ -39,6 +40,8 @@ import { DashboardView } from './components/DashboardView';
 import { ProUpgradeBanner } from './components/ProUpgradeBanner';
 import { ProductTableView } from './components/ProductTableView';
 import { XraySummaryBar } from './components/XraySummaryBar';
+import { XrayScanButton } from './components/XrayScanButton';
+
 
 import { AuthModal } from './components/AuthModal';
 import { OwnerUnlockModal } from './components/OwnerUnlockModal';
@@ -68,6 +71,13 @@ import { CategoryStrip } from './components/CategoryStrip';
 
 
 import { ErrorBoundary } from './components/ErrorBoundary';
+
+// The Xray modal is only mounted when opened — lazy so it never delays first paint.
+const XrayMarketModal = lazy(() =>
+  import('./components/XrayMarketModal').then((m) => ({ default: m.XrayMarketModal })),
+);
+// Ask AI Hunter ships as its own chunk; the bar paints a lightweight placeholder first.
+const AskAIHunter = lazy(() => import('./components/AskAIHunter').then((m) => ({ default: m.AskAIHunter })));
 
 type Tab = 'dashboard' | 'amazon' | 'shopify' | 'blackbox' | 'stores' | 'calculator' | 'compare' | 'saved' | 'settings';
 
@@ -183,7 +193,7 @@ export default function App() {
   const [savedItems, setSavedItems] = useState<EnrichedProduct[]>([]);
   /** Server-resolved tier + capabilities (owner / friend / pro_plus / pro / free). */
   const [ent, setEnt] = useState<{
-    tier: 'owner' | 'friend' | 'pro_plus' | 'pro' | 'free';
+    tier: 'owner' | 'elite' | 'friend' | 'pro_plus' | 'pro' | 'free';
     label: string;
     products: number;
     liveSearches: number;
@@ -195,6 +205,8 @@ export default function App() {
     autoProfit: boolean;
     freshDrops: boolean;
     blackbox: boolean;
+    xray?: boolean;
+    aiHunter?: boolean;
     monthlyLiveSearches?: number;
   } | null>(null);
   /** Optimistic bookkeeping: a broken/split backend must never erase a save the user just made. */
@@ -282,6 +294,8 @@ export default function App() {
   const [authModalMode, setAuthModalMode] = useState<'login' | 'signup'>('login');
   const [upgradeModalOpen, setUpgradeModalOpen] = useState(false);
   const [upgradeReason, setUpgradeReason] = useState<string | null>(null);
+  /** Xray Market Scanner modal — gated to Pro Plus Elite + Master Owner (others see a real preview). */
+  const [xrayOpen, setXrayOpen] = useState(false);
   const [ownerUnlockHint, setOwnerUnlockHint] = useState(false);
   const [ownerModalOpen, setOwnerModalOpen] = useState(false);
 
@@ -304,6 +318,9 @@ export default function App() {
   const [vipPassExpiry, setVipPassExpiry] = useState<number | null>(() => getVipPass()?.expiresAt ?? null);
 
   const isPro = authUser?.plan === 'pro' || isAdminUnlocked || vipPassActive;
+  // Pro Plus Elite capability flags come from the server entitlements (owner always has them).
+  const xrayUnlocked = Boolean(ent?.xray) || isAdminUnlocked;
+  const aiHunterUnlocked = Boolean(ent?.aiHunter) || isAdminUnlocked;
   // Every visitor — guest or free account — gets 3 free live-search credits per day
   // (tracked server-side per device); Pro / BYOK / owner are unlimited.
   const freeCreditsLeft = !isPro && !hasByokKey ? liveQuota?.remaining ?? 3 : 0;
@@ -1695,6 +1712,7 @@ export default function App() {
 
         {/* Settings + account — the Settings entry is Master Owner only */}
         <div className="pt-2.5 mt-2 space-y-1.5 border-t border-[#1E293B]">
+          <XrayScanButton onClick={() => setXrayOpen(true)} unlocked={xrayUnlocked} variant="sidebar" />
           <InstallAppButton variant="sidebar" />
 
           {!isPro ? (
@@ -1864,6 +1882,9 @@ export default function App() {
                 className="w-full rounded-full bg-[#131A22] border border-[#1E293B] pl-10 pr-3 py-2.5 text-[12.5px] text-white placeholder-slate-500 focus:outline-none focus:border-emerald-500/60 transition-colors"
               />
             </div>
+
+            {/* Xray Market Scan — desktop pill (phones reach it from the ☰ drawer + full-width bar) */}
+            <XrayScanButton onClick={() => setXrayOpen(true)} unlocked={xrayUnlocked} variant="header" />
 
             {/* Sort by (desktop) */}
             <div className="hidden md:flex items-center gap-1.5 shrink-0 rounded-full bg-[#131A22] border border-[#1E293B] pl-3 pr-1 py-1">
@@ -2069,6 +2090,32 @@ export default function App() {
               {/* ==================== DEDICATED AMAZON & SHOPIFY SECTIONS ==================== */}
               {(tab === 'amazon' || tab === 'shopify') && (
                 <div className="space-y-3">
+                  {/* Phones: Xray Market Scan bar (the header pill is desktop-only) */}
+                  <button
+                    type="button"
+                    onClick={() => setXrayOpen(true)}
+                    className="sm:hidden w-full flex items-center justify-center gap-2 py-2.5 rounded-xl bg-cyan-500/12 border border-cyan-500/35 text-[12px] font-extrabold text-cyan-200"
+                  >
+                    <ScanLine className="w-4 h-4" /> Xray Market Scan
+                    {!xrayUnlocked && <Lock className="w-3.5 h-3.5 opacity-80" />}
+                  </button>
+
+                  {/* ✨ Ask AI Hunter — plain-English product finder, right below the search bar */}
+                  <Suspense
+                    fallback={
+                      <div className="rounded-2xl border border-slate-800 bg-[#0E141B] px-3.5 py-3 text-[11.5px] text-slate-500">
+                        Loading Ask AI Hunter…
+                      </div>
+                    }
+                  >
+                    <AskAIHunter
+                      products={allCatalog.length ? allCatalog : filteredSectionProducts}
+                      unlocked={aiHunterUnlocked}
+                      onUpgrade={openUpgradeModal}
+                      variant="bar"
+                    />
+                  </Suspense>
+
                   {/* 1. Page title + live-sync status (search & sort live in the header) */}
                   <div className="rounded-2xl border border-[#1E293B] bg-[#131A22] p-3.5 space-y-2.5">
                   <div className="flex flex-wrap items-start justify-between gap-2">
@@ -2895,6 +2942,8 @@ export default function App() {
                     onFetchRealBsr={handleFetchAsinData}
                     autoProfit={ent?.autoProfit ?? true}
                     tier={ent?.tier ?? 'owner'}
+                    catalog={allCatalog}
+                    aiHunterUnlocked={aiHunterUnlocked}
                     onRequireUpgrade={openUpgradeModal}
                   />
                   </LazyView>
@@ -3010,6 +3059,19 @@ export default function App() {
 
             {/* Every laptop menu item */}
             <nav className="flex-1 px-2.5 py-3 space-y-1">
+              {/* Xray Market Scan — the phone-sized sidebar entry */}
+              <button
+                type="button"
+                onClick={() => {
+                  setMobileMenuOpen(false);
+                  setXrayOpen(true);
+                }}
+                className="w-full flex items-center gap-3 px-3 py-2.5 rounded-xl text-[13.5px] font-semibold bg-cyan-500/10 border border-cyan-500/30 text-cyan-200 mb-1"
+              >
+                <ScanLine className="w-[18px] h-[18px] shrink-0 text-cyan-300" />
+                <span className="truncate">Xray Market Scan</span>
+                {!xrayUnlocked && <Lock className="w-3.5 h-3.5 ml-auto text-cyan-300/70 shrink-0" />}
+              </button>
               {desktopNav
                 .filter((entry) => entry.id !== 'settings')
                 .map(({ id, label, Icon, accent }) => {
@@ -3230,12 +3292,32 @@ export default function App() {
         onOwnerUnlocked={handleOwnerUnlocked}
       />
 
+      {/* Xray Market Scan — instant market analysis of the current search / filters */}
+      {xrayOpen && (
+      <Suspense fallback={null}>
+      <XrayMarketModal
+        open={xrayOpen}
+        onClose={() => setXrayOpen(false)}
+        products={filteredSectionProducts}
+        currency={currency}
+        rates={rates}
+        unlocked={xrayUnlocked}
+        keyword={trimmedSearch}
+        onUpgrade={() => {
+          setXrayOpen(false);
+          openUpgradeModal('Xray Market Scan is part of Pro Plus Elite ($59/mo) — unlock the full market table and CSV export.');
+        }}
+      />
+      </Suspense>
+      )}
+
       {/* Pricing Comparison & Lemon Squeezy Upgrade Modal */}
       <UpgradeModal
         open={upgradeModalOpen}
         reason={upgradeReason}
         user={authUser}
-        effectivePlan={isPro ? 'pro' : 'free'}
+        effectivePlan={isAdminUnlocked ? 'owner' : ent?.tier ?? (isPro ? 'pro' : 'free')}
+        tier={ent?.tier ?? (isAdminUnlocked ? 'owner' : 'free')}
         isAdminUnlocked={isAdminUnlocked}
         meta={meta}
         onClose={() => setUpgradeModalOpen(false)}

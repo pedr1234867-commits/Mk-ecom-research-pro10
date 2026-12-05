@@ -33,6 +33,7 @@ import { ProductReviewCard } from './ProductReviewCard';
 import { OpportunityPanel } from './OpportunityPanel';
 import { TrendCharts } from './TrendCharts';
 import { PrivateLabelPanel } from './PrivateLabelPanel';
+import { AskAIHunter } from './AskAIHunter';
 import { buildTrends, buildOpportunity } from '../utils/opportunity';
 import { applyBrandGuard } from '../utils/brandGuard';
 import { formatMoney, formatCompactMoney } from '../utils/format';
@@ -73,7 +74,10 @@ interface Props {
   }>;
   /** Automatic profit (25% cost / 0.45 lb baselines + monthly projection) = Pro Plus, Friend VIP, Owner. */
   autoProfit?: boolean;
-  tier?: 'owner' | 'friend' | 'pro_plus' | 'pro' | 'free';
+  tier?: 'owner' | 'elite' | 'friend' | 'pro_plus' | 'pro' | 'free';
+  /** Full catalogue so Ask AI Hunter can search beyond this one product. */
+  catalog?: EnrichedProduct[];
+  aiHunterUnlocked?: boolean;
   onRequireUpgrade?: (reason?: string) => void;
   /** Called after a REAL /dp fetch so every card in the app gets the same BSR & sales. */
   onRealDataFetched?: (payload: {
@@ -96,6 +100,8 @@ export const AnalyzerView: React.FC<Props> = ({
   onFetchRealBsr,
   autoProfit = true,
   tier = 'owner',
+  catalog,
+  aiHunterUnlocked = false,
   onRequireUpgrade,
 }) => {
   const [draft, setDraft] = useState<EnrichedProduct>(product);
@@ -1014,6 +1020,15 @@ export const AnalyzerView: React.FC<Props> = ({
       </div>
 
       {/* Counterfeit & Brand Authenticity Risk Report */}
+      {/* ✨ Ask AI Hunter — research tool inside the product analysis */}
+      <AskAIHunter
+        products={catalog && catalog.length ? catalog : [draft]}
+        unlocked={aiHunterUnlocked}
+        onUpgrade={(reason) => onRequireUpgrade?.(reason)}
+        variant="panel"
+        title="Ask AI Hunter — Research Tools"
+      />
+
       <RiskReportCard
         authenticity={authenticity}
         defaultExpanded={authenticity.level === 'CRITICAL' || authenticity.level === 'HIGH'}

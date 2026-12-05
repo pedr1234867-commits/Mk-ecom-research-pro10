@@ -86,6 +86,12 @@ export const SettingsView: React.FC<Props> = ({
     meta.settings.saas?.lemonSqueezyCheckoutUrl || ''
   );
   const [lemonSqueezyWebhookSecret, setLemonSqueezyWebhookSecret] = useState('');
+  const [lemonSqueezyProPlusCheckoutUrl, setLemonSqueezyProPlusCheckoutUrl] = useState(
+    meta.settings.saas?.lemonSqueezyProPlusCheckoutUrl || '',
+  );
+  const [lemonSqueezyEliteCheckoutUrl, setLemonSqueezyEliteCheckoutUrl] = useState(
+    meta.settings.saas?.lemonSqueezyEliteCheckoutUrl || '',
+  );
   const [supabaseUrl, setSupabaseUrl] = useState(meta.settings.saas?.supabaseUrl || '');
   const [supabaseAnonKey, setSupabaseAnonKey] = useState('');
   const [adminUsers, setAdminUsers] = useState<Array<AuthUser & { savedCount?: number }>>([]);
@@ -131,7 +137,7 @@ export const SettingsView: React.FC<Props> = ({
   const [inviteDays, setInviteDays] = useState(30);
   const [inviteMaxUses, setInviteMaxUses] = useState(1);
   /** Which plan the invite code grants: FRIEND (free product+calc), PRO ($19), PRO PLUS ($39). */
-  const [invitePlan, setInvitePlan] = useState<'friend' | 'pro' | 'pro_plus'>('friend');
+  const [invitePlan, setInvitePlan] = useState<'friend' | 'pro' | 'pro_plus' | 'elite'>('friend');
   const [inviteCodes, setInviteCodes] = useState<
     Array<{ code: string; label: string; days: number; maxUses: number; uses: number; revoked: boolean; createdAt: number; expiresAt: number; status: string }>
   >([]);
@@ -180,7 +186,15 @@ export const SettingsView: React.FC<Props> = ({
       const d = await res.json().catch(() => ({}) as any);
       if (res.ok && d.code?.code) {
         setInviteMsg(
-          `Created ${d.code.code} (${d.code.plan === 'pro_plus' ? 'Pro Plus $39' : d.code.plan === 'pro' ? 'Pro $19' : 'Friend VIP'}) — copy it and send it over.`,
+          `Created ${d.code.code} (${
+            d.code.plan === 'elite'
+              ? 'Pro Plus Elite $59'
+              : d.code.plan === 'pro_plus'
+                ? 'Pro Plus $39'
+                : d.code.plan === 'pro'
+                  ? 'Pro $19'
+                  : 'Friend VIP'
+          }) — copy it and send it over.`,
         );
         setInviteLabel('');
         await loadInviteCodes();
@@ -560,6 +574,8 @@ export const SettingsView: React.FC<Props> = ({
       };
       const saasPayload: Record<string, string> = {
         lemonSqueezyCheckoutUrl,
+        lemonSqueezyProPlusCheckoutUrl,
+        lemonSqueezyEliteCheckoutUrl,
         supabaseUrl,
         ...(lemonSqueezyWebhookSecret ? { lemonSqueezyWebhookSecret } : {}),
         ...(supabaseAnonKey ? { supabaseAnonKey } : {}),
@@ -952,7 +968,7 @@ export const SettingsView: React.FC<Props> = ({
               <div className="flex items-center justify-between gap-2 flex-wrap">
                 <span className="font-bold text-amber-300 flex items-center gap-1.5">
                   <Crown className="w-3.5 h-3.5" />
-                  SaaS Billing (Lemon Squeezy $19/mo) &amp; Google Auth (Supabase)
+                  SaaS Billing (Lemon Squeezy $19 / $39 / $59) &amp; Google Auth (Supabase)
                 </span>
                 <span className="text-[10px] text-slate-400 font-mono">
                   Webhook: POST /api/webhooks/lemonsqueezy
@@ -967,6 +983,26 @@ export const SettingsView: React.FC<Props> = ({
                     value={lemonSqueezyCheckoutUrl}
                     onChange={(e) => setLemonSqueezyCheckoutUrl(e.target.value)}
                     placeholder="https://yourstore.lemonsqueezy.com/checkout/buy/..."
+                    className="w-full rounded-lg bg-slate-900 border border-slate-700 px-3 py-1.5 text-white placeholder-slate-500"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[11px] text-slate-300 mb-1">Pro Plus $39 Checkout URL</label>
+                  <input
+                    type="url"
+                    value={lemonSqueezyProPlusCheckoutUrl}
+                    onChange={(e) => setLemonSqueezyProPlusCheckoutUrl(e.target.value)}
+                    placeholder="Optional — falls back to the Pro checkout"
+                    className="w-full rounded-lg bg-slate-900 border border-slate-700 px-3 py-1.5 text-white placeholder-slate-500"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[11px] text-slate-300 mb-1">Pro Plus Elite $59 Checkout URL</label>
+                  <input
+                    type="url"
+                    value={lemonSqueezyEliteCheckoutUrl}
+                    onChange={(e) => setLemonSqueezyEliteCheckoutUrl(e.target.value)}
+                    placeholder="Optional — falls back to Pro Plus"
                     className="w-full rounded-lg bg-slate-900 border border-slate-700 px-3 py-1.5 text-white placeholder-slate-500"
                   />
                 </div>
@@ -1408,15 +1444,18 @@ export const SettingsView: React.FC<Props> = ({
           {/* Plan the code grants */}
           <div className="text-xs">
             <label className="block text-[10px] font-semibold text-slate-400 mb-1">Invite type (what the code unlocks)</label>
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+            <div className="grid grid-cols-2 lg:grid-cols-4 gap-2">
               {([
                 { key: 'friend', title: 'FRIEND', sub: 'Free products + calculator · no settings, no CSV', tone: 'emerald' },
                 { key: 'pro', title: 'PRO · $19', sub: 'All 350+ products · manual calculator · 30 searches', tone: 'sky' },
                 { key: 'pro_plus', title: 'PRO PLUS · $39', sub: 'Automatic profit · CSV · unlimited everything', tone: 'amber' },
+                { key: 'elite', title: 'ELITE · $59', sub: 'Everything in Pro Plus + Xray Scanner + Ask AI Hunter', tone: 'fuchsia' },
               ] as const).map((opt) => {
                 const active = invitePlan === opt.key;
                 const tone =
-                  opt.tone === 'amber'
+                  opt.tone === 'fuchsia'
+                    ? active ? 'border-fuchsia-400/70 bg-fuchsia-500/12 text-fuchsia-200' : 'border-slate-800 bg-slate-950/60 text-slate-300'
+                    : opt.tone === 'amber'
                     ? active ? 'border-amber-400/70 bg-amber-500/12 text-amber-200' : 'border-slate-800 bg-slate-950/60 text-slate-300'
                     : opt.tone === 'sky'
                     ? active ? 'border-sky-400/70 bg-sky-500/12 text-sky-200' : 'border-slate-800 bg-slate-950/60 text-slate-300'
@@ -1480,7 +1519,17 @@ export const SettingsView: React.FC<Props> = ({
             className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-emerald-500 hover:bg-emerald-400 disabled:opacity-50 text-slate-950 text-xs font-extrabold transition-colors"
           >
             {inviteBusy ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Plus className="w-3.5 h-3.5" />}
-            {inviteBusy ? 'Generating…' : `Generate ${invitePlan === 'pro_plus' ? 'PRO PLUS ($39)' : invitePlan === 'pro' ? 'PRO ($19)' : 'FRIEND'} Code`}
+            {inviteBusy
+              ? 'Generating…'
+              : `Generate ${
+                  invitePlan === 'elite'
+                    ? 'ELITE ($59)'
+                    : invitePlan === 'pro_plus'
+                      ? 'PRO PLUS ($39)'
+                      : invitePlan === 'pro'
+                        ? 'PRO ($19)'
+                        : 'FRIEND'
+                } Code`}
           </button>
 
           {inviteMsg && (

@@ -178,33 +178,46 @@ function isProMember(req, user) {
  * Tier 2b pro       — $19/mo: all products + MANUAL calculator, 30 live searches/month, 50 saved, 3 compare.
  * Tier 2c pro_plus  — $39/mo: automatic profit + projections, unlimited searches, CSV export,
  *                     unlimited saved, 4 compare, black box, fresh weekly VIP drops.
+ * Tier 2d elite     — $59/mo Pro Plus Elite: everything in Pro Plus + Xray Market Scanner,
+ *                     Ask AI Hunter + AI launch planner, 10-product compare.
  * Tier 3  free      — public visitor: 5 products, 3 live searches, 5 saved, 2 compare.
  */
 export const ENTITLEMENTS = {
   owner: {
     tier: 'owner', label: 'Master Owner',
-    products: -1, liveSearches: -1, saved: -1, compare: 4,
+    products: -1, liveSearches: -1, saved: -1, compare: 10,
     csv: true, settings: true, admin: true, autoProfit: true, freshDrops: true, blackbox: true,
+    xray: true, aiHunter: true,
+  },
+  elite: {
+    tier: 'elite', label: 'Pro Plus Elite ($59/mo)',
+    products: -1, liveSearches: -1, saved: -1, compare: 10,
+    csv: true, settings: false, admin: false, autoProfit: true, freshDrops: true, blackbox: true,
+    xray: true, aiHunter: true,
   },
   friend: {
     tier: 'friend', label: 'Friend VIP',
     products: -1, liveSearches: -1, saved: -1, compare: 4,
     csv: false, settings: false, admin: false, autoProfit: true, freshDrops: true, blackbox: true,
+    xray: false, aiHunter: false,
   },
   pro_plus: {
     tier: 'pro_plus', label: 'Pro Plus ($39/mo)',
     products: -1, liveSearches: -1, saved: -1, compare: 4,
     csv: true, settings: false, admin: false, autoProfit: true, freshDrops: true, blackbox: true,
+    xray: false, aiHunter: false,
   },
   pro: {
     tier: 'pro', label: 'Pro ($19/mo)',
     products: -1, liveSearches: 30, saved: 50, compare: 3,
     csv: false, settings: false, admin: false, autoProfit: false, freshDrops: false, blackbox: false,
+    xray: false, aiHunter: false,
   },
   free: {
     tier: 'free', label: 'Free Starter',
     products: 5, liveSearches: 3, saved: 5, compare: 2,
     csv: false, settings: false, admin: false, autoProfit: false, freshDrops: false, blackbox: false,
+    xray: false, aiHunter: false,
   },
 };
 
@@ -213,12 +226,14 @@ function resolveTier(req, user) {
   const pass = getActiveVipPass(req);
   if (pass) {
     const p = String(pass.plan || 'friend').toLowerCase().replace(/[\s-]/g, '_');
+    if (p.includes('elite')) return 'elite'; // must win over the "plus" check below
     if (p.includes('plus')) return 'pro_plus';
     if (p === 'pro') return 'pro';
     if (p === 'owner') return 'owner';
     return 'friend';
   }
   const plan = String(user?.plan || 'free').toLowerCase().replace(/[\s-]/g, '_');
+  if (plan.includes('elite')) return 'elite';
   if (plan.includes('plus')) return 'pro_plus';
   if (plan === 'owner') return 'owner';
   if (plan === 'pro') return 'pro';
@@ -261,6 +276,8 @@ function getClientIdentity(req) {
 function sanitizeSettingsForPublic(settings) {
   const { adminPin: _pin, saas: rawSaas, ...rest } = settings || {};
   const lsUrl = rawSaas?.lemonSqueezyCheckoutUrl || process.env.LEMON_SQUEEZY_CHECKOUT_URL || '';
+  const lsPlusUrl = rawSaas?.lemonSqueezyProPlusCheckoutUrl || process.env.LEMON_SQUEEZY_PLUS_CHECKOUT_URL || '';
+  const lsEliteUrl = rawSaas?.lemonSqueezyEliteCheckoutUrl || process.env.LEMON_SQUEEZY_ELITE_CHECKOUT_URL || '';
   const lsSecret = rawSaas?.lemonSqueezyWebhookSecret || process.env.LEMON_SQUEEZY_WEBHOOK_SECRET || '';
   const supaUrl = rawSaas?.supabaseUrl || process.env.SUPABASE_URL || '';
   const supaAnon = rawSaas?.supabaseAnonKey || process.env.SUPABASE_ANON_KEY || '';
@@ -270,6 +287,8 @@ function sanitizeSettingsForPublic(settings) {
     hasCustomAdminPin: Boolean(settings?.adminPin),
     saas: {
       lemonSqueezyCheckoutUrl: lsUrl,
+      lemonSqueezyProPlusCheckoutUrl: lsPlusUrl,
+      lemonSqueezyEliteCheckoutUrl: lsEliteUrl,
       hasLemonSqueezyWebhook: Boolean(lsSecret),
       supabaseUrl: supaUrl,
       supabaseAnonKey: supaAnon,
@@ -712,26 +731,35 @@ export function createApp() {
       return res.status(400).json({ error: 'Webhook payload missing buyer email.' });
     }
 
+    // Which paid plan did they actually buy? custom_data.plan wins, then the product name.
+    const planHint = String(
+      req.body?.meta?.custom_data?.plan ||
+        req.body?.data?.attributes?.first_order_item?.product_name ||
+        req.body?.data?.attributes?.product_name ||
+        ''
+    ).toLowerCase();
+    const paidPlan = planHint.includes('elite') ? 'elite' : planHint.includes('plus') ? 'pro_plus' : 'pro';
+
     let targetPlan = null;
     if (
       ['order_created', 'subscription_created', 'subscription_payment_success'].includes(eventName) ||
       (eventName === 'subscription_updated' && req.body?.data?.attributes?.status === 'active')
     ) {
-      targetPlan = 'pro';
+      targetPlan = paidPlan;
     } else if (['subscription_expired', 'subscription_cancelled', 'order_refunded'].includes(eventName)) {
       targetPlan = 'free';
     }
 
     if (targetPlan) {
       let user = findUserByEmail(email);
-      if (!user && targetPlan === 'pro') {
+      if (!user && targetPlan !== 'free') {
         user = createUserAccount({
           id: `usr-${crypto.randomUUID().slice(0, 12)}`,
           email,
           name: req.body?.data?.attributes?.user_name || email.split('@')[0],
           passwordHash: '',
           provider: 'lemonsqueezy',
-          plan: 'pro',
+          plan: targetPlan,
         });
       } else if (user) {
         setUserPlanByEmailOrId(user.id, targetPlan);
@@ -761,7 +789,9 @@ export function createApp() {
       return res.status(403).json({ error: 'Admin PIN required.' });
     }
     const { identifier, plan } = req.body || {};
-    const updated = setUserPlanByEmailOrId(identifier, plan === 'pro' ? 'pro' : 'free');
+    const requestedPlan = String(plan || '').toLowerCase().replace(/[\s-]/g, '_');
+    const normalizedPlan = ['elite', 'pro_plus', 'pro'].includes(requestedPlan) ? requestedPlan : 'free';
+    const updated = setUserPlanByEmailOrId(identifier, normalizedPlan);
     if (!updated) {
       return res.status(404).json({ error: 'User not found.' });
     }
@@ -815,6 +845,8 @@ export function createApp() {
       friend: { plan: 'friend', prefix: 'FRIEND', label: 'Friend VIP' },
       pro: { plan: 'pro', prefix: 'PRO', label: 'Pro ($19/mo)' },
       pro_plus: { plan: 'pro_plus', prefix: 'PROPLUS', label: 'Pro Plus ($39/mo)' },
+      elite: { plan: 'elite', prefix: 'ELITE', label: 'Pro Plus Elite ($59/mo)' },
+      pro_plus_elite: { plan: 'elite', prefix: 'ELITE', label: 'Pro Plus Elite ($59/mo)' },
     };
     const requested = String(req.body?.plan || 'friend').toLowerCase().replace(/[\s-]/g, '_');
     const planInfo = PLAN_MAP[requested] || PLAN_MAP.friend;
@@ -2565,6 +2597,8 @@ export function createApp() {
     if (isAdmin && incoming.saas) {
       for (const sk of [
         'lemonSqueezyCheckoutUrl',
+        'lemonSqueezyProPlusCheckoutUrl',
+        'lemonSqueezyEliteCheckoutUrl',
         'lemonSqueezyWebhookSecret',
         'supabaseUrl',
         'supabaseAnonKey',
