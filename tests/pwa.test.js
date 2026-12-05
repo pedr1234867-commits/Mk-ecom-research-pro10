@@ -27,8 +27,9 @@ test('PWA: service worker caches the shell but never API data, and is versioned'
   const sw = read('public/sw.js');
   assert.match(sw, /SW_VERSION = 'mk-ecompro-v\d+'/, 'the worker is versioned so deploys can invalidate it');
   assert.ok(/pathname\.startsWith\('\/api\/'\)/.test(sw), 'API traffic is never cached');
-  assert.ok(/request\.mode === 'navigate'/.test(sw), 'navigations are network-first with an offline shell fallback');
-  assert.ok(/stale-while-revalidate/.test(sw), 'static assets use stale-while-revalidate');
+  assert.ok(/request\.mode === 'navigate'/.test(sw), 'navigations are network-first');
+  assert.ok(/No Internet Connection/.test(sw), 'a failed navigation gets the offline notice, never an old build');
+  assert.ok(/fetch\(request, \{ cache: 'no-store' \}\)/.test(sw), 'HTML/JS always come from the network (never stale)');
   assert.ok(/self\.skipWaiting\(\)/.test(sw), 'a new deploy activates without trapping users on old code');
 });
 
@@ -103,8 +104,9 @@ test('FAST START: catalogue renders from a localStorage SWR cache and heavy tabs
   assert.ok(/const BOOT_CACHE = readCachedCatalog\(\);/.test(app), 'hydration happens before the first render');
   assert.ok(/useState<EnrichedProduct\[\]>\(\(\) =>\s*\(BOOT_CACHE\?\.items \|\| \[\]\)/.test(app), 'products are seeded from the cache');
   assert.ok(/writeCachedCatalog\(\{/.test(app), 'every successful refresh updates the cache');
-  assert.ok(/\(loading && allCatalog\.length === 0\) \|\| \(!meta && allCatalog\.length === 0\)/.test(app),
-    'the blocking spinner only shows on a completely cold start');
+  assert.ok(/bootSlow && \(loading \|\| !meta\) && allCatalog\.length === 0/.test(app),
+    'the shell paints instantly; a skeleton only appears after the 350ms grace window');
+  assert.ok(/const FIRST_PAGE_SIZE = 20;/.test(app), 'the first request pulls only the top 20 products');
   // lazy chunks
   for (const view of ['BlackBoxFinderView', 'TrendingStoresView', 'AnalyzerView', 'CompareView', 'SavedView', 'SettingsView']) {
     assert.ok(new RegExp(`lazy\\(\\(\\) =>\\s*import\\('\\./components/${view}'`).test(app), `${view} is code-split`);

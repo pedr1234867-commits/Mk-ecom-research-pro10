@@ -51,6 +51,7 @@ import { LockedProductCard } from './components/LockedProductCard';
 import { Footer } from './components/Footer';
 import { InstallAppButton } from './components/InstallAppButton';
 import { InstallBanner } from './components/InstallBanner';
+import { OfflineNotice } from './components/OfflineNotice';
 import { getVipPass, setVipPass, clearVipPass, isVipPassActive } from './utils/vipPass';
 import { verifyOwnerPin, ownerUnlockUrl } from './utils/ownerUnlock';
 import { UpgradeModal } from './components/UpgradeModal';
@@ -160,6 +161,8 @@ const StartupSkeleton: React.FC = () => (
  * waiting on the network. A background refresh replaces it a moment later (SWR).
  */
 const BOOT_CACHE = readCachedCatalog();
+/** First paint only needs this many products — the rest stream in silently. */
+const FIRST_PAGE_SIZE = 20;
 const BOOT_META = readCachedMeta<MetaResponse>();
 
 export default function App() {
@@ -293,7 +296,15 @@ export default function App() {
   const [liveAmazonPage, setLiveAmazonPage] = useState(1);
   const [fetchError, setFetchError] = useState<string | null>(null);
   const [toast, setToast] = useState<string | null>(null);
-  const [loading, setLoading] = useState<boolean>(() => !BOOT_CACHE);
+  // Never block the first paint on the network: the shell renders immediately.
+  const [loading, setLoading] = useState<boolean>(false);
+  /** Device reports no network (or every fetch failed) → the offline gate replaces the grid. */
+  const [isOffline, setIsOffline] = useState<boolean>(() => typeof navigator !== 'undefined' && navigator.onLine === false);
+  const [liveUnreachable, setLiveUnreachable] = useState<boolean>(false);
+  const [offlineRetrying, setOfflineRetrying] = useState<boolean>(false);
+  const wasOfflineRef = useRef<boolean>(false);
+  /** A skeleton may only appear if boot genuinely takes longer than this grace window. */
+  const [bootSlow, setBootSlow] = useState<boolean>(false);
   const [viewMode, setViewMode] = useState<'cards' | 'table'>('cards');
 
   // SaaS Auth & Freemium Subscription state
@@ -419,20 +430,94 @@ export default function App() {
    * Retries with a longer deadline so a cold Vercel function or a flaky mobile
    * connection can never leave the grid on "Showing 0 of 0".
    */
-  const fetchCatalog = async (): Promise<any | null> => {
+  const fetchCatalog = async (limit?: number, includeLive = true): Promise<any | null> => {
+    const query = `/api/catalog?platform=all&includeLive=${includeLive ? 'true' : 'false'}${limit ? `&limit=${limit}` : ''}`;
     for (let attempt = 1; attempt <= 3; attempt += 1) {
-      const data = await fetchJson('/api/catalog?platform=all&includeLive=true', attempt === 1 ? 15000 : 20000);
+      const data = await fetchJson(query, attempt === 1 ? 12000 : 18000);
       if (data && Array.isArray(data.items) && data.items.length > 0) return data;
-      if (attempt < 3) await new Promise((resolve) => setTimeout(resolve, attempt === 1 ? 600 : 1400));
+      if (attempt < 3) await new Promise((resolve) => setTimeout(resolve, attempt === 1 ? 500 : 1200));
     }
     return null;
   };
 
+  /** Applies a /api/catalog payload to state (used by the fast first page AND the silent full load). */
+  const applyCatalog = useCallback((c: any) => {
+    setAllCatalog((c.items || []).map((p: EnrichedProduct) => applyLocalRealData(p)));
+    setLockedCatalogCount(Number(c.lockedCount || 0));
+    setCuratedCatalogCount(Number(c.curatedCount || 0));
+    setServerTotals({
+      total: Number(c.total || 0),
+      amazon: Number(c.countsByPlatform?.amazon || 0),
+      shopify: Number(c.countsByPlatform?.shopify || 0),
+    });
+    setLockedPreviews(Array.isArray(c.lockedPreviews) ? c.lockedPreviews : []);
+    if (c.vipActive) {
+      setVipPassActive(true);
+      const local = getVipPass();
+      if (local?.label) setVipPassLabel(local.label);
+    } else if (isVipPassActive()) {
+      clearVipPass();
+      setVipPassActive(false);
+      setVipPassLabel(null);
+      setVipPassExpiry(null);
+    }
+    setDailyPick(c.dailyPick || null);
+    setLiveFeedMeta(c.liveFeedMeta || null);
+    setActiveProduct((prev) => prev || c.items?.[0] || null);
+    setCatalogState('ready');
+    setLiveUnreachable(false);
+    setIsOffline(false);
+    // Persist a small slice for an instant next launch (installed PWA / repeat visits).
+    writeCachedCatalog({
+      items: (c.items || []).map((p: EnrichedProduct) => applyLocalRealData(p)),
+      totals: {
+        total: Number(c.total || 0),
+        amazon: Number(c.countsByPlatform?.amazon || 0),
+        shopify: Number(c.countsByPlatform?.shopify || 0),
+      },
+      lockedCount: Number(c.lockedCount || 0),
+      curatedCount: Number(c.curatedCount || 0),
+      lockedPreviews: Array.isArray(c.lockedPreviews) ? c.lockedPreviews.slice(0, 12) : [],
+      dailyPick: c.dailyPick || null,
+      liveFeedMeta: c.liveFeedMeta || null,
+      vipActive: Boolean(c.vipActive),
+    });
+  }, []);
+
+  /** Loads the remaining catalogue AFTER the UI is interactive (never blocks first paint). */
+  const loadFullCatalog = useCallback(async () => {
+    if (typeof navigator !== 'undefined' && navigator.onLine === false) return;
+    const full = await fetchCatalog(undefined, true);
+    if (full) applyCatalog(full);
+  }, [applyCatalog]);
+
+  const loadFullRef = useRef(loadFullCatalog);
+  useEffect(() => {
+    loadFullRef.current = loadFullCatalog;
+  }, [loadFullCatalog]);
+
+  const scheduleFullCatalog = useCallback(() => {
+    const run = () => {
+      void loadFullRef.current();
+    };
+    const idle = (window as unknown as { requestIdleCallback?: (cb: () => void, opts?: { timeout: number }) => void }).requestIdleCallback;
+    if (typeof idle === 'function') idle(run, { timeout: 1200 });
+    else setTimeout(run, 250);
+  }, []);
+
   const refreshAll = useCallback(async () => {
     try {
-      // 1) Catalog FIRST — it now comes from the built-in seed/cache, so it lands in ms
+      // 0) No network? Do not paint stale data — the OfflineNotice takes over instead.
+      if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+        setIsOffline(true);
+        setLoading(false);
+        return;
+      }
+
+      // 1) FAST FIRST PAGE — only the top 20 products, no live scrape: the shell becomes
+      // interactive in a few hundred ms. The rest of the catalogue streams in afterwards.
       const [c, a, s, q] = await Promise.all([
-        fetchCatalog(),
+        fetchCatalog(FIRST_PAGE_SIZE, false),
         fetchJson('/api/auth/me', 6000),
         fetchJson('/api/saved', 6000),
         fetchJson('/api/quota', 5000),
@@ -440,47 +525,14 @@ export default function App() {
       if (q) setLiveQuota({ remaining: Number(q.remaining ?? 0), limit: Number(q.limit ?? 3), exhausted: Boolean(q.exhausted) });
 
       if (c) {
-        setAllCatalog((c.items || []).map((p: EnrichedProduct) => applyLocalRealData(p)));
-        setLockedCatalogCount(Number(c.lockedCount || 0));
-        setCuratedCatalogCount(Number(c.curatedCount || 0));
-        setServerTotals({
-          total: Number(c.total || 0),
-          amazon: Number(c.countsByPlatform?.amazon || 0),
-          shopify: Number(c.countsByPlatform?.shopify || 0),
-        });
-        setLockedPreviews(Array.isArray(c.lockedPreviews) ? c.lockedPreviews : []);
-        // Server is the source of truth for VIP invite passes (revoked/expired passes drop instantly)
-        if (c.vipActive) {
-          setVipPassActive(true);
-          const local = getVipPass();
-          if (local?.label) setVipPassLabel(local.label);
-        } else if (isVipPassActive()) {
-          clearVipPass();
-          setVipPassActive(false);
-          setVipPassLabel(null);
-          setVipPassExpiry(null);
-        }
-        setDailyPick(c.dailyPick || null);
-        setLiveFeedMeta(c.liveFeedMeta || null);
-        setActiveProduct((prev) => prev || c.items?.[0] || null);
-        setCatalogState('ready');
-        // Persist a small slice for an instant next launch (installed PWA / repeat visits).
-        writeCachedCatalog({
-          items: (c.items || []).map((p: EnrichedProduct) => applyLocalRealData(p)),
-          totals: {
-            total: Number(c.total || 0),
-            amazon: Number(c.countsByPlatform?.amazon || 0),
-            shopify: Number(c.countsByPlatform?.shopify || 0),
-          },
-          lockedCount: Number(c.lockedCount || 0),
-          curatedCount: Number(c.curatedCount || 0),
-          lockedPreviews: Array.isArray(c.lockedPreviews) ? c.lockedPreviews.slice(0, 12) : [],
-          dailyPick: c.dailyPick || null,
-          liveFeedMeta: c.liveFeedMeta || null,
-          vipActive: Boolean(c.vipActive),
-        });
+        applyCatalog(c);
+        // 2) The remaining 300+ products load silently, after the UI is already usable.
+        scheduleFullCatalog();
+      } else if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+        setIsOffline(true);
       } else {
         setCatalogState((prev) => (prev === 'ready' ? prev : 'error'));
+        setLiveUnreachable(true);
       }
       if (a) {
         setAuthUser(a.user || null);
@@ -532,6 +584,44 @@ export default function App() {
       setLoading(false);
     }
   }, []);
+
+  // Give the network 350ms before any skeleton is allowed on screen (instant shell otherwise).
+  useEffect(() => {
+    const timer = setTimeout(() => setBootSlow(true), 350);
+    return () => clearTimeout(timer);
+  }, []);
+
+  // Live-mode gate: offline → straight to the No Internet Connection screen; back online → reload.
+  useEffect(() => {
+    const gotoOffline = () => {
+      wasOfflineRef.current = true;
+      setIsOffline(true);
+      setLoading(false);
+    };
+    const backOnline = () => {
+      const wasDown = wasOfflineRef.current;
+      wasOfflineRef.current = false;
+      setIsOffline(false);
+      setLiveUnreachable(false);
+      // Chromium fires a spurious 'online' at startup — only refetch when we really were down.
+      if (wasDown) void refreshAll();
+    };
+    window.addEventListener('offline', gotoOffline);
+    window.addEventListener('online', backOnline);
+    return () => {
+      window.removeEventListener('offline', gotoOffline);
+      window.removeEventListener('online', backOnline);
+    };
+  }, [refreshAll]);
+
+  const retryConnection = useCallback(async () => {
+    setOfflineRetrying(true);
+    try {
+      await refreshAll();
+    } finally {
+      setOfflineRetrying(false);
+    }
+  }, [refreshAll]);
 
   // If the catalogue ever failed to load, keep retrying quietly (back online / tab refocus).
   useEffect(() => {
@@ -2201,7 +2291,14 @@ export default function App() {
 
         {/* Main Scroll Area */}
         <main className="flex-1 px-3 sm:px-5 py-4 w-full max-w-[1400px] mx-auto pb-20 sm:pb-8 min-w-0">
-          {(loading && allCatalog.length === 0) || (!meta && allCatalog.length === 0) ? (
+          {isOffline || (liveUnreachable && allCatalog.length === 0) ? (
+            <OfflineNotice
+              offline={isOffline}
+              retrying={offlineRetrying}
+              onRetry={retryConnection}
+              lastError={fetchError}
+            />
+          ) : bootSlow && (loading || !meta) && allCatalog.length === 0 ? (
             <StartupSkeleton />
           ) : (
             <>

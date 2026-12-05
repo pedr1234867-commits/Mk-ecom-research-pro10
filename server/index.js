@@ -1206,7 +1206,11 @@ export function createApp() {
 
   // Search unified catalog (Real Live Shopify Stores + Custom Imported Shopify Stores + Real Amazon Catalog + Per-User Saved)
   app.get('/api/catalog', async (req, res) => {
-    const { q = '', platform = 'all', category = 'all', risk = 'all', includeLive = 'true' } = req.query;
+    const { q = '', platform = 'all', category = 'all', risk = 'all', includeLive = 'true', limit = '' } = req.query;
+    // ?limit=20 → fast first paint: the client renders the shell + top 20 instantly and then
+    // pulls the full catalogue in the background. `total` always reports the real count.
+    const requestedLimit = Number.parseInt(String(limit), 10);
+    const firstPageLimit = Number.isFinite(requestedLimit) && requestedLimit > 0 ? Math.min(requestedLimit, 500) : 0;
     const store = readStore();
     const authUser = getAuthUser(req);
     const userSavedList = getSavedProductsForUser(authUser?.id);
@@ -1380,7 +1384,9 @@ export function createApp() {
         updatedAt: liveFeed.updatedAt || null,
         liveCount: liveFeed.products.length,
       },
-      items: responseItems.map((item) => ({
+      firstPageLimit: firstPageLimit || null,
+      truncated: Boolean(firstPageLimit && responseItems.length > firstPageLimit),
+      items: (firstPageLimit ? responseItems.slice(0, firstPageLimit) : responseItems).map((item) => ({
         ...item,
         isSaved: savedIdSet.has(item.id),
         isCompared: compareIdSet.has(item.id),
