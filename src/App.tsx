@@ -306,6 +306,7 @@ export default function App() {
   const [xrayOpen, setXrayOpen] = useState(false);
   /** ✨ Ask AI Hunter dialog — opened from the header, the sidebar and the ☰ drawer. */
   const [hunterOpen, setHunterOpen] = useState(false);
+  const [liveSearchWarningOpen, setLiveSearchWarningOpen] = useState(false);
   const [ownerUnlockHint, setOwnerUnlockHint] = useState(false);
   const [ownerModalOpen, setOwnerModalOpen] = useState(false);
 
@@ -2523,14 +2524,14 @@ export default function App() {
                   {isSearching && (
                     <div
                       id="product-results-section"
-                      className="scroll-mt-32 rounded-2xl border border-emerald-500/30 bg-emerald-500/[0.07] px-3.5 py-3 flex flex-wrap items-center justify-between gap-3"
+                      className="scroll-mt-32 rounded-2xl border border-emerald-500/30 bg-emerald-500/[0.07] px-3 py-2 sm:py-2.5 flex flex-wrap items-center justify-between gap-2"
                     >
                       <div className="min-w-0">
                         <div className="text-[13px] sm:text-[14px] font-extrabold text-white leading-tight">
                           Showing <span className="text-emerald-300">{resultsCountForQuery}</span> result
                           {resultsCountForQuery === 1 ? '' : 's'} for &ldquo;{trimmedSearch}&rdquo;
                         </div>
-                        <div className="text-[10.5px] text-slate-400 mt-0.5">
+                        <div className="hidden sm:block text-[10.5px] text-slate-400 mt-0.5">
                           Searched all Amazon &amp; Shopify products — title, brand, ASIN, category and tags
                         </div>
                       </div>
@@ -2540,7 +2541,7 @@ export default function App() {
                             type="button"
                             disabled={searchBusy}
                             onClick={() => handleUniversalSearch(trimmedSearch)}
-                            className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 text-[11.5px] font-extrabold transition-colors disabled:opacity-60"
+                            className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 text-[11.5px] font-extrabold transition-colors disabled:opacity-60"
                           >
                             {fetchingUrl ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Search className="w-3.5 h-3.5" />}
                             Search LIVE Amazon
@@ -2549,7 +2550,7 @@ export default function App() {
                         <button
                           type="button"
                           onClick={() => setSearchQuery('')}
-                          className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-[#131A22] border border-[#1E293B] hover:border-[#2A3A4D] text-slate-200 text-[11.5px] font-bold transition-colors"
+                          className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl bg-[#131A22] border border-[#1E293B] hover:border-[#2A3A4D] text-slate-200 text-[11.5px] font-bold transition-colors"
                         >
                           <X className="w-3.5 h-3.5" />
                           Clear Search
@@ -2584,21 +2585,33 @@ export default function App() {
                     </div>
                   )}
 
-                  {/* LIVE SEARCH WARNING — products arrived, but via a fallback provider */}
-                  {liveSearchWarning && !searchBusy && !liveSearchError && (
-                    <div className="rounded-xl border border-amber-500/35 bg-amber-500/10 px-3.5 py-2.5 flex flex-wrap items-start gap-2">
-                      <AlertCircle className="w-4 h-4 text-amber-400 shrink-0 mt-0.5" />
-                      <div className="min-w-0 flex-1">
-                        <div className="text-[11.5px] font-extrabold text-amber-100">Live provider degraded — results may be incomplete</div>
-                        <p className="text-[10.5px] text-amber-200/80 break-words">{liveSearchWarning}</p>
+                  {/* LIVE SEARCH WARNING — one compact line, and only when the pull really is thin
+                      (a full 20+ result page never needs an alarm on top of the products). */}
+                  {liveSearchWarning && !searchBusy && !liveSearchError && resultsCountForQuery < LIVE_RESULT_TARGET && (
+                    <div className="rounded-xl border border-amber-500/35 bg-amber-500/10 px-3 py-1.5">
+                      <div className="flex items-center gap-2">
+                        <AlertCircle className="w-3.5 h-3.5 text-amber-400 shrink-0" />
+                        <span className="text-[11px] font-bold text-amber-100 flex-1 min-w-0">
+                          Only {resultsCountForQuery} result{resultsCountForQuery === 1 ? '' : 's'} — live provider degraded
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => setLiveSearchWarningOpen((v) => !v)}
+                          className="px-2 py-0.5 rounded-md bg-[#131A22] border border-[#1E293B] text-slate-300 text-[10px] font-bold shrink-0"
+                        >
+                          {liveSearchWarningOpen ? 'Hide' : 'Details'}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setLiveSearchWarning(null)}
+                          className="px-2 py-0.5 rounded-md bg-[#131A22] border border-[#1E293B] text-slate-300 text-[10px] font-bold shrink-0"
+                        >
+                          Dismiss
+                        </button>
                       </div>
-                      <button
-                        type="button"
-                        onClick={() => setLiveSearchWarning(null)}
-                        className="px-2.5 py-1 rounded-lg bg-[#131A22] border border-[#1E293B] text-slate-300 text-[10.5px] font-bold shrink-0"
-                      >
-                        Dismiss
-                      </button>
+                      {liveSearchWarningOpen && (
+                        <p className="mt-1 text-[10.5px] text-amber-200/80 break-words">{liveSearchWarning}</p>
+                      )}
                     </div>
                   )}
 
