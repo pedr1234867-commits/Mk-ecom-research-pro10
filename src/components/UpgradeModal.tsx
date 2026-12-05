@@ -302,7 +302,7 @@ export const UpgradeModal: React.FC<Props> = ({
                   <li className="flex items-start gap-2"><Check className="w-3.5 h-3.5 text-emerald-400 shrink-0 mt-0.5" /><span><strong className="text-white">Unlimited live searches</strong> + 1-click Real BSR fetch</span></li>
                   <li className="flex items-start gap-2"><Check className="w-3.5 h-3.5 text-emerald-400 shrink-0 mt-0.5" /><span><strong className="text-white">CSV / Excel export</strong> unlocked</span></li>
                   <li className="flex items-start gap-2"><Check className="w-3.5 h-3.5 text-emerald-400 shrink-0 mt-0.5" /><span><strong className="text-white">200 watchlist</strong> · <strong className="text-white">5-product compare</strong></span></li>
-                  <li className="flex items-start gap-2"><Check className="w-3.5 h-3.5 text-emerald-400 shrink-0 mt-0.5" /><span>Black Box Finder, Saturation checker &amp; 🔥 Fresh Weekly VIP Drops</span></li>
+                  <li className="flex items-start gap-2"><Check className="w-3.5 h-3.5 text-emerald-400 shrink-0 mt-0.5" /><span>Black Box Finder, Saturation checker and Fresh Weekly VIP Drops</span></li>
                   <li className="flex items-start gap-2 text-slate-500"><Lock className="w-3.5 h-3.5 text-slate-600 shrink-0 mt-0.5" /><span>Xray Market Scanner &amp; Ask AI Hunter — Elite only</span></li>
                 </ul>
               </div>

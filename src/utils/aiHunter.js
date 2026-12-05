@@ -274,7 +274,7 @@ function runHunter(prompt, products, limit = 3) {
       .replace(/[^a-z0-9 ]/g, " ")
       .split(/\s+/)
       .filter(Boolean)
-      .slice(0, 3)
+      .slice(0, 2)
       .join(" ");
   for (const m of scored) {
     const fam = familyOf(m.product);
