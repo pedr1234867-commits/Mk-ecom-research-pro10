@@ -304,6 +304,8 @@ export default function App() {
   const [upgradeReason, setUpgradeReason] = useState<string | null>(null);
   /** Xray Market Scanner modal — gated to Pro Plus Elite + Master Owner (others see a real preview). */
   const [xrayOpen, setXrayOpen] = useState(false);
+  /** ✨ Ask AI Hunter dialog — opened from the header, the sidebar and the ☰ drawer. */
+  const [hunterOpen, setHunterOpen] = useState(false);
   const [ownerUnlockHint, setOwnerUnlockHint] = useState(false);
   const [ownerModalOpen, setOwnerModalOpen] = useState(false);
 
@@ -735,10 +737,11 @@ export default function App() {
     }
   };
 
-  const handleFetchUrl = async (e: React.FormEvent) => {
+  const handleFetchUrl = async (e: React.FormEvent, directValue?: string) => {
     e.preventDefault();
-    const raw = urlInput.trim();
+    const raw = (directValue ?? urlInput).trim();
     if (!raw) return;
+    setUrlInput(raw);
 
     const isAmazonAsinOrUrl = /^[A-Z0-9]{10}$/i.test(raw) || /amazon\./i.test(raw);
     const looksLikeDomainOrUrl = /^https?:\/\//i.test(raw) || /\.[a-z]{2,}(\/|$)/i.test(raw);
@@ -919,6 +922,32 @@ export default function App() {
     } finally {
       setSearchBusy(false);
     }
+  };
+
+  /**
+   * ONE master search bar for the whole app.
+   * Keyword or plain phrase → live Amazon + Shopify keyword search (20+ products).
+   * 10-character ASIN or any Amazon link → live single-product fetch.
+   * Any other domain / product URL → free Shopify store import.
+   */
+  const handleMasterSearch = (raw: string) => {
+    const value = raw.trim();
+    if (!value) {
+      setLiveSearch(null);
+      return;
+    }
+    const looksLikeAsin = /^[A-Z0-9]{10}$/i.test(value);
+    const looksLikeAmazon = /amazon\./i.test(value) || /\/dp\/[A-Z0-9]{10}/i.test(value);
+    const looksLikeStore = /^https?:\/\//i.test(value) || (/\.[a-z]{2,}(\/|$)/i.test(value) && !looksLikeAmazon);
+
+    if (looksLikeAsin || looksLikeAmazon || looksLikeStore) {
+      setSearchQuery(value);
+      setUrlInput(value);
+      void handleFetchUrl({ preventDefault() {} } as React.FormEvent, value);
+      return;
+    }
+    setSearchQuery(value);
+    void handleUniversalSearch(value);
   };
 
   const handleQuickLiveAmazonSearch = async (keyword: string, page = 1) => {
@@ -1755,6 +1784,16 @@ export default function App() {
 
         {/* Settings + account — the Settings entry is Master Owner only */}
         <div className="pt-2.5 mt-2 space-y-1.5 border-t border-[#1E293B]">
+          <button
+            type="button"
+            onClick={() => setHunterOpen(true)}
+            className="w-full flex items-center gap-2 px-3 py-2.5 rounded-xl bg-fuchsia-500/10 hover:bg-fuchsia-500/15 border border-fuchsia-500/30 text-[12.5px] font-bold text-fuchsia-200 transition-colors"
+            title="Ask AI Hunter — describe what you want in plain English"
+          >
+            <Sparkles className="w-4 h-4 text-fuchsia-300 shrink-0" />
+            <span className="truncate">AI Hunter</span>
+            {!aiHunterUnlocked && <Lock className="w-3 h-3 ml-auto text-fuchsia-300/70 shrink-0" />}
+          </button>
           <XrayScanButton onClick={() => setXrayOpen(true)} unlocked={xrayUnlocked} variant="sidebar" />
           <InstallAppButton variant="sidebar" />
 
@@ -1873,7 +1912,7 @@ export default function App() {
       <div className="flex-1 flex flex-col min-w-0 max-w-full overflow-x-clip">
         {/* ==================== TOP HEADER BAR ==================== */}
         <header className="sticky top-0 z-30 bg-[#0B0F14]/95 backdrop-blur-md border-b border-[#1E293B] safe-top">
-          <div className="flex items-center gap-2 px-3 sm:px-4 py-2.5">
+          <div className="flex flex-wrap items-center gap-2 px-3 sm:px-4 py-2.5">
             {/* Hamburger — full navigation drawer on phones */}
             <button
               type="button"
@@ -1900,11 +1939,22 @@ export default function App() {
               </span>
             </div>
 
-            {/* Full-width rounded search */}
-            <div className="relative flex-1 min-w-0">
-              <Search className="w-4 h-4 text-slate-500 absolute left-3.5 top-1/2 -translate-y-1/2" />
+            {/* ===== THE ONE MASTER SEARCH BAR =====
+                Keyword · ASIN · Amazon link · Shopify store — all routed from here. */}
+            <form
+              role="search"
+              onSubmit={(e) => {
+                e.preventDefault();
+                handleMasterSearch(searchQuery);
+              }}
+              // Phones: the bar takes its own full-width line under the icons so the emerald
+              // button never squeezes the text field. Desktop keeps it inline and flexible.
+              className="relative order-last w-full min-w-0 sm:order-none sm:w-auto sm:flex-1"
+            >
+              <Search className="w-4 h-4 text-slate-500 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
               <input
                 type="text"
+                inputMode="search"
                 value={searchQuery}
                 onChange={(e) => {
                   setSearchQuery(e.target.value);
@@ -1913,20 +1963,39 @@ export default function App() {
                 onKeyDown={(e) => {
                   if (e.key === 'Enter') {
                     e.preventDefault();
-                    if (searchQuery.trim()) handleUniversalSearch(searchQuery.trim());
-                    else setLiveSearch(null);
+                    handleMasterSearch(searchQuery);
                   }
                   if (e.key === 'Escape') {
                     setLiveSearch(null);
                     setSearchQuery('');
                   }
                 }}
-                placeholder="Search ANY keyword — press Enter for live results..."
+                placeholder="Search ANY keyword or paste Amazon ASIN — press Enter for live results..."
+                aria-label="Search any keyword or paste an Amazon ASIN"
                 // 16px on touch/phone widths: iOS Safari zooms the whole page when a focused
                 // input is under 16px, which reads as a sudden scroll/shift.
-                className="w-full rounded-full bg-[#131A22] border border-[#1E293B] pl-10 pr-3 py-2.5 text-[16px] lg:text-[13px] leading-tight text-white placeholder-slate-500 focus:outline-none focus:border-emerald-500/60 transition-colors"
+                className="w-full rounded-full bg-[#131A22] border border-[#1E293B] pl-10 pr-12 py-2.5 text-[16px] lg:text-[13px] leading-tight text-white placeholder-slate-500 focus:outline-none focus:border-emerald-500/60 transition-colors"
               />
-            </div>
+              <button
+                type="submit"
+                aria-label="Search live Amazon and Shopify"
+                title="Search live Amazon & Shopify"
+                className="absolute right-1.5 top-1/2 -translate-y-1/2 inline-flex items-center justify-center w-8 h-8 rounded-full bg-emerald-500 hover:bg-emerald-400 text-slate-950 transition-colors"
+              >
+                {searchBusy ? <Loader2 className="w-4 h-4 animate-spin" /> : <Search className="w-4 h-4" strokeWidth={2.6} />}
+              </button>
+            </form>
+
+            {/* ✨ Ask AI Hunter — on demand, next to Xray Scan (never crowds the home screen) */}
+            <button
+              type="button"
+              onClick={() => setHunterOpen(true)}
+              title="Ask AI Hunter — plain-English product finder"
+              className="hidden sm:inline-flex items-center gap-1.5 px-3 py-2 rounded-full bg-fuchsia-500/12 hover:bg-fuchsia-500/20 border border-fuchsia-500/35 text-[11.5px] font-extrabold text-fuchsia-200 transition-colors shrink-0"
+            >
+              <Sparkles className="w-3.5 h-3.5" />
+              <span className="hidden lg:inline">AI Hunter</span>
+            </button>
 
             {/* Xray Market Scan — desktop pill (phones reach it from the ☰ drawer + full-width bar) */}
             <XrayScanButton onClick={() => setXrayOpen(true)} unlocked={xrayUnlocked} variant="header" />
@@ -2173,212 +2242,67 @@ export default function App() {
                   {/* While a search is live the RESULTS come first: the dashboard widgets below are
                       pushed under them with order-last, so nothing has to be scrolled into view. */}
                   {/* Phones: Xray Market Scan bar (the header pill is desktop-only) */}
-                  <button
-                    type="button"
-                    onClick={() => setXrayOpen(true)}
-                    className={`sm:hidden w-full flex items-center justify-center gap-2 py-2.5 rounded-xl bg-cyan-500/12 border border-cyan-500/35 text-[12px] font-extrabold text-cyan-200 ${isSearching ? 'order-last' : ''}`}
-                  >
-                    <ScanLine className="w-4 h-4" /> Xray Market Scan
-                    {!xrayUnlocked && <Lock className="w-3.5 h-3.5 opacity-80" />}
-                  </button>
-
-                  {/* ✨ Ask AI Hunter — plain-English product finder, right below the search bar */}
-                  <div className={isSearching ? 'order-last' : ''}>
-                    <Suspense
-                      fallback={
-                        <div className="rounded-2xl border border-slate-800 bg-[#0E141B] px-3.5 py-3 text-[11.5px] text-slate-500">
-                          Loading Ask AI Hunter…
-                        </div>
-                      }
+                  <div className="sm:hidden flex gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setXrayOpen(true)}
+                      className="flex-1 flex items-center justify-center gap-1.5 py-2.5 rounded-xl bg-cyan-500/12 border border-cyan-500/35 text-[12px] font-extrabold text-cyan-200"
                     >
-                      <AskAIHunter
-                        products={allCatalog.length ? allCatalog : filteredSectionProducts}
-                        unlocked={aiHunterUnlocked}
-                        onUpgrade={openUpgradeModal}
-                        variant="bar"
-                      />
-                    </Suspense>
+                      <ScanLine className="w-4 h-4" /> Xray Scan
+                      {!xrayUnlocked && <Lock className="w-3.5 h-3.5 opacity-80" />}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setHunterOpen(true)}
+                      className="flex-1 flex items-center justify-center gap-1.5 py-2.5 rounded-xl bg-fuchsia-500/12 border border-fuchsia-500/35 text-[12px] font-extrabold text-fuchsia-200"
+                    >
+                      <Sparkles className="w-4 h-4" /> AI Hunter
+                    </button>
                   </div>
 
-                  {/* 1. Page title + live-sync status (search & sort live in the header) */}
-                  <div className={`rounded-2xl border border-[#1E293B] bg-[#131A22] p-3.5 space-y-2.5 ${isSearching ? 'order-last' : ''}`}>
-                  <div className="flex flex-wrap items-start justify-between gap-2">
-                    <div className="min-w-0">
-                      <h1 className="text-xl sm:text-[26px] font-extrabold tracking-tight leading-tight text-white">
-                        {tab === 'amazon' ? (
-                          <>
-                            Winning <span className="text-emerald-400">Product Research</span>
-                          </>
-                        ) : (
-                          <>
-                            Live <span className="text-emerald-400">Shopify Stores</span>
-                          </>
-                        )}
-                      </h1>
-                      <p className="mt-1 text-[12px] text-slate-400">
-                        {tab === 'amazon'
-                          ? 'Discover high-profit products with real data and smart insights.'
-                          : 'Real products pulled from live Shopify storefronts, scored and enriched.'}
-                      </p>
-                    </div>
-                    <div className="flex items-center gap-2 flex-wrap">
 
-                        {tab === 'amazon' && (
-                          <span className="inline-flex items-center gap-1.5 text-[10px] font-bold px-2.5 py-0.5 rounded-full bg-emerald-500/15 text-emerald-300 border border-emerald-500/35">
-                            <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse" />
-                            US Marketplace · Live Intelligence
-                          </span>
-                        )}
+                  {/* 1. SLIM TOOLBAR — the bulky "Winning Product Research" search card is gone.
+                      One line: live status + the 1-tap quick-pull pills (they run the same master search). */}
+                  <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar py-0.5">
+                    <span className="shrink-0 inline-flex items-center gap-1.5 text-[10px] font-bold px-2.5 py-1 rounded-full bg-emerald-500/15 text-emerald-300 border border-emerald-500/35">
+                      <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse" />
+                      {tab === 'shopify' ? `Live Stores · ${shopifyCount} products` : 'US Marketplace · Live'}
+                    </span>
 
-                        {tab === 'amazon' && (
-                          <button
-                            type="button"
-                            onClick={() => (isPro ? setTab('settings') : openUpgradeModal())}
-                            className={`inline-flex items-center gap-1 text-[10px] font-bold px-2.5 py-0.5 rounded-full border transition-colors ${
-                              isPro
-                                ? 'bg-emerald-500/15 text-emerald-300 border-emerald-500/35'
-                                : 'bg-slate-950 text-amber-300 border-amber-500/35 hover:bg-amber-500/15'
-                            }`}
-                          >
-                            {isPro ? <Crown className="w-3 h-3 text-amber-400" /> : <ShieldCheck className="w-3 h-3 text-sky-400" />}
-                            {isPro
-                              ? isAdminUnlocked
-                                ? 'Owner · Unlimited Free'
-                                : 'Pro Unlimited Active'
-                              : hasByokKey
-                              ? 'Personal Key Active'
-                              : 'Free Plan · First 5 Products Free'}
-                          </button>
-                        )}
-
-                        {!isPro && !hasByokKey && liveQuota && (
-                          <span
-                            className={`inline-flex items-center gap-1 text-[10px] font-bold px-2.5 py-0.5 rounded-full border ${
-                              liveQuota.exhausted
-                                ? 'bg-rose-500/10 text-rose-300 border-rose-500/30'
-                                : 'bg-sky-500/10 text-sky-300 border-sky-500/30'
-                            }`}
-                            title="Free live-search credits reset every day"
-                          >
-                            <Zap className="w-3 h-3" />
-                            {liveQuota.exhausted
-                              ? 'Free live credits used — upgrade for unlimited'
-                              : `${liveQuota.remaining} of ${liveQuota.limit} free live credits left today`}
-                          </span>
-                        )}
-
-                        {tab === 'shopify' && liveFeedMeta && (
-                          <span className="inline-flex items-center gap-1 text-[10px] font-semibold px-2.5 py-0.5 rounded-full bg-emerald-500/15 text-emerald-300 border border-emerald-500/30">
-                            <Wifi className="w-3 h-3" />
-                            Live Store Intelligence · {shopifyCount} Products
-                          </span>
-                        )}
-                      </div>
-
-                      {tab === 'shopify' && (
-                        <button
-                          type="button"
-                          onClick={handleRefreshLiveFeed}
-                          disabled={refreshingLive}
-                          className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-slate-950 hover:bg-slate-800 border border-emerald-500/35 text-[11px] font-semibold text-emerald-300 shrink-0"
-                        >
-                          <RefreshCw className={`w-3.5 h-3.5 ${refreshingLive ? 'animate-spin' : ''}`} />
-                          {refreshingLive ? 'Syncing...' : 'Refresh Stores'}
-                        </button>
-                      )}
-                    </div>
-
-                    {/* Search / URL / ASIN Bar */}
-                    <div className="flex flex-col sm:flex-row gap-2">
-                      <div className="relative flex-1">
-                        <Link2 className="w-4 h-4 text-slate-500 absolute left-3 top-3" />
-                        <input
-                          type="text"
-                          value={urlInput}
-                          onChange={(e) => setUrlInput(e.target.value)}
-                          placeholder={
-                            tab === 'amazon'
-                              ? activeAmazonProvider
-                                ? `Search LIVE Amazon US by keyword (e.g. "kitchen gadgets", "pet toys") OR paste any ASIN (e.g. B0D1XD1ZV3)`
-                                : 'Paste Amazon URL or ASIN (e.g. B0D1XD1ZV3) — add free ScraperAPI/RapidAPI key in Settings for live keyword search'
-                              : 'Paste ANY Shopify store URL (e.g. https://tentree.com) for FREE /products.json import, or a product link'
-                          }
-                          className="w-full rounded-xl bg-slate-950 border border-slate-700/80 pl-9 pr-3 py-2.5 text-xs sm:text-sm text-white placeholder-slate-500 focus:outline-none focus:border-emerald-500"
-                        />
-                      </div>
+                    {tab === 'shopify' ? (
                       <button
                         type="button"
-                        disabled={fetchingUrl || (canFetchLive && !urlInput.trim())}
-                        onClick={(e) => {
-                          if (tab === 'amazon' && !canFetchLive) {
-                            e.preventDefault();
-                            openUpgradeModal(
-                              'You have used your 3 free live-search credits for today. Upgrade to Pro ($19/mo) for unlimited live Amazon pulls, or come back tomorrow for 3 more free credits.'
-                            );
-                            return;
-                          }
-                          handleFetchUrl(e as any);
-                        }}
-                        className={`inline-flex items-center justify-center gap-2 px-5 py-2.5 rounded-xl disabled:opacity-50 text-xs sm:text-sm font-bold shrink-0 transition-colors ${
-                          tab === 'shopify'
-                            ? 'bg-emerald-500 hover:bg-emerald-400 text-slate-950'
-                            : canFetchLive
-                            ? 'bg-orange-500 hover:bg-orange-400 text-slate-950'
-                            : 'bg-slate-950 hover:bg-slate-800 border border-amber-500/45 text-amber-200'
-                        }`}
+                        onClick={handleRefreshLiveFeed}
+                        disabled={refreshingLive}
+                        className="shrink-0 inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-slate-950 hover:bg-slate-800 border border-emerald-500/35 text-[11px] font-semibold text-emerald-300"
                       >
-                        {fetchingUrl ? (
-                          <Loader2 className="w-4 h-4 animate-spin" />
-                        ) : tab === 'amazon' && !canFetchLive ? (
-                          <Lock className="w-3.5 h-3.5 text-amber-400" />
-                        ) : (
-                          <Search className="w-4 h-4" />
-                        )}
-                        <span>
-                          {tab === 'shopify'
-                            ? 'Import Free Store / Product'
-                            : isPro || hasByokKey
-                            ? 'Fetch Live Product / Search'
-                            : freeCreditsLeft > 0
-                            ? `Fetch Live Product (${freeCreditsLeft} Free Credit${freeCreditsLeft === 1 ? '' : 's'} Left)`
-                            : 'Fetch Live Product'}
-                        </span>
-                        {tab === 'amazon' && !canFetchLive && (
-                          <span className="inline-flex items-center gap-0.5 text-[9px] font-extrabold uppercase px-1.5 py-0.5 rounded bg-amber-400 text-slate-950">
-                            <Crown className="w-2.5 h-2.5" /> PRO
-                          </span>
-                        )}
+                        <RefreshCw className={`w-3 h-3 ${refreshingLive ? 'animate-spin' : ''}`} />
+                        {refreshingLive ? 'Syncing...' : 'Refresh Stores'}
                       </button>
-                    </div>
-
-                    {/* 1-Click Live Amazon Keyword Search Chips (Pro / BYOK only so Free users spend 0 credits) */}
-                    {tab === 'amazon' && activeAmazonProvider && canFetchLive && (
-                      <div className="flex items-center gap-1.5 flex-wrap pt-0.5">
-                        <span className="text-[10px] font-semibold text-slate-400 uppercase">Quick Live Pull:</span>
+                    ) : (
+                      <>
+                        <span className="shrink-0 text-[10px] font-semibold text-slate-500 uppercase pl-1">Quick pull:</span>
                         {['kitchen gadgets', 'beauty skincare', 'pet toys', 'fitness gear', 'phone accessories'].map((kw) => (
                           <button
                             key={kw}
                             type="button"
                             disabled={searchBusy}
-                            onClick={() => {
-                              setSearchQuery(kw);
-                              handleUniversalSearch(kw);
-                            }}
-                            className="px-2.5 py-1 rounded-lg bg-slate-950/90 hover:bg-orange-500/20 border border-slate-800 hover:border-orange-500/40 text-[11px] font-medium text-slate-300 hover:text-orange-200 transition-colors"
+                            onClick={() => handleMasterSearch(kw)}
+                            className="shrink-0 px-2.5 py-1 rounded-full bg-[#131A22] hover:bg-orange-500/20 border border-[#1E293B] hover:border-orange-500/40 text-[11px] font-semibold text-slate-300 hover:text-orange-200 transition-colors disabled:opacity-50"
                           >
                             + {kw}
                           </button>
                         ))}
-                      </div>
-                    )}
-
-                    {fetchError && (
-                      <div className="flex items-center gap-2 text-xs text-rose-300 bg-rose-950/40 border border-rose-500/30 rounded-xl p-2.5">
-                        <AlertCircle className="w-4 h-4 shrink-0" />
-                        <span>{fetchError}</span>
-                      </div>
+                      </>
                     )}
                   </div>
+
+                  {fetchError && (
+                    <div className="flex items-center gap-2 text-xs text-rose-300 bg-rose-950/40 border border-rose-500/30 rounded-xl p-2.5">
+                      <AlertCircle className="w-4 h-4 shrink-0" />
+                      <span>{fetchError}</span>
+                    </div>
+                  )}
 
                   {/* 2. Slim Collapsible Daily Winning Pick Spotlight Strip (Cleanly tucked below search) */}
                   {!isSearching && tab === 'amazon' && dailyPick && (
@@ -3285,6 +3209,18 @@ export default function App() {
                 <span className="truncate">Xray Market Scan</span>
                 {!xrayUnlocked && <Lock className="w-3.5 h-3.5 ml-auto text-cyan-300/70 shrink-0" />}
               </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setMobileMenuOpen(false);
+                  setHunterOpen(true);
+                }}
+                className="w-full flex items-center gap-3 px-3 py-2.5 rounded-xl text-[13.5px] font-semibold bg-fuchsia-500/10 border border-fuchsia-500/30 text-fuchsia-200 mb-1"
+              >
+                <Sparkles className="w-[18px] h-[18px] shrink-0 text-fuchsia-300" />
+                <span className="truncate">AI Hunter</span>
+                {!aiHunterUnlocked && <Lock className="w-3.5 h-3.5 ml-auto text-fuchsia-300/70 shrink-0" />}
+              </button>
               {desktopNav
                 .filter((entry) => entry.id !== 'settings')
                 .map(({ id, label, Icon, accent }) => {
@@ -3506,6 +3442,51 @@ export default function App() {
       />
 
       {/* Xray Market Scan — instant market analysis of the current search / filters */}
+      {hunterOpen && (
+        <Suspense fallback={null}>
+          <div
+            className="modal-shell fixed inset-0 z-50 flex items-start justify-center px-2 sm:p-4 pb-2 bg-slate-950/85 backdrop-blur-sm overflow-y-auto"
+            onMouseDown={(e) => {
+              if (e.target === e.currentTarget) setHunterOpen(false);
+            }}
+          >
+            <div className="modal-card w-full max-w-3xl rounded-2xl border border-slate-800 bg-[#0B0F14] shadow-2xl my-2 sm:my-10 flex flex-col">
+              <div className="modal-head px-4 sm:px-5 py-3.5 border-b border-slate-800 flex items-start justify-between gap-3 rounded-t-2xl">
+                <div className="flex items-start gap-2.5 min-w-0">
+                  <div className="w-9 h-9 rounded-xl bg-gradient-to-br from-fuchsia-500 to-sky-500 flex items-center justify-center shrink-0">
+                    <Sparkles className="w-5 h-5 text-white" />
+                  </div>
+                  <div className="min-w-0">
+                    <h2 className="text-[15px] sm:text-lg font-extrabold text-white">Ask AI Hunter</h2>
+                    <p className="text-[11px] text-slate-400">Plain-English product research over the live + cached catalogue.</p>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setHunterOpen(false)}
+                  aria-label="Close Ask AI Hunter"
+                  className="p-1.5 rounded-lg text-slate-400 hover:text-white hover:bg-[#131A22] shrink-0"
+                >
+                  <X className="w-5 h-5" />
+                </button>
+              </div>
+              <div className="p-3 sm:p-4 overflow-y-auto">
+                <AskAIHunter
+                  products={allCatalog.length ? allCatalog : filteredSectionProducts}
+                  unlocked={aiHunterUnlocked}
+                  onUpgrade={(reason) => {
+                    setHunterOpen(false);
+                    openUpgradeModal(reason);
+                  }}
+                  variant="panel"
+                  hideHeader
+                />
+              </div>
+            </div>
+          </div>
+        </Suspense>
+      )}
+
       {xrayOpen && (
       <Suspense fallback={null}>
       <XrayMarketModal

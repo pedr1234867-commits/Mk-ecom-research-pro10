@@ -127,6 +127,56 @@ export async function promptInstall(): Promise<InstallResult> {
   }
 }
 
+/* ---------------- one-tap install flow (Android · Windows · Mac · iPhone) ---------------- */
+
+/** Give Chrome/Edge a moment to fire `beforeinstallprompt` before we fall back. */
+export async function waitForPrompt(maxMs = 1500): Promise<boolean> {
+  if (hasNativePrompt()) return true;
+  const start = Date.now();
+  while (Date.now() - start < maxMs) {
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    if (hasNativePrompt()) return true;
+  }
+  return hasNativePrompt();
+}
+
+export type InstallFlowResult = 'installed' | 'dismissed' | 'shared' | 'fallback';
+
+/**
+ * One tap, zero instructions:
+ * - Android / Windows / Mac Chrome & Edge → fires the native beforeinstallprompt dialog.
+ * - iPhone / iPad / Mac Safari → opens the native Share Sheet straight away so the user
+ *   only has to tap “Add to Home Screen” in the menu that just appeared.
+ * - Anything else → 'fallback' so the caller can show a one-line hint.
+ */
+export async function runInstallFlow(): Promise<InstallFlowResult> {
+  if (!canInstall()) return 'dismissed';
+  const platform = detectInstallPlatform();
+
+  if (platform === 'ios-safari' || platform === 'mac-safari') {
+    const nav = navigator as Navigator & { share?: (data?: ShareData) => Promise<void> };
+    if (typeof nav.share === 'function') {
+      try {
+        await nav.share({
+          title: 'Mk EcomResearch Pro',
+          text: 'Install Mk EcomResearch Pro',
+          url: window.location.origin,
+        });
+      } catch {
+        /* the user closed the sheet, or the browser refused — the caption still helps */
+      }
+      return 'shared';
+    }
+    return 'fallback';
+  }
+
+  if (!(await waitForPrompt())) return 'fallback';
+  const { outcome } = await promptInstall();
+  if (outcome === 'accepted') return 'installed';
+  if (outcome === 'dismissed') return 'dismissed';
+  return 'fallback';
+}
+
 /* ---------------- smart banner dismissal (remembered for 14 days) ---------------- */
 
 const BANNER_KEY = 'ecom_pwa_banner_dismissed_at';

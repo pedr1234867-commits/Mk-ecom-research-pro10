@@ -1,12 +1,14 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { Download, MonitorDown, Smartphone, CheckCircle2 } from 'lucide-react';
 import { InstallInstructionsModal } from './InstallInstructionsModal';
+import { InstallToast } from './InstallToast';
+import type { InstallToastKind } from './InstallToast';
 import {
   canInstall,
   detectInstallPlatform,
   hasNativePrompt,
   isStandalone,
-  promptInstall,
+  runInstallFlow,
   subscribeToInstallState,
   wasInstalledBefore,
 } from '../utils/pwa';
@@ -17,9 +19,11 @@ interface Props {
 }
 
 /**
- * Smart cross-device install button.
- * - Android / Windows / Mac Chrome & Edge → native 1-click install prompt.
- * - iPhone / iPad Safari and macOS Safari → 2-step Share → Add to Home Screen modal.
+ * Smart cross-device install button — one tap, no instructions.
+ * - Android / Windows / Mac Chrome & Edge → fires the native beforeinstallprompt dialog.
+ * - iPhone / iPad Safari and macOS Safari → opens the native Share Sheet immediately, with a
+ *   single caption telling the user to tap “Add to Home Screen” in the menu that just opened.
+ * - No prompt ready → one-line fallback hint instead of a multi-step modal.
  * - Hidden automatically inside the installed standalone app.
  */
 export const InstallAppButton: React.FC<Props> = ({ variant = 'sidebar' }) => {
@@ -28,6 +32,7 @@ export const InstallAppButton: React.FC<Props> = ({ variant = 'sidebar' }) => {
   const [installed, setInstalled] = useState(wasInstalledBefore());
   const [modalOpen, setModalOpen] = useState(false);
   const [justInstalled, setJustInstalled] = useState(false);
+  const [toast, setToast] = useState<InstallToastKind>(null);
 
   useEffect(
     () =>
@@ -39,26 +44,45 @@ export const InstallAppButton: React.FC<Props> = ({ variant = 'sidebar' }) => {
     []
   );
 
+  const platform = detectInstallPlatform();
+
   const handleClick = useCallback(async () => {
     if (!canInstall()) return;
-    if (hasNativePrompt()) {
-      const { outcome } = await promptInstall();
-      if (outcome === 'accepted') {
-        setJustInstalled(true);
-        setTimeout(() => setJustInstalled(false), 4000);
-      }
-      if (outcome === 'unavailable') setModalOpen(true);
+    const result = await runInstallFlow();
+    if (result === 'installed') {
+      setJustInstalled(true);
+      setToast('installed');
+      setTimeout(() => setJustInstalled(false), 4000);
       return;
     }
-    setModalOpen(true);
+    if (result === 'shared') {
+      setToast('shared');
+      return;
+    }
+    if (result === 'fallback') {
+      // iOS without navigator.share still gets the (long) instructions; everyone else gets one line.
+      if (detectInstallPlatform() === 'other' && !/iPhone|iPad|iPod|Android|Macintosh|Windows/.test(navigator.userAgent)) {
+        setModalOpen(true);
+      } else {
+        setToast('fallback');
+      }
+    }
   }, []);
 
   if (standalone || installed) return null;
 
-  const platform = detectInstallPlatform();
   const hint = platform === 'ios-safari' ? 'iPhone · Share → Home Screen' : platform === 'mac-safari' ? 'Mac · Share → Add to Dock' : '1-click install';
 
-  const modal = <InstallInstructionsModal open={modalOpen} onClose={() => setModalOpen(false)} />;
+  const modal = (
+    <>
+      <InstallInstructionsModal open={modalOpen} onClose={() => setModalOpen(false)} />
+      <InstallToast
+        kind={toast}
+        isApple={platform === 'ios-safari' || platform === 'mac-safari'}
+        onClose={() => setToast(null)}
+      />
+    </>
+  );
 
   if (variant === 'mobile') {
     return (

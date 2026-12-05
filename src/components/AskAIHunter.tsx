@@ -23,6 +23,8 @@ interface Props {
   onUpgrade: (reason?: string) => void;
   variant?: 'bar' | 'panel';
   title?: string;
+  /** The dialog that hosts the panel already renders the title — skip the inner copy. */
+  hideHeader?: boolean;
 }
 
 const readPreviewUsed = () => {
@@ -45,7 +47,7 @@ const markPreviewUsed = () => {
  * cached catalogue against those constraints, then hands you a launch plan.
  * Non-elite tiers get exactly one real sample, then the upgrade gate.
  */
-export const AskAIHunter: React.FC<Props> = ({ products, unlocked, onUpgrade, variant = 'bar', title }) => {
+export const AskAIHunter: React.FC<Props> = ({ products, unlocked, onUpgrade, variant = 'bar', title, hideHeader = false }) => {
   const [prompt, setPrompt] = useState('');
   const [result, setResult] = useState<HunterResult | null>(null);
   const [busy, setBusy] = useState(false);
@@ -90,6 +92,7 @@ export const AskAIHunter: React.FC<Props> = ({ products, unlocked, onUpgrade, va
 
   return (
     <section className={shell}>
+      {!hideHeader && (
       <div className="flex items-center gap-2 mb-2">
         <div className="w-7 h-7 rounded-lg bg-gradient-to-br from-fuchsia-500 to-sky-500 flex items-center justify-center shrink-0">
           <Sparkles className="w-4 h-4 text-white" />
@@ -106,6 +109,7 @@ export const AskAIHunter: React.FC<Props> = ({ products, unlocked, onUpgrade, va
           <p className="text-[10px] text-slate-500">Describe what you want in plain English — it ranks the catalogue and explains why.</p>
         </div>
       </div>
+      )}
 
       {/* prompt bar */}
       <div className="flex flex-col sm:flex-row gap-2">

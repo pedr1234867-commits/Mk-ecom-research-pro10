@@ -51,8 +51,17 @@ test('PWA: the install button routes to the native prompt, iOS/macOS instruction
 
   const button = read('src/components/InstallAppButton.tsx');
   assert.ok(/if \(standalone \|\| installed\) return null;/.test(button), 'hidden once running as an installed app');
-  assert.ok(/promptInstall\(\)/.test(button), 'fires the 1-click native prompt where available');
-  assert.ok(/setModalOpen\(true\)/.test(button), 'falls back to visual instructions elsewhere');
+  assert.ok(/runInstallFlow\(\)/.test(button), 'one tap runs the cross-platform install flow');
+  assert.ok(/InstallToast/.test(button), 'the result is reported as a single-line toast, not a wall of steps');
+
+  // The one-tap flow itself: native prompt on Chromium, native Share Sheet on iOS/macOS Safari.
+  assert.ok(/export async function runInstallFlow/.test(pwa), 'the shared flow lives in utils/pwa');
+  assert.ok(/nav\.share\(/.test(pwa) && /title: 'Mk EcomResearch Pro',?[\s\S]{0,80}url: window\.location\.origin/.test(pwa), 'iPhone/iPad gets navigator.share({ title, url }) immediately');
+  assert.ok(/waitForPrompt/.test(pwa) && /export async function promptInstall/.test(pwa), 'desktop/Android fires beforeinstallprompt.prompt()');
+  assert.ok(/return 'fallback'/.test(pwa), 'a missing prompt degrades to a one-line hint');
+
+  const toast = read('src/components/InstallToast.tsx');
+  assert.ok(/Add to Home Screen/.test(toast), 'the iOS caption tells the user exactly which tap finishes the install');
 
   const modal = read('src/components/InstallInstructionsModal.tsx');
   assert.ok(/Add to Home Screen/.test(modal) && /Add to Dock/.test(modal), 'both iOS and macOS Safari paths exist');

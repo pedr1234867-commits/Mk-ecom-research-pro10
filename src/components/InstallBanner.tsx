@@ -1,14 +1,14 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { Download, X, Share } from 'lucide-react';
-import { InstallInstructionsModal } from './InstallInstructionsModal';
+import { InstallToast } from './InstallToast';
+import type { InstallToastKind } from './InstallToast';
 import {
   canInstall,
   detectInstallPlatform,
   dismissBanner,
-  hasNativePrompt,
   isBannerDismissed,
   isStandalone,
-  promptInstall,
+  runInstallFlow,
   subscribeToInstallState,
   wasInstalledBefore,
 } from '../utils/pwa';
@@ -21,7 +21,7 @@ import {
 export const InstallBanner: React.FC = () => {
   const [visible, setVisible] = useState(false);
   const [ready, setReady] = useState(false);
-  const [modalOpen, setModalOpen] = useState(false);
+  const [toast, setToast] = useState<InstallToastKind>(null);
 
   useEffect(() => {
     const refresh = () => {
@@ -47,16 +47,16 @@ export const InstallBanner: React.FC = () => {
     setVisible(false);
   }, []);
 
+  // One tap: native install dialog on Android/Windows/Mac, native Share Sheet on iPhone.
   const handleInstall = useCallback(async () => {
-    if (hasNativePrompt()) {
-      const { outcome } = await promptInstall();
-      if (outcome === 'accepted') {
-        setVisible(false);
-        return;
-      }
-      if (outcome === 'dismissed') return;
+    const result = await runInstallFlow();
+    if (result === 'installed') {
+      setVisible(false);
+      setToast('installed');
+      return;
     }
-    setModalOpen(true);
+    if (result === 'shared') setToast('shared');
+    else if (result === 'fallback') setToast('fallback');
   }, []);
 
   const platform = detectInstallPlatform();
@@ -82,7 +82,7 @@ export const InstallBanner: React.FC = () => {
                   className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-slate-950 text-[11.5px] font-extrabold transition-colors"
                 >
                   {isApple ? <Share className="w-3.5 h-3.5" /> : <Download className="w-3.5 h-3.5" />}
-                  {isApple ? 'Show me how' : 'Install App'}
+                  Install App
                 </button>
                 <button type="button" onClick={handleClose} className="text-[11px] font-semibold text-slate-400 hover:text-slate-200 px-1">
                   Not now
@@ -95,7 +95,7 @@ export const InstallBanner: React.FC = () => {
           </div>
         </div>
       )}
-      <InstallInstructionsModal open={modalOpen} onClose={() => setModalOpen(false)} />
+      <InstallToast kind={toast} isApple={isApple} onClose={() => setToast(null)} />
     </>
   );
 };
