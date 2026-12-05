@@ -442,32 +442,64 @@ export async function searchLiveAmazonProducts(rawQuery, apiKeys = {}, page = 1)
         continue;
       }
       const json = await res.json();
-      const rawList = Array.isArray(json?.results) ? json.results : [];
-      const items = rawList
-        .filter((r) => r && r.asin && r.name && parsePriceNumber(r.price ?? r.price_string) !== null)
-        .slice(0, 24)
+      // ScraperAPI has shipped this payload under a few keys over time — accept all of them.
+      const rawList = Array.isArray(json?.results)
+        ? json.results
+        : Array.isArray(json?.search_results)
+          ? json.search_results
+          : Array.isArray(json?.data?.results)
+            ? json.data.results
+            : [];
+      // NEVER drop a scraped card just because a field is missing. A product without a price,
+      // rating or review count is still a real product — it goes on the grid with an honest
+      // "not published" / estimated label instead of silently disappearing.
+      const usable = rawList
         .map((r) => {
-          const priceVal = parsePriceNumber(r.price ?? r.price_string);
-          const weightGuess = parseWeightStringToLb(r.name);
+          const asin = String(r?.asin || r?.ASIN || '').trim();
+          const title = String(r?.name || r?.title || r?.product_title || '').trim();
+          if (!asin || !title) return null;
+          const priceVal = parsePriceNumber(r.price ?? r.price_string ?? r.product_price ?? null);
+          const ratingRaw = r.rating ?? r.stars ?? r.product_star_rating ?? null;
+          const reviewsRaw = r.reviews_count ?? r.total_reviews ?? r.reviews ?? r.ratings_total ?? null;
+          return { r, asin, title, priceVal, ratingRaw, reviewsRaw };
+        })
+        .filter(Boolean);
+      // Smart price baseline for cards Amazon listed without a price: the median price of the
+      // SAME search page (clearly labelled as an estimate, never "verified").
+      const pagePrices = usable.map((u) => u.priceVal).filter((v) => v !== null && v > 0).sort((a, b) => a - b);
+      const medianPrice = pagePrices.length ? pagePrices[Math.floor(pagePrices.length / 2)] : null;
+      const items = usable
+        .slice(0, 48)
+        .map(({ r, asin, title, priceVal, ratingRaw, reviewsRaw }) => {
+          const weightGuess = parseWeightStringToLb(title);
+          const hasRealPrice = priceVal !== null;
+          const sellingValue = hasRealPrice ? priceVal : medianPrice;
+          const ratingVal = parsePriceNumber(ratingRaw);
+          const reviewsVal = parsePriceNumber(reviewsRaw);
           return {
-            id: `live-amz-${r.asin}`,
+            id: `live-amz-${asin}`,
             isReferenceSample: false,
             isLiveStoreFeed: true,
             fetchedVia: `${label} Live ("${query}" p.${pageNum})`,
             platform: 'amazon',
-            asin: r.asin,
-            url: r.url || `https://www.amazon.com/dp/${r.asin}`,
-            title: r.name,
-            brand: cleanAmazonBrand(r.brand || r.name.split(/\s+/)[0] || ''),
-            category: inferCategoryFromText(`${r.name} ${query}`),
-            imageUrl: r.image || '',
-            rating: r.stars ? Number(r.stars) : null,
-            ratingsTotal: r.total_reviews ? Number(r.total_reviews) : null,
-            sellingPrice: {
-              value: priceVal,
-              status: 'verified',
-              source: `${label} Live US Search`,
-            },
+            asin,
+            url: r.url || r.product_url || r.link || `https://www.amazon.com/dp/${asin}`,
+            title,
+            brand: cleanAmazonBrand(r.brand || title.split(/\s+/)[0] || ''),
+            category: inferCategoryFromText(`${title} ${query}`),
+            imageUrl: r.image || r.image_url || r.thumbnail || r.product_photo || '',
+            rating: ratingVal,
+            ratingsTotal: reviewsVal !== null ? Math.round(reviewsVal) : null,
+            sellingPrice: hasRealPrice
+              ? { value: sellingValue, status: 'verified', source: `${label} Live US Search` }
+              : {
+                  value: sellingValue,
+                  status: sellingValue !== null ? 'estimated' : 'missing',
+                  source:
+                    sellingValue !== null
+                      ? `Est. baseline — median price of this “${query}” search page (Amazon listed no price for this card)`
+                      : 'Amazon published no price for this listing — open the product page or enter it manually',
+                },
             weightLb:
               weightGuess !== null
                 ? { value: Number((weightGuess * 1.15).toFixed(3)), status: 'estimated', source: 'Parsed from Amazon title spec (+15% box)' }
@@ -493,6 +525,12 @@ export async function searchLiveAmazonProducts(rawQuery, apiKeys = {}, page = 1)
         query,
         page: pageNum,
         provider: label,
+        // Diagnostics: how many raw cards ScraperAPI sent vs. how many reached the grid.
+        rawCount: rawList.length,
+        parsedCount: items.length,
+        droppedCount: Math.max(0, rawList.length - items.length),
+        missingPriceCount: items.filter((p) => p.sellingPrice?.status !== 'verified').length,
+        errors: failoverNotes,
         fallbackMode: failoverNotes.length > 0 ? 'key_rotation' : null,
         failoverNote: failoverNotes.length > 0 ? `Auto-switched to ${label} (${failoverNotes.join('; ')})` : null,
         cachedAt: new Date().toISOString(),
@@ -522,12 +560,21 @@ export async function searchLiveAmazonProducts(rawQuery, apiKeys = {}, page = 1)
       if (res.ok) {
         const json = await res.json();
         const rawList = Array.isArray(json?.data?.products) ? json.data.products : [];
+        const rapPrices = rawList
+          .map((r) => parsePriceNumber(r?.product_price))
+          .filter((v) => v !== null && v > 0)
+          .sort((a, b) => a - b);
+        const rapMedian = rapPrices.length ? rapPrices[Math.floor(rapPrices.length / 2)] : null;
+        // Same rule as the ScraperAPI branch: keep every real card, never drop for a missing field.
         const items = rawList
-          .filter((r) => r && r.asin && r.product_title && parsePriceNumber(r.product_price) !== null)
-          .slice(0, 24)
+          .filter((r) => r && r.asin && (r.product_title || r.title))
+          .slice(0, 48)
           .map((r) => {
             const priceVal = parsePriceNumber(r.product_price);
-            const weightGuess = parseWeightStringToLb(r.product_title);
+            const rawTitle = String(r.product_title || r.title || '').trim();
+            const hasRealPrice = priceVal !== null;
+            const sellingValue = hasRealPrice ? priceVal : rapMedian;
+            const weightGuess = parseWeightStringToLb(rawTitle);
             return {
               id: `live-amz-${r.asin}`,
               isReferenceSample: false,
@@ -536,17 +583,22 @@ export async function searchLiveAmazonProducts(rawQuery, apiKeys = {}, page = 1)
               platform: 'amazon',
               asin: r.asin,
               url: r.product_url || `https://www.amazon.com/dp/${r.asin}`,
-              title: r.product_title,
-              brand: cleanAmazonBrand(r.product_title.split(/\s+/)[0] || ''),
-              category: inferCategoryFromText(`${r.product_title} ${query}`),
-              imageUrl: r.product_photo || '',
+              title: rawTitle,
+              brand: cleanAmazonBrand(rawTitle.split(/\s+/)[0] || ''),
+              category: inferCategoryFromText(`${rawTitle} ${query}`),
+              imageUrl: r.product_photo || r.product_thumbnail || '',
               rating: parsePriceNumber(r.product_star_rating),
               ratingsTotal: r.product_num_ratings ? Number(r.product_num_ratings) : null,
-              sellingPrice: {
-                value: priceVal,
-                status: 'verified',
-                source: 'RapidAPI Real-Time Amazon Data',
-              },
+              sellingPrice: hasRealPrice
+                ? { value: sellingValue, status: 'verified', source: 'RapidAPI Real-Time Amazon Data' }
+                : {
+                    value: sellingValue,
+                    status: sellingValue !== null ? 'estimated' : 'missing',
+                    source:
+                      sellingValue !== null
+                        ? `Est. baseline — median price of this “${query}” search page`
+                        : 'Amazon published no price for this listing',
+                  },
               weightLb:
                 weightGuess !== null
                   ? { value: Number((weightGuess * 1.15).toFixed(3)), status: 'estimated', source: 'Parsed from Amazon title spec (+15% box)' }
@@ -593,6 +645,7 @@ export async function searchLiveAmazonProducts(rawQuery, apiKeys = {}, page = 1)
     cached: true,
     query,
     page: pageNum,
+    errors: failoverNotes,
     provider: 'Local Database Fallback (0 credits)',
     fallbackMode: 'local_database',
     failoverNote:

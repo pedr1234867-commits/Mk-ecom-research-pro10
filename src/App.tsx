@@ -235,6 +235,10 @@ export default function App() {
 
   const [searchQuery, setSearchQuery] = useState('');
   const [searchBusy, setSearchBusy] = useState(false);
+  const LIVE_RESULT_TARGET = 20;
+  // Exact reason a live pull returned nothing (shown in a visible banner — never fail silently).
+  const [liveSearchError, setLiveSearchError] = useState<string | null>(null);
+  const [liveSearchWarning, setLiveSearchWarning] = useState<string | null>(null);
   const [liveSearch, setLiveSearch] = useState<{
     query: string;
     items: EnrichedProduct[];
@@ -852,10 +856,27 @@ export default function App() {
     };
     const cachedMatches = allCatalog.filter(matches);
     // instant local paint — no waiting on the network
-    setLiveSearch({ query: keyword, items: cachedMatches, cachedCount: cachedMatches.length, liveCount: 0, note: null, pending: cachedMatches.length < 6 });
-    setTab((cur) => (cur === 'saved' || cur === 'settings' || cur === 'compare' || cur === 'calculator' ? 'amazon' : cur));
+    // An explicit submit: this is the ONLY place the page is allowed to move.
+    setLiveSearchError(null);
+    setLiveSearchWarning(null);
+    setLiveSearch({ query: keyword, items: cachedMatches, cachedCount: cachedMatches.length, liveCount: 0, note: null, pending: true });
+    setTab((cur) => (['amazon', 'shopify', 'blackbox', 'stores'].includes(cur) ? cur : 'amazon'));
+    // Results belong on screen immediately — jump once, instantly (no smooth fighting).
+    const jumpToResults = () => {
+      requestAnimationFrame(() => {
+        const el = document.getElementById('product-results-section');
+        if (!el) return;
+        const box = el.getBoundingClientRect();
+        const alreadyVisible = box.top >= 0 && box.top < window.innerHeight * 0.75;
+        if (!alreadyVisible) el.scrollIntoView({ behavior: 'auto', block: 'start' });
+      });
+    };
+    jumpToResults();
 
-    if (cachedMatches.length >= 6) {
+    // A page of results is only "enough" once it reaches the target — otherwise the live pull
+    // runs so the user always lands on 20+ products, never a handful.
+    if (cachedMatches.length >= LIVE_RESULT_TARGET) {
+      // Plenty of real catalogue matches — no credits burned, results are already on screen.
       setLiveSearch({ query: keyword, items: cachedMatches, cachedCount: cachedMatches.length, liveCount: 0, note: 'Matched the cached database instantly.', pending: false });
       return;
     }
@@ -865,7 +886,9 @@ export default function App() {
       const res = await fetch('/api/search/live', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', ...getRequestHeaders() },
-        body: JSON.stringify({ query: keyword }),
+        // forceLive: an explicit submit always pulls a full live page instead of settling for
+        // the few cached matches the server happens to hold.
+        body: JSON.stringify({ query: keyword, forceLive: true }),
       });
       const data = await res.json().catch(() => ({}));
       if (res.status === 402) {
@@ -877,10 +900,11 @@ export default function App() {
           note: null,
           pending: false,
         });
+        setLiveSearchError(String(data.error || 'Live search needs a paid plan or a ScraperAPI key.'));
         openUpgradeModal(data.error);
         return;
       }
-      if (!res.ok) throw new Error(data.error || 'Live search failed');
+      if (!res.ok) throw new Error(data.error || `Live search failed (HTTP ${res.status})`);
       const items = (data.items || []) as EnrichedProduct[];
       setLiveSearch({
         query: keyword,
@@ -890,14 +914,26 @@ export default function App() {
         note: data.note || null,
         pending: false,
       });
+      // The server tells us exactly why a pull came back empty — surface it, never swallow it.
+      setLiveSearchError(
+        data.liveError
+          ? String(data.liveError)
+          : items.length === 0
+            ? `No products found for “${keyword}” — ScraperAPI returned an empty page. Try a broader keyword.`
+            : null,
+      );
+      setLiveSearchWarning(data.liveWarning ? String(data.liveWarning) : null);
       if (data.liveCount) {
         showToast(`${data.liveCount} live product${data.liveCount === 1 ? '' : 's'} pulled for “${keyword}” and saved.`);
         refreshAll();
       }
     } catch (err: any) {
-      setLiveSearch((cur) => (cur ? { ...cur, pending: false, note: err?.message || 'Live search failed — showing cached matches.' } : cur));
+      const message = err?.message || 'Live search failed — showing cached matches.';
+      setLiveSearchError(message);
+      setLiveSearch((cur) => (cur ? { ...cur, pending: false, note: message } : cur));
     } finally {
       setSearchBusy(false);
+      jumpToResults();
     }
   };
 
@@ -1440,6 +1476,7 @@ export default function App() {
     return out;
   })();
   const searchTokens = searchNeedle.split(/\s+/).filter(Boolean);
+  let relatedFallback = false;
   const clientMatches = isSearching
     ? (() => {
         const hayOf = (p: EnrichedProduct) =>
@@ -1458,12 +1495,12 @@ export default function App() {
           return searchTokens.every((t) => hay.includes(t));
         });
         // graceful OR fallback — an extra word must never blank the results
-        return every.length
-          ? every
-          : searchPool.filter((p) => {
-              const hay = hayOf(p);
-              return searchTokens.some((t) => hay.includes(t));
-            });
+        if (every.length) return every;
+        relatedFallback = true;
+        return searchPool.filter((p) => {
+          const hay = hayOf(p);
+          return searchTokens.some((t) => hay.includes(t));
+        });
       })()
     : [];
   // Merge the server-wide matches (full 350+ catalogue) with the instant client matches.
@@ -1594,6 +1631,10 @@ export default function App() {
   // "Show all matching results" control — every match is always reachable).
   const totalAvailableProducts = searchResultProducts ? searchResultProducts.length : freeLimitedProducts.length;
   const hasMoreProducts = displayedProducts.length < totalAvailableProducts;
+  // One number for every "Showing X results" label: the live payload wins when it belongs to
+  // the keyword in the box, otherwise the catalogue match count does.
+  const liveResultCount = liveSearch && liveSearch.query === trimmedSearch ? liveSearch.items.length : null;
+  const resultsCountForQuery = liveResultCount ?? Math.max(searchTotal, displayedProducts.length);
 
   const desktopNav: Array<{
     id: Tab;
@@ -1668,21 +1709,17 @@ export default function App() {
     };
   }, [trimmedSearch, isSearching]);
 
-  // Typing a query auto-jumps ONCE to the results grid (never fights the user's later tab
-  // choice — e.g. opening the Profit Calculator while a query is still in the box).
+  // Typing NEVER scrolls the page (the mobile keyboard must not be yanked around). We only make
+  // sure the results grid exists — i.e. leave a home/analytics tab for the product list — and the
+  // one-and-only scroll happens later, on an explicit submit (see handleUniversalSearch).
   useEffect(() => {
     if (!isSearching) return;
     setTab((currentTab) => {
       const gridTabs: Tab[] = ['amazon', 'shopify', 'calculator', 'settings', 'blackbox', 'stores', 'compare', 'saved'];
       return gridTabs.includes(currentTab) ? currentTab : 'amazon';
     });
-    const t = setTimeout(() => {
-      const el = document.getElementById('product-results-section');
-      if (el) el.scrollIntoView({ behavior: 'smooth', block: 'start' });
-    }, 220);
-    return () => clearTimeout(t);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [trimmedSearch]);
+  }, [isSearching]);
 
   return (
     <div className="min-h-screen bg-[#0B0F14] text-slate-100 flex flex-col lg:flex-row">
@@ -2332,8 +2369,11 @@ export default function App() {
                           <button
                             key={kw}
                             type="button"
-                            disabled={fetchingUrl}
-                            onClick={() => handleQuickLiveAmazonSearch(kw)}
+                            disabled={searchBusy}
+                            onClick={() => {
+                              setSearchQuery(kw);
+                              handleUniversalSearch(kw);
+                            }}
                             className="px-2.5 py-1 rounded-lg bg-slate-950/90 hover:bg-orange-500/20 border border-slate-800 hover:border-orange-500/40 text-[11px] font-medium text-slate-300 hover:text-orange-200 transition-colors"
                           >
                             + {kw}
@@ -2382,8 +2422,8 @@ export default function App() {
                     {tab === 'amazon' && activeAmazonProvider && searchQuery.trim().length >= 2 && (
                       <button
                         type="button"
-                        disabled={fetchingUrl}
-                        onClick={() => handleQuickLiveAmazonSearch(searchQuery.trim(), 1)}
+                        disabled={searchBusy}
+                        onClick={() => handleUniversalSearch(searchQuery.trim())}
                         className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full bg-emerald-500 hover:bg-emerald-400 text-slate-950 text-[11.5px] font-extrabold shrink-0 transition-colors"
                       >
                         {fetchingUrl ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Search className="w-3.5 h-3.5" />}
@@ -2571,8 +2611,8 @@ export default function App() {
                     >
                       <div className="min-w-0">
                         <div className="text-[13px] sm:text-[14px] font-extrabold text-white leading-tight">
-                          Showing <span className="text-emerald-300">{searchTotal}</span> result
-                          {searchTotal === 1 ? '' : 's'} for &ldquo;{trimmedSearch}&rdquo;
+                          Showing <span className="text-emerald-300">{resultsCountForQuery}</span> result
+                          {resultsCountForQuery === 1 ? '' : 's'} for &ldquo;{trimmedSearch}&rdquo;
                         </div>
                         <div className="text-[10.5px] text-slate-400 mt-0.5">
                           Searched all Amazon &amp; Shopify products — title, brand, ASIN, category and tags
@@ -2582,8 +2622,8 @@ export default function App() {
                         {tab === 'amazon' && activeAmazonProvider && (
                           <button
                             type="button"
-                            disabled={fetchingUrl}
-                            onClick={() => handleQuickLiveAmazonSearch(trimmedSearch, 1)}
+                            disabled={searchBusy}
+                            onClick={() => handleUniversalSearch(trimmedSearch)}
                             className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 text-[11.5px] font-extrabold transition-colors disabled:opacity-60"
                           >
                             {fetchingUrl ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Search className="w-3.5 h-3.5" />}
@@ -2602,7 +2642,103 @@ export default function App() {
                     </div>
                   )}
 
-                  {isSearching && filteredSectionProducts.length === 0 && (
+                  {/* LIVE SEARCH IN FLIGHT — explicit skeleton so nobody stares at a blank grid */}
+                  {(searchBusy || liveSearch?.pending) && (
+                    <div className="rounded-2xl border border-emerald-500/35 bg-emerald-500/[0.07] px-3.5 py-3">
+                      <div className="flex items-center gap-2 text-[12.5px] font-extrabold text-emerald-200">
+                        <Loader2 className="w-4 h-4 animate-spin shrink-0" />
+                        Searching live Amazon &amp; Shopify for &ldquo;{(liveSearch?.query || trimmedSearch)}&rdquo;…
+                      </div>
+                      <p className="text-[10.5px] text-slate-400 mt-1">
+                        Pulling a full ScraperAPI result page — this usually takes 3–10 seconds and the products are
+                        saved to your database.
+                      </p>
+                      <div className="mt-3 grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-3">
+                        {Array.from({ length: 8 }).map((_, i) => (
+                          <div key={i} className="rounded-2xl border border-[#1E293B] bg-[#131A22] overflow-hidden animate-pulse">
+                            <div className="h-28 bg-[#1B2530]" />
+                            <div className="p-2.5 space-y-2">
+                              <div className="h-2.5 w-4/5 rounded bg-[#1B2530]" />
+                              <div className="h-2.5 w-3/5 rounded bg-[#1B2530]" />
+                              <div className="h-3.5 w-1/2 rounded bg-[#1B2530]" />
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+
+                  {/* LIVE SEARCH WARNING — products arrived, but via a fallback provider */}
+                  {liveSearchWarning && !searchBusy && !liveSearchError && (
+                    <div className="rounded-xl border border-amber-500/35 bg-amber-500/10 px-3.5 py-2.5 flex flex-wrap items-start gap-2">
+                      <AlertCircle className="w-4 h-4 text-amber-400 shrink-0 mt-0.5" />
+                      <div className="min-w-0 flex-1">
+                        <div className="text-[11.5px] font-extrabold text-amber-100">Live provider degraded — results may be incomplete</div>
+                        <p className="text-[10.5px] text-amber-200/80 break-words">{liveSearchWarning}</p>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => setLiveSearchWarning(null)}
+                        className="px-2.5 py-1 rounded-lg bg-[#131A22] border border-[#1E293B] text-slate-300 text-[10.5px] font-bold shrink-0"
+                      >
+                        Dismiss
+                      </button>
+                    </div>
+                  )}
+
+                  {/* LIVE SEARCH ERROR — the exact reason, never a silent empty screen */}
+                  {liveSearchError && !searchBusy && (
+                    <div className="rounded-2xl border border-rose-500/40 bg-rose-500/10 px-3.5 py-3 flex flex-wrap items-start gap-2">
+                      <AlertCircle className="w-4 h-4 text-rose-400 shrink-0 mt-0.5" />
+                      <div className="min-w-0 flex-1 basis-[calc(100%-2rem)] sm:basis-auto">
+                        <div className="text-[12.5px] font-extrabold text-rose-200">Live search could not return products</div>
+                        <p className="text-[11px] text-rose-200/80 break-words mt-0.5">{liveSearchError}</p>
+                        <p className="text-[10.5px] text-slate-400 mt-1">
+                          Cached catalogue matches are still shown below. Add or rotate a ScraperAPI key in
+                          Settings, or try a broader keyword.
+                        </p>
+                      </div>
+                      <div className="flex items-center gap-2 w-full sm:w-auto sm:ml-auto justify-end shrink-0">
+                        <button
+                          type="button"
+                          onClick={() => handleUniversalSearch(liveSearch?.query || trimmedSearch)}
+                          className="px-3 py-1.5 rounded-lg bg-rose-500 hover:bg-rose-400 text-slate-950 text-[11px] font-extrabold"
+                        >
+                          Retry live search
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setLiveSearchError(null)}
+                          className="px-3 py-1.5 rounded-lg bg-[#131A22] border border-[#1E293B] text-slate-300 text-[11px] font-bold"
+                        >
+                          Dismiss
+                        </button>
+                      </div>
+                    </div>
+                  )}
+
+                  {isSearching && relatedFallback && !liveSearch && (
+                    <div className="rounded-xl border border-amber-500/35 bg-amber-500/10 px-3.5 py-3 flex flex-wrap items-center gap-2">
+                      <AlertCircle className="w-4 h-4 text-amber-400 shrink-0" />
+                      <div className="min-w-0 flex-1">
+                        <div className="text-[12px] font-extrabold text-amber-100">
+                          No exact catalogue match for &ldquo;{trimmedSearch}&rdquo; — these are related products
+                        </div>
+                        <p className="text-[10.5px] text-amber-200/80">
+                          Press Enter (or the button) to pull 20+ fresh live Amazon products for this exact keyword.
+                        </p>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => handleUniversalSearch(trimmedSearch)}
+                        className="px-3 py-1.5 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 text-[11px] font-extrabold shrink-0"
+                      >
+                        Search live now
+                      </button>
+                    </div>
+                  )}
+
+                  {isSearching && filteredSectionProducts.length === 0 && !searchBusy && (
                     <div className="rounded-xl border border-amber-500/30 bg-amber-500/10 px-3.5 py-3 text-[12px] font-semibold text-amber-200 flex items-center gap-2">
                       <AlertCircle className="w-4 h-4 shrink-0" />
                       No catalogue match for &ldquo;{trimmedSearch}&rdquo;. Try another keyword, or pull it live from Amazon.
@@ -2641,8 +2777,8 @@ export default function App() {
                       {isSearching ? (
                         <>
                           Showing <strong className="text-white">{displayedProducts.length}</strong> of{' '}
-                          <strong className="text-white">{searchTotal}</strong> match
-                          {searchTotal === 1 ? '' : 'es'} for &ldquo;{trimmedSearch}&rdquo;
+                          <strong className="text-white">{resultsCountForQuery}</strong> match
+                          {resultsCountForQuery === 1 ? '' : 'es'} for &ldquo;{trimmedSearch}&rdquo;
                         </>
                       ) : catalogState !== 'ready' && filteredSectionProducts.length === 0 ? (
                         <span>
@@ -2736,8 +2872,8 @@ export default function App() {
                         {tab === 'amazon' && activeAmazonProvider && searchQuery.trim() && (
                           <button
                             type="button"
-                            disabled={fetchingUrl}
-                            onClick={() => handleQuickLiveAmazonSearch(searchQuery.trim(), 1)}
+                            disabled={searchBusy}
+                            onClick={() => handleUniversalSearch(searchQuery.trim())}
                             className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-orange-500 hover:bg-orange-400 text-slate-950 text-xs font-bold"
                           >
                             {fetchingUrl ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Search className="w-3.5 h-3.5" />}

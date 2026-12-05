@@ -1562,6 +1562,9 @@ export function createApp() {
       const ent = entitlementsFor(req, authUser);
       const byokScraperApiKey = String(req.headers['x-user-scraperapi-key'] || '').trim();
       const MIN_MATCHES = 6;
+      // An explicit search (Enter / "Search live") must actually go live — a handful of cached
+      // matches never satisfies it, otherwise a new keyword like "iPhone 17 Pro" returns thin.
+      const forceLive = Boolean(req.body?.forceLive);
 
       const q = query.toLowerCase();
       const tokens = q.split(/\s+/).filter(Boolean);
@@ -1579,8 +1582,8 @@ export function createApp() {
 
       const cached = catalogItems.map((p) => enrichProduct(p, store.settings, { autoProfit: ent.autoProfit }));
 
-      // Enough local results? Return instantly — no credits burned.
-      if (cached.length >= MIN_MATCHES) {
+      // Enough local results AND the user just typed? Return instantly — no credits burned.
+      if (!forceLive && cached.length >= MIN_MATCHES) {
         return res.json({
           query, triggeredLive: false, cachedCount: cached.length, liveCount: 0,
           // EVERY cached match is returned — the client paginates, nothing is silently dropped.
@@ -1620,8 +1623,24 @@ export function createApp() {
       //    and this account isn't burning a metered free/pro credit, top up with page 2 so a
       //    live search always paints 20+ full products (prices, BSR-ready cards) not "a few".
       const canTopUp = unlimited || Boolean(byokScraperApiKey);
+      const liveErrors = [];
+      let liveProvider = null;
+      let liveDiagnostics = null;
+      let liveWarning = null;
       try {
         const page1 = await searchLiveAmazonProducts(query, effectiveKeys, 1);
+        liveProvider = page1?.provider || null;
+        // A degraded provider (local DB / RapidAPI fallback) still returns products, but the user
+        // deserves to know ScraperAPI was not used and why.
+        if (page1?.fallbackMode && page1?.failoverNote) liveWarning = String(page1.failoverNote);
+        liveDiagnostics = {
+          raw: page1?.rawCount ?? null,
+          parsed: page1?.parsedCount ?? (page1?.items || []).length,
+          dropped: page1?.droppedCount ?? 0,
+          missingPrice: page1?.missingPriceCount ?? 0,
+          provider: liveProvider,
+        };
+        for (const e of page1?.errors || []) liveErrors.push(String(e));
         let amazonItems = page1?.items || [];
         if (amazonItems.length < 20 && canTopUp) {
           try {
@@ -1675,12 +1694,22 @@ export function createApp() {
         }
       }
 
+      // A live pull that produced nothing must say WHY — never fail silently.
+      const liveError = persisted.length === 0 && liveItems.length === 0
+        ? [liveProvider ? `Provider: ${liveProvider}` : null, ...liveErrors].filter(Boolean).join(' · ') ||
+          'ScraperAPI returned no products for this keyword.'
+        : null;
+
       res.json({
         query,
         triggeredLive: true,
         cachedCount: cached.length,
         liveCount: persisted.length,
         savedToDatabase: persisted.length,
+        provider: liveProvider,
+        liveError,
+        liveWarning,
+        diagnostics: liveDiagnostics,
         items: [...persisted, ...cached].slice(0, 250),
         tier: ent.tier,
         monthlySearches: monthly,

@@ -10,6 +10,10 @@ import { createApp } from '../server/index.js';
 import './_data/catalog.js';
 import './_data/seedCatalog.js';
 
+// Vercel: keep the function alive long enough for ScraperAPI to return a full Amazon page.
+// (vercel.json carries the same value; exporting it here makes it explicit on the route.)
+export const maxDuration = 60;
+
 let app = null;
 
 export default function handler(req, res) {
