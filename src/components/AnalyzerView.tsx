@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect, useCallback, useMemo } from 'react';
 import {
   Bookmark,
   BookmarkCheck,
@@ -30,6 +30,11 @@ import {
 import { ProvenanceBadge } from './ProvenanceBadge';
 import { RiskReportCard } from './RiskReportCard';
 import { ProductReviewCard } from './ProductReviewCard';
+import { OpportunityPanel } from './OpportunityPanel';
+import { TrendCharts } from './TrendCharts';
+import { PrivateLabelPanel } from './PrivateLabelPanel';
+import { buildTrends, buildOpportunity } from '../utils/opportunity';
+import { applyBrandGuard } from '../utils/brandGuard';
 import { formatMoney, formatCompactMoney } from '../utils/format';
 import { getAuthToken, getByokKey, getOrCreateClientId, getOwnerPin } from '../utils/storage';
 
@@ -333,6 +338,22 @@ export const AnalyzerView: React.FC<Props> = ({
   const bsr = draft.bsrDemand;
   const rates = meta.fx.rates;
 
+  // Opportunity Score + 90-day trends. Real Keepa points win; anything modelled is labelled.
+  const keepaPoints = keepaData && keepaData.status === 'verified' && Array.isArray(keepaData.points) ? keepaData.points : null;
+  const trends = useMemo(() => buildTrends(draft, keepaPoints), [draft, keepaPoints]);
+  // A registered trademark can never be shown as "low IP risk", even on rows analysed earlier.
+  const authenticity = useMemo(
+    () => applyBrandGuard(draft.authenticity, { title: draft.title, brand: draft.brand, description: draft.description }),
+    [draft.authenticity, draft.title, draft.brand, draft.description],
+  );
+  const scoredDraft = useMemo(() => ({ ...draft, authenticity }), [draft, authenticity]);
+  const opportunity = useMemo(() => buildOpportunity(scoredDraft, trends), [scoredDraft, trends]);
+  const opportunityContext = trends.price.source === 'keepa'
+    ? 'Built from real Keepa price history + live listing data'
+    : trends.bsr.hasLiveBsr
+      ? 'Built from the live price, BSR, reviews and IP risk'
+      : 'Price & BSR anchored, demand modelled from category baselines';
+
   return (
     <div className="space-y-4 pb-8">
       {/* Top Product Identity Header Card with REAL Product Photo */}
@@ -481,6 +502,7 @@ export const AnalyzerView: React.FC<Props> = ({
                   value={draft.brand || ''}
                   onChange={(e) => setDraft({ ...draft, brand: e.target.value })}
                   onBlur={() => recalc({ brand: draft.brand })}
+                  style={{ maxWidth: '100%' }}
                   placeholder="Brand / Vendor"
                   className="text-xs bg-slate-950/70 border border-slate-800 rounded-lg px-2.5 py-1.5 text-slate-200 placeholder-slate-500 focus:outline-none focus:border-sky-500 w-48 max-w-full"
                 />
@@ -495,7 +517,7 @@ export const AnalyzerView: React.FC<Props> = ({
                 <select
                   value={draft.category}
                   onChange={(e) => recalc({ category: e.target.value })}
-                  className="text-xs bg-slate-950/70 border border-slate-800 rounded-lg px-2.5 py-1.5 text-slate-200 focus:outline-none focus:border-sky-500"
+                  className="text-xs bg-slate-950/70 border border-slate-800 rounded-lg px-2.5 py-1.5 text-slate-200 focus:outline-none focus:border-sky-500 max-w-full min-w-0"
                 >
                   {meta.categories.map((c) => (
                     <option key={c.key} value={c.key}>
@@ -588,6 +610,14 @@ export const AnalyzerView: React.FC<Props> = ({
           </div>
         </div>
       </div>
+
+      {/* Opportunity Score + 90-day interactive trends */}
+      <OpportunityPanel opportunity={opportunity} context={opportunityContext} />
+      <TrendCharts
+        trends={trends}
+        formatPrice={(v) => formatMoney(v, currency, rates)}
+        keepaConfigured={Boolean(keepaData && keepaData.status === 'verified')}
+      />
 
       {/* KPI Hero Row: Profit, Margin, ROI, Break-Even */}
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
@@ -985,9 +1015,12 @@ export const AnalyzerView: React.FC<Props> = ({
 
       {/* Counterfeit & Brand Authenticity Risk Report */}
       <RiskReportCard
-        authenticity={draft.authenticity}
-        defaultExpanded={draft.authenticity.level === 'CRITICAL' || draft.authenticity.level === 'HIGH'}
+        authenticity={authenticity}
+        defaultExpanded={authenticity.level === 'CRITICAL' || authenticity.level === 'HIGH'}
       />
+
+      {/* 1-click private-label differentiation ideas + copyable Alibaba OEM inquiry */}
+      <PrivateLabelPanel product={draft} />
 
       {/* Executive Short Review + Expandable Full Analysis */}
       <ProductReviewCard review={draft.review} currency={currency} rates={rates} />

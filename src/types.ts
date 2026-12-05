@@ -104,11 +104,22 @@ export interface MatchedBrand {
   shopifyRisk: string;
 }
 
+export interface RegisteredBrandInfo {
+  detected: boolean;
+  name: string | null;
+  category?: string | null;
+  matchedKeyword: string | null;
+  /** True when reselling the branded item is IP-restricted (compatible accessories stay false). */
+  ipProtected?: boolean;
+}
+
 export interface AuthenticityResult {
   riskScore: number;
   level: 'LOW' | 'MODERATE' | 'HIGH' | 'CRITICAL';
   isCounterfeitLikely: boolean;
   isCompatibleAccessory: boolean;
+  /** Amber "Registered Brand (IP Protected)" warning — optional on rows analysed before this shipped. */
+  registeredBrand?: RegisteredBrandInfo;
   matchedBrands: MatchedBrand[];
   signals: AuthenticitySignal[];
   amazonGatingStatus: string;

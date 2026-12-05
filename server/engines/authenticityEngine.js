@@ -136,7 +136,7 @@ export const PROTECTED_BRANDS = [
     tier: 'HIGH',
     amazonGated: true,
     requiresLOA: true,
-    keywords: ['stanley cup', 'stanley quencher', 'yeti', 'lululemon', 'ray-ban', 'rayban', 'oakley', 'crocs', 'birkenstock', 'ugg', 'lego', 'nintendo', 'otterbox', 'supreme', 'north face', 'patagonia'],
+    keywords: ['stanley cup', 'stanley quencher', 'stanley', 'yeti', 'hydro flask', 'hydroflask', 'owala', 'lululemon', 'ray-ban', 'rayban', 'oakley', 'crocs', 'birkenstock', 'ugg', 'lego', 'nintendo', 'otterbox', 'supreme', 'north face', 'patagonia'],
     productFloors: [
       { match: /stanley\s*quencher|stanley\s*cup/i, minAuthenticRetail: 30, minAuthenticWholesale: 19, label: 'Stanley Quencher' },
       { match: /ray-?ban|oakley/i, minAuthenticRetail: 95, minAuthenticWholesale: 55, label: 'Ray-Ban / Oakley' },
@@ -150,15 +150,91 @@ export const PROTECTED_BRANDS = [
     tier: 'HIGH',
     amazonGated: true,
     requiresLOA: true,
-    keywords: ['cerave', 'olaplex', 'la roche-posay', 'la roche posay', 'oral-b', 'gillette', 'philips sonicare', 'philips norelco', 'neutrogena', 'loreal', 'mac cosmetics', 'sephora'],
+    keywords: ['cerave', 'olaplex', 'la roche-posay', 'la roche posay', 'oral-b', 'gillette', 'philips sonicare', 'philips norelco', 'neutrogena', 'loreal', 'mac cosmetics', 'sephora', 'medicube', 'cosrx', 'laneige', 'the ordinary', 'anua', 'beauty of joseon', 'skin1004', 'round lab', 'torriden', 'dr. jart', 'dr jart', 'innisfree', 'sulwhasoo', 'glow recipe', 'paula\'s choice', 'cetaphil', 'la roche', 'skin ceuticals', 'skinceuticals', 'numbuzin', 'isntree', 'axis-y', 'haruharu', 'abib', 'mary&may', 'mixsoon', 'tirtir', 'celimax', 'eqqualberry', 'bioheal', 'mediheal', 'joseon'],
     productFloors: [
       { match: /olaplex/i, minAuthenticRetail: 24, minAuthenticWholesale: 14, label: 'Olaplex' },
       { match: /philips\s*sonicare/i, minAuthenticRetail: 35, minAuthenticWholesale: 22, label: 'Philips Sonicare' },
+      { match: /medicube|cosrx|laneige/i, minAuthenticRetail: 14, minAuthenticWholesale: 8, label: 'K-Beauty Skincare' },
     ],
     enforcementNotes: 'Topical/beauty & personal care brands are strictly gated on Amazon due to safety, expiration, and high counterfeit rates.',
     shopifyRisk: 'High liability & brand enforcement risk without verified distributor chain-of-custody.',
   },
+  {
+    brand: 'Kitchen & Home Appliance Brands (Ninja / Instant Pot / Keurig / Dyson / KitchenAid / Vitamix)',
+    tier: 'HIGH',
+    amazonGated: true,
+    requiresLOA: true,
+    keywords: ['ninja', 'nutri ninja', 'ninja foodi', 'instant pot', 'keurig', 'nespresso', 'kitchenaid', 'vitamix', 'breville', 'air fryer ninja', 'shark vacuum', 'bissell'],
+    productFloors: [
+      { match: /ninja/i, minAuthenticRetail: 69, minAuthenticWholesale: 45, label: 'Ninja Appliance' },
+      { match: /instant\s*pot/i, minAuthenticRetail: 79, minAuthenticWholesale: 52, label: 'Instant Pot' },
+    ],
+    enforcementNotes: 'Ninja/SharkNinja, Instant Brands and Keurig run active Amazon brand gating plus utility-patent enforcement on appliance mechanisms.',
+    shopifyRisk: 'High IP and design-patent risk for unlicensed appliance stock.',
+  },
 ];
+
+/**
+ * Flat list of registered trademarks we always want to name explicitly in the UI.
+ * PROTECTED_BRANDS above drives scoring; this list gives a clean, human brand name
+ * for the amber "Registered Brand (IP Protected)" warning instead of a grouped label.
+ */
+export const REGISTERED_BRANDS = [
+  { name: 'Apple', category: 'Consumer Tech', keywords: ['apple', 'airpods', 'airpod', 'iphone', 'ipad', 'macbook', 'magsafe', 'airtag', 'apple watch', 'apple pencil', 'homepod'] },
+  { name: 'Samsung', category: 'Consumer Tech', keywords: ['samsung', 'galaxy buds', 'galaxy watch', 'galaxy s2'] },
+  { name: 'Anker', category: 'Consumer Tech', keywords: ['anker', 'soundcore', 'eufy', 'anker nano', 'powercore'] },
+  { name: 'Dyson', category: 'Home Appliance', keywords: ['dyson', 'dyson airwrap', 'dyson supersonic', 'dyson v15'] },
+  { name: 'Nike', category: 'Apparel & Footwear', keywords: ['nike', 'air jordan', 'air force 1', 'air max', 'dunk low', 'swoosh', 'dri-fit'] },
+  { name: 'Adidas', category: 'Apparel & Footwear', keywords: ['adidas', 'yeezy', 'ultraboost', 'samba', 'gazelle', 'stan smith'] },
+  { name: 'Stanley', category: 'Drinkware', keywords: ['stanley', 'stanley cup', 'stanley quencher', 'quencher h2'] },
+  { name: 'YETI', category: 'Drinkware', keywords: ['yeti', 'yeti rambler', 'yeti tumbler'] },
+  { name: 'Hydro Flask', category: 'Drinkware', keywords: ['hydro flask', 'hydroflask'] },
+  { name: 'Owala', category: 'Drinkware', keywords: ['owala', 'free sip'] },
+  { name: 'Ninja', category: 'Kitchen Appliance', keywords: ['ninja', 'nutri ninja', 'ninja foodi', 'ninja creami', 'ninja blender'] },
+  { name: 'Lululemon', category: 'Apparel', keywords: ['lululemon', 'align legging', 'scuba hoodie'] },
+  { name: 'CeraVe', category: 'Skincare', keywords: ['cerave'] },
+  { name: 'Cetaphil', category: 'Skincare', keywords: ['cetaphil'] },
+  { name: 'Olaplex', category: 'Haircare', keywords: ['olaplex'] },
+  { name: 'The Ordinary', category: 'Skincare', keywords: ['the ordinary', 'deciem'] },
+  { name: 'medicube', category: 'K-Beauty', keywords: ['medicube', 'pdrn pink', 'age-r booster'] },
+  { name: 'COSRX', category: 'K-Beauty', keywords: ['cosrx', 'advanced snail 96', 'snail mucin'] },
+  { name: 'Laneige', category: 'K-Beauty', keywords: ['laneige', 'water sleeping mask', 'lip sleeping mask'] },
+  { name: 'Anua', category: 'K-Beauty', keywords: ['anua', 'heartleaf'] },
+  { name: 'Beauty of Joseon', category: 'K-Beauty', keywords: ['beauty of joseon', 'joseon'] },
+  { name: 'SKIN1004', category: 'K-Beauty', keywords: ['skin1004', 'madagascar centella'] },
+  { name: 'Round Lab', category: 'K-Beauty', keywords: ['round lab', 'roundlab', 'dokdo toner'] },
+  { name: 'Torriden', category: 'K-Beauty', keywords: ['torriden'] },
+  { name: 'Dr. Jart+', category: 'K-Beauty', keywords: ['dr. jart', 'dr jart', 'cicapair'] },
+  { name: 'Innisfree', category: 'K-Beauty', keywords: ['innisfree'] },
+  { name: 'Sulwhasoo', category: 'K-Beauty', keywords: ['sulwhasoo'] },
+  { name: 'Glow Recipe', category: 'Skincare', keywords: ['glow recipe', 'watermelon glow'] },
+  { name: 'Paula\'s Choice', category: 'Skincare', keywords: ['paula\'s choice', 'paulas choice'] },
+  { name: 'La Roche-Posay', category: 'Skincare', keywords: ['la roche-posay', 'la roche posay', 'la roche'] },
+  { name: 'Trevi / Generic Tumbler Trademarks', category: 'Drinkware', keywords: ['simple modern', 'brumate'] },
+];
+
+const escapeRe = (value) => String(value).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+
+/**
+ * Naming layer: find the first registered trademark mentioned in the product identity.
+ * Matches the title + brand field first (identity) and only then the description.
+ */
+function detectRegisteredBrand(title, brandField, description) {
+  const identityText = `${title} ${brandField}`.trim();
+  const fullText = `${identityText} ${description}`.trim();
+
+  for (const pass of [identityText, fullText]) {
+    if (!pass) continue;
+    for (const entry of REGISTERED_BRANDS) {
+      for (const kw of entry.keywords) {
+        if (new RegExp(`\\b${escapeRe(kw)}\\b`, 'i').test(pass)) {
+          return { detected: true, name: entry.name, category: entry.category, matchedKeyword: kw };
+        }
+      }
+    }
+  }
+  return { detected: false, name: null, category: null, matchedKeyword: null };
+}
 
 const REPLICA_RED_FLAGS = [
   { pattern: /\b1:1\b|\b1\s*to\s*1\b/i, label: '"1:1" replica terminology detected', weight: 45 },
@@ -200,6 +276,10 @@ export function analyzeAuthenticityRisk(product = {}) {
   const isCompatibleAccessory =
     COMPATIBLE_SAFE_PATTERN.test(`${title} ${description}`) &&
     !PROTECTED_BRANDS.some((b) => b.brand.toLowerCase() === brandField.trim().toLowerCase());
+
+  // 0. Registered trademark naming layer — used for the amber "IP Protected" warning
+  const registeredBrand = detectRegisteredBrand(title, brandField, description);
+  const isRegisteredBrand = registeredBrand.detected && !isCompatibleAccessory;
 
   // 1. Scan Protected Brands
   for (const entry of PROTECTED_BRANDS) {
@@ -299,6 +379,18 @@ export function analyzeAuthenticityRisk(product = {}) {
     });
   }
 
+  // 4b. Registered trademark forcing a HIGH floor (never scored "Low IP risk")
+  if (isRegisteredBrand) {
+    riskScore = Math.max(riskScore, 60);
+    if (!signals.some((sig) => sig.code === 'REGISTERED_BRAND_IP_PROTECTED')) {
+      signals.unshift({
+        severity: 'HIGH',
+        code: 'REGISTERED_BRAND_IP_PROTECTED',
+        message: `Registered trademark detected: ${registeredBrand.name} (matched "${registeredBrand.matchedKeyword}"). Reselling this exact branded product needs authorised wholesale plus a Letter of Authorization — Source Generic / Private Label OEM instead.`,
+      });
+    }
+  }
+
   // 5. Missing brand metadata notice
   if (!brandField.trim() && matchedBrands.length === 0) {
     signals.push({
@@ -315,6 +407,7 @@ export function analyzeAuthenticityRisk(product = {}) {
   if (riskScore >= 75) level = 'CRITICAL';
   else if (riskScore >= 45) level = 'HIGH';
   else if (riskScore >= 20) level = 'MODERATE';
+  if (isRegisteredBrand && (level === 'LOW' || level === 'MODERATE')) level = 'HIGH';
 
   // Actionable Compliance Checklist
   if (level === 'CRITICAL' || level === 'HIGH') {
@@ -336,7 +429,7 @@ export function analyzeAuthenticityRisk(product = {}) {
   }
 
   const amazonGatingStatus =
-    matchedBrands.length > 0 && !isCompatibleAccessory
+    (matchedBrands.length > 0 || isRegisteredBrand) && !isCompatibleAccessory
       ? 'LIKELY GATED / IP RESTRICTED'
       : isCompatibleAccessory
       ? 'TRADEMARK CAUTION (ACCESSORY)'
@@ -352,6 +445,13 @@ export function analyzeAuthenticityRisk(product = {}) {
   return {
     riskScore,
     level, // LOW | MODERATE | HIGH | CRITICAL
+    registeredBrand: {
+      detected: registeredBrand.detected,
+      name: registeredBrand.name,
+      category: registeredBrand.category,
+      matchedKeyword: registeredBrand.matchedKeyword,
+      ipProtected: isRegisteredBrand,
+    },
     isCounterfeitLikely: level === 'CRITICAL',
     isCompatibleAccessory,
     matchedBrands,

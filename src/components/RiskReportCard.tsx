@@ -46,6 +46,9 @@ export const RiskReportCard: React.FC<Props> = ({ authenticity, defaultExpanded 
   }[authenticity.level];
 
   const Icon = palette.Icon;
+  const registered = authenticity.registeredBrand;
+  // the amber banner above already states the registered-brand warning verbatim
+  const detailSignals = authenticity.signals.filter((sig) => sig.code !== 'REGISTERED_BRAND_IP_PROTECTED');
 
   return (
     <div className={`rounded-2xl border ${palette.border} ${palette.bg} p-4 transition-all`}>
@@ -59,9 +62,20 @@ export const RiskReportCard: React.FC<Props> = ({ authenticity, defaultExpanded 
               <h4 className="text-sm font-semibold text-slate-100">
                 Counterfeit &amp; Brand Authenticity Risk
               </h4>
-              <span className={`text-[11px] font-bold px-2 py-0.5 rounded-full border ${palette.badge}`}>
-                {authenticity.level} · {authenticity.riskScore}/100
-              </span>
+              {registered?.detected && registered.ipProtected ? (
+                <span className="text-[11px] font-bold px-2 py-0.5 rounded-full border bg-amber-500/20 text-amber-200 border-amber-500/50">
+                  ⚠️ Registered Brand (IP Protected) · {authenticity.riskScore}/100
+                </span>
+              ) : (
+                <span className={`text-[11px] font-bold px-2 py-0.5 rounded-full border ${palette.badge}`}>
+                  {authenticity.level} · {authenticity.riskScore}/100
+                </span>
+              )}
+              {registered?.detected && !registered.ipProtected && (
+                <span className="text-[11px] font-bold px-2 py-0.5 rounded-full border bg-sky-500/15 text-sky-200 border-sky-500/40">
+                  Compatible-with accessory · verification only
+                </span>
+              )}
             </div>
             <p className="text-xs text-slate-400 mt-1">
               Amazon: <span className="text-slate-200 font-medium">{authenticity.amazonGatingStatus}</span>
@@ -80,6 +94,18 @@ export const RiskReportCard: React.FC<Props> = ({ authenticity, defaultExpanded 
           {expanded ? <ChevronUp className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />}
         </button>
       </div>
+
+      {registered?.detected && registered.ipProtected && (
+        <div className="mt-3 flex items-start gap-2 rounded-xl border border-amber-500/40 bg-amber-500/10 px-3 py-2">
+          <span className="text-[13px] leading-none mt-0.5">⚠️</span>
+          <p className="text-[11.5px] leading-relaxed text-amber-100">
+            <span className="font-bold">{registered.name}</span> is a registered trademark
+            {registered.matchedKeyword ? ` (matched “${registered.matchedKeyword}”)` : ''}. Reselling this exact branded
+            product needs authorised wholesale plus a Letter of Authorization —{' '}
+            <span className="font-bold">Source Generic / Private Label OEM instead</span>.
+          </p>
+        </div>
+      )}
 
       {/* Risk Progress Bar */}
       <div className="mt-3 h-1.5 w-full rounded-full bg-slate-900 overflow-hidden">
@@ -122,9 +148,9 @@ export const RiskReportCard: React.FC<Props> = ({ authenticity, defaultExpanded 
 
           <div className="space-y-1.5">
             <div className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">
-              Detected Risk Signals ({authenticity.signals.length})
+              Detected Risk Signals ({detailSignals.length})
             </div>
-            {authenticity.signals.map((s, idx) => (
+            {detailSignals.map((s, idx) => (
               <div
                 key={idx}
                 className="flex items-start gap-2 text-xs bg-slate-900/60 border border-slate-800/80 rounded-lg p-2.5"
