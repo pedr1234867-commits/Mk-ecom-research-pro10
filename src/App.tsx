@@ -235,6 +235,7 @@ export default function App() {
 
   const [searchQuery, setSearchQuery] = useState('');
   const [searchBusy, setSearchBusy] = useState(false);
+  // A live pull must land at least this many products — below it we ask the server for page 2.
   const LIVE_RESULT_TARGET = 20;
   // Exact reason a live pull returned nothing (shown in a visible banner — never fail silently).
   const [liveSearchError, setLiveSearchError] = useState<string | null>(null);
@@ -860,27 +861,11 @@ export default function App() {
     setLiveSearchError(null);
     setLiveSearchWarning(null);
     setLiveSearch({ query: keyword, items: cachedMatches, cachedCount: cachedMatches.length, liveCount: 0, note: null, pending: true });
+    // Results render directly beneath the search bar — we never move the page ourselves.
     setTab((cur) => (['amazon', 'shopify', 'blackbox', 'stores'].includes(cur) ? cur : 'amazon'));
-    // Results belong on screen immediately — jump once, instantly (no smooth fighting).
-    const jumpToResults = () => {
-      requestAnimationFrame(() => {
-        const el = document.getElementById('product-results-section');
-        if (!el) return;
-        const box = el.getBoundingClientRect();
-        const alreadyVisible = box.top >= 0 && box.top < window.innerHeight * 0.75;
-        if (!alreadyVisible) el.scrollIntoView({ behavior: 'auto', block: 'start' });
-      });
-    };
-    jumpToResults();
 
-    // A page of results is only "enough" once it reaches the target — otherwise the live pull
-    // runs so the user always lands on 20+ products, never a handful.
-    if (cachedMatches.length >= LIVE_RESULT_TARGET) {
-      // Plenty of real catalogue matches — no credits burned, results are already on screen.
-      setLiveSearch({ query: keyword, items: cachedMatches, cachedCount: cachedMatches.length, liveCount: 0, note: 'Matched the cached database instantly.', pending: false });
-      return;
-    }
-
+    // ALWAYS go live for an explicit submit: cached matches paint instantly above, then the
+    // ScraperAPI Amazon + Shopify pull for this exact keyword replaces them with 20+ fresh ones.
     setSearchBusy(true);
     try {
       const res = await fetch('/api/search/live', {
@@ -933,7 +918,6 @@ export default function App() {
       setLiveSearch((cur) => (cur ? { ...cur, pending: false, note: message } : cur));
     } finally {
       setSearchBusy(false);
-      jumpToResults();
     }
   };
 
@@ -1938,7 +1922,9 @@ export default function App() {
                   }
                 }}
                 placeholder="Search ANY keyword — press Enter for live results..."
-                className="w-full rounded-full bg-[#131A22] border border-[#1E293B] pl-10 pr-3 py-2.5 text-[12.5px] text-white placeholder-slate-500 focus:outline-none focus:border-emerald-500/60 transition-colors"
+                // 16px on touch/phone widths: iOS Safari zooms the whole page when a focused
+                // input is under 16px, which reads as a sudden scroll/shift.
+                className="w-full rounded-full bg-[#131A22] border border-[#1E293B] pl-10 pr-3 py-2.5 text-[16px] lg:text-[13px] leading-tight text-white placeholder-slate-500 focus:outline-none focus:border-emerald-500/60 transition-colors"
               />
             </div>
 

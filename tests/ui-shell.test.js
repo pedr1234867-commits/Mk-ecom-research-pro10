@@ -90,3 +90,25 @@ test('live keyword search returns 20+ products and never truncates the cached ma
   const app = read('src/App.tsx');
   assert.match(app, /liveSearch\.items\.slice\(0, FREE_CARDS_LIMIT\)/, 'the free-plan 5-card paywall is intact');
 });
+
+test('the page never scrolls itself: no scrollIntoView / scrollTo / scrollTop / autoFocus anywhere', () => {
+  const files = [];
+  const walk = (dir) => {
+    for (const entry of fs.readdirSync(new URL(`../${dir}`, import.meta.url), { withFileTypes: true })) {
+      const rel = `${dir}/${entry.name}`;
+      if (entry.isDirectory()) walk(rel);
+      else if (/\.(tsx?|jsx?)$/.test(entry.name)) files.push(rel);
+    }
+  };
+  walk('src');
+  for (const file of files) {
+    const src = read(file);
+    assert.ok(!/scrollIntoView\s*\(/.test(src), `${file} must not call scrollIntoView`);
+    assert.ok(!/window\.scrollTo\s*\(|document\.documentElement\.scrollTo\s*\(/.test(src), `${file} must not call scrollTo`);
+    assert.ok(!/\.scrollTop\s*=/.test(src), `${file} must not assign scrollTop`);
+    assert.ok(!/\bautoFocus\b/.test(src), `${file} must not auto-focus inputs (iOS jumps the page)`);
+  }
+  // The search box needs a 16px font on phones or iOS Safari zooms/shifts on focus.
+  const app = read('src/App.tsx');
+  assert.match(app, /text-\[16px\] lg:text-\[13px\][^"]*placeholder-slate-500/, 'the search input is 16px on touch widths');
+});

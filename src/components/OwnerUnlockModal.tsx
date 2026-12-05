@@ -89,7 +89,6 @@ export const OwnerUnlockModal: React.FC<Props> = ({ open, onClose, onUnlocked })
             type="text"
             autoComplete="off"
             spellCheck={false}
-            autoFocus
             value={pin}
             onChange={(e) => setPin(e.target.value)}
             onKeyDown={(e) => {
@@ -99,7 +98,7 @@ export const OwnerUnlockModal: React.FC<Props> = ({ open, onClose, onUnlocked })
               }
             }}
             placeholder="Master owner password…"
-            className="w-full rounded-xl bg-slate-950 border border-amber-500/40 px-3 py-2.5 text-sm text-white placeholder-slate-500 focus:outline-none focus:border-amber-400"
+            className="w-full rounded-xl bg-slate-950 border border-amber-500/40 px-3 py-2.5 text-[16px] sm:text-sm text-white placeholder-slate-500 focus:outline-none focus:border-amber-400"
           />
 
           <button

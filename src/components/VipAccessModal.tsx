@@ -205,7 +205,6 @@ export const VipAccessModal: React.FC<Props> = ({
               <input
                 type="text"
                 autoComplete="off"
-                autoFocus
                 value={inviteCode}
                 onChange={(e) => setInviteCode(e.target.value.toUpperCase())}
                 onKeyDown={(e) => {
@@ -215,7 +214,7 @@ export const VipAccessModal: React.FC<Props> = ({
                   }
                 }}
                 placeholder="VIP-XXXX-XXXX"
-                className="w-full rounded-xl bg-slate-950 border border-amber-500/40 px-3 py-2.5 text-sm text-white placeholder-slate-500 tracking-wider font-mono focus:outline-none focus:border-amber-400"
+                className="w-full rounded-xl bg-slate-950 border border-amber-500/40 px-3 py-2.5 text-[16px] sm:text-sm text-white placeholder-slate-500 tracking-wider font-mono focus:outline-none focus:border-amber-400"
               />
               <button
                 type="button"

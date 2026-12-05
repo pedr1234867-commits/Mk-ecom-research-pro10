@@ -233,8 +233,8 @@ test('SEARCH: any keyword hits the live endpoint when cached matches are thin, a
   const app = fs.readFileSync(new URL('../src/App.tsx', import.meta.url), 'utf8');
   assert.ok(/handleUniversalSearch/.test(app), 'the search bar must use the universal handler');
   assert.ok(/'\/api\/search\/live'/.test(app), 'the client must call the live search endpoint');
-  assert.ok(/cachedMatches\.length >= LIVE_RESULT_TARGET/.test(app), 'only a full page of cached matches short-circuits the live pull');
-  assert.ok(/const LIVE_RESULT_TARGET = 20/.test(app), 'the target is a full 20-product page, not a handful');
+  assert.ok(/forceLive: true/.test(app), 'an explicit search always asks the server for a live pull');
+  assert.ok(/ALWAYS go live for an explicit submit/.test(app), 'cached matches paint first, the live pull always follows');
   const server = fs.readFileSync(new URL('../server/index.js', import.meta.url), 'utf8');
   assert.ok(/app\.post\('\/api\/search\/live'/.test(server), 'the endpoint must exist');
   assert.ok(/const MIN_MATCHES = 6/.test(server), 'live pull triggers under 6 cached matches');

@@ -1622,7 +1622,9 @@ export function createApp() {
       // 1) Amazon live keyword search — ONE page is ~24 products; when a page comes back thin
       //    and this account isn't burning a metered free/pro credit, top up with page 2 so a
       //    live search always paints 20+ full products (prices, BSR-ready cards) not "a few".
-      const canTopUp = unlimited || Boolean(byokScraperApiKey);
+      // Every explicit search must land a full page of products, so a thin first page is always
+      // topped up with page 2 — one extra request is far cheaper than showing "a handful".
+      const canTopUp = true;
       const liveErrors = [];
       let liveProvider = null;
       let liveDiagnostics = null;
