@@ -2837,9 +2837,12 @@ export default function App() {
                             </span>
                           )}
                           {liveSearch.cachedCount > 0 && (
-                            <span className="text-[11px] text-slate-400">{liveSearch.cachedCount} cached match{liveSearch.cachedCount === 1 ? '' : 'es'}</span>
+                            <span className="text-[11px] text-slate-400">{liveSearch.cachedCount} cached</span>
                           )}
-                          {liveSearch.note && <span className="text-[11px] text-slate-400">{liveSearch.note}</span>}
+                          {/* the long provider note is desktop-only: on a phone it just pushes the products down */}
+                          {liveSearch.note && (
+                            <span className="hidden sm:inline text-[11px] text-slate-400">{liveSearch.note}</span>
+                          )}
                           <button
                             type="button"
                             onClick={() => {
