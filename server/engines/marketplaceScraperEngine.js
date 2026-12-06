@@ -15,10 +15,10 @@ import { getOrderedScraperKeys, inferCategoryFromText, extractAsin } from './sup
  *     silent empty result.
  */
 
-// Per-attempt ceiling. eBay and TikTok both answer well inside this when ScraperAPI's
-// proxy pool is healthy; when it is not, we fail fast and report the reason instead of
-// letting the whole serverless request run into its 60s limit.
-const SCRAPE_TIMEOUT_MS = 18000;
+// Per-attempt ceiling. eBay's grid is slow through ScraperAPI's standard pool, so the first
+// (desktop) attempt gets a generous window and the fallback (mobile grid) a shorter one; the
+// worst case still fits inside the 60s serverless budget with room for parsing + saving.
+const SCRAPE_TIMEOUT_MS = 25000;
 
 /* ------------------------------------------------------------------ helpers */
 
@@ -194,8 +194,8 @@ export async function searchLiveEbayProducts(rawQuery, apiKeys = {}, options = {
   // (m.ebay.com returns a much smaller document, which ScraperAPI serves far faster when
   // the desktop page is being rate-limited).
   const targets = [
-    `https://www.ebay.com/sch/i.html?_nkw=${encodeURIComponent(query)}&_sacat=0&LH_BIN=1&_ipg=48`,
-    `https://m.ebay.com/sch/i.html?_nkw=${encodeURIComponent(query)}&_sacat=0&LH_BIN=1`,
+    { url: `https://www.ebay.com/sch/i.html?_nkw=${encodeURIComponent(query)}&_sacat=0&LH_BIN=1&_ipg=48`, timeoutMs: 30000 },
+    { url: `https://m.ebay.com/sch/i.html?_nkw=${encodeURIComponent(query)}&_sacat=0&LH_BIN=1`, timeoutMs: 20000 },
   ];
 
   const keys = getOrderedScraperKeys(apiKeys);
@@ -212,7 +212,7 @@ export async function searchLiveEbayProducts(rawQuery, apiKeys = {}, options = {
   for (const { key, label } of keys) {
     for (const target of targets) {
     try {
-      const { ok, status, text } = await fetchViaScraperApi(target, key);
+      const { ok, status, text } = await fetchViaScraperApi(target.url, key, { timeoutMs: target.timeoutMs });
       if (!ok) {
         notes.push(`${label} HTTP ${status}`);
         continue;
