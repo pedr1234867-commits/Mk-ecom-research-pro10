@@ -15,7 +15,7 @@ import { getOrderedScraperKeys, inferCategoryFromText, extractAsin } from './sup
  *     silent empty result.
  */
 
-const SCRAPE_TIMEOUT_MS = 24000;
+const SCRAPE_TIMEOUT_MS = 35000;
 
 /* ------------------------------------------------------------------ helpers */
 

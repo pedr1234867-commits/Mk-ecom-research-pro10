@@ -1729,81 +1729,80 @@ export function createApp() {
       const effectiveKeys = { ...store.settings.apiKeys, ...(byokScraperApiKey ? { byokScraperApiKey } : {}) };
       const liveItems = [];
 
+      // ---- live pulls run in PARALLEL so a 60s serverless budget is never exhausted ----
+      // Amazon + Shopify always; eBay/TikTok only when the user actually scoped the search to that
+      // marketplace (that is where a live scrape earns its credits).
+      const liveJobs = [];
+
       // 1) Amazon live keyword search — ONE page is ~24 products; when a page comes back thin
       //    and this account isn't burning a metered free/pro credit, top up with page 2 so a
       //    live search always paints 20+ full products (prices, BSR-ready cards) not "a few".
-      // Every explicit search must land a full page of products, so a thin first page is always
-      // topped up with page 2 — one extra request is far cheaper than showing "a handful".
-      const canTopUp = true;
-      const liveErrors = [];
-      let liveProvider = null;
-      let liveDiagnostics = null;
-      let liveWarning = null;
-      if (wantsPlatform('amazon')) try {
-        const page1 = await searchLiveAmazonProducts(query, effectiveKeys, 1);
-        liveProvider = page1?.provider || null;
-        // A degraded provider (local DB / RapidAPI fallback) still returns products, but the user
-        // deserves to know ScraperAPI was not used and why.
-        if (page1?.fallbackMode && page1?.failoverNote) liveWarning = String(page1.failoverNote);
-        liveDiagnostics = {
-          raw: page1?.rawCount ?? null,
-          parsed: page1?.parsedCount ?? (page1?.items || []).length,
-          dropped: page1?.droppedCount ?? 0,
-          missingPrice: page1?.missingPriceCount ?? 0,
-          provider: liveProvider,
-        };
-        for (const e of page1?.errors || []) liveErrors.push(String(e));
-        let amazonItems = page1?.items || [];
-        if (amazonItems.length < 20 && canTopUp) {
-          try {
-            const page2 = await searchLiveAmazonProducts(query, effectiveKeys, 2);
-            const seenAsins = new Set(amazonItems.map((p) => p.asin));
-            for (const p of page2?.items || []) {
-              if (p?.asin && !seenAsins.has(p.asin)) {
-                seenAsins.add(p.asin);
-                amazonItems.push(p);
+      if (wantsPlatform('amazon')) {
+        liveJobs.push(async () => {
+          const page1 = await searchLiveAmazonProducts(query, effectiveKeys, 1);
+          liveProvider = page1?.provider || null;
+          // A degraded provider (local DB / RapidAPI fallback) still returns products, but the user
+          // deserves to know ScraperAPI was not used and why.
+          if (page1?.fallbackMode && page1?.failoverNote) liveWarning = String(page1.failoverNote);
+          liveDiagnostics = {
+            raw: page1?.rawCount ?? null,
+            parsed: page1?.parsedCount ?? (page1?.items || []).length,
+            dropped: page1?.droppedCount ?? 0,
+            missingPrice: page1?.missingPriceCount ?? 0,
+            provider: liveProvider,
+          };
+          for (const e of page1?.errors || []) liveErrors.push(String(e));
+          let amazonItems = page1?.items || [];
+          if (amazonItems.length < 20) {
+            try {
+              const page2 = await searchLiveAmazonProducts(query, effectiveKeys, 2);
+              const seenAsins = new Set(amazonItems.map((p) => p.asin));
+              for (const p of page2?.items || []) {
+                if (p?.asin && !seenAsins.has(p.asin)) {
+                  seenAsins.add(p.asin);
+                  amazonItems.push(p);
+                }
               }
+            } catch (err) {
+              console.log(`[search-live] amazon page 2 failed: ${String(err.message).slice(0, 120)}`);
             }
-          } catch (err) {
-            console.log(`[search-live] amazon page 2 failed: ${String(err.message).slice(0, 120)}`);
           }
-        }
-        for (const p of amazonItems.slice(0, 48)) liveItems.push({ ...p, platform: 'amazon' });
-      } catch (err) {
-        console.log(`[search-live] amazon failed: ${String(err.message).slice(0, 120)}`);
+          for (const p of amazonItems.slice(0, 48)) liveItems.push({ ...p, platform: 'amazon' });
+        });
       }
 
       // 2) Shopify live store scan — keyword-filtered from the tracked stores
-      if (wantsPlatform('shopify')) try {
-        const feed = await getLiveShopifyFeed(false);
-        const shopify = (feed?.products || []).filter(matches).slice(0, 20);
-        for (const p of shopify) liveItems.push({ ...p, platform: 'shopify' });
-      } catch (err) {
-        console.log(`[search-live] shopify failed: ${String(err.message).slice(0, 120)}`);
+      if (wantsPlatform('shopify')) {
+        liveJobs.push(async () => {
+          const feed = await getLiveShopifyFeed(false);
+          const shopify = (feed?.products || []).filter(matches).slice(0, 20);
+          for (const p of shopify) liveItems.push({ ...p, platform: 'shopify' });
+        });
       }
 
-      // 3) eBay US live keyword search (ScraperAPI, 1 credit per page, plain HTML)
-      if (wantsPlatform('ebay')) {
-        try {
+      // 3) eBay US live keyword search (ScraperAPI, plain HTML — 1 credit per page)
+      if (marketplaceFilter === 'ebay') {
+        liveJobs.push(async () => {
           const ebay = await searchLiveEbayProducts(query, effectiveKeys, { limit: 24 });
           if (ebay?.fallbackMode === 'scrape_failed' && ebay?.failoverNote) liveErrors.push(`eBay: ${ebay.failoverNote}`);
           if (ebay?.provider) liveProvider = liveProvider || ebay.provider;
           for (const p of ebay?.items || []) liveItems.push(p);
-        } catch (err) {
-          liveErrors.push(`eBay: ${String(err.message).slice(0, 120)}`);
-        }
+        });
       }
 
-      // 4) TikTok Shop live keyword / trending search (rendered page, geo-fenced)
-      if (wantsPlatform('tiktok')) {
-        try {
+      // 4) TikTok Shop live keyword / trending search (JS-rendered, geo-fenced)
+      if (marketplaceFilter === 'tiktok') {
+        liveJobs.push(async () => {
           const tiktok = await searchLiveTikTokProducts(query, effectiveKeys, { limit: 24 });
           if (tiktok?.fallbackMode === 'scrape_failed' && tiktok?.failoverNote) liveErrors.push(`TikTok: ${tiktok.failoverNote}`);
           if (tiktok?.provider) liveProvider = liveProvider || tiktok.provider;
           for (const p of tiktok?.items || []) liveItems.push(p);
-        } catch (err) {
-          liveErrors.push(`TikTok: ${String(err.message).slice(0, 120)}`);
-        }
+        });
+      }
+
+      const jobResults = await Promise.allSettled(liveJobs.map((job) => job()));
+      for (const r of jobResults) {
+        if (r.status === 'rejected') liveErrors.push(String(r.reason?.message || r.reason).slice(0, 160));
       }
 
       // ---- persist the fresh pulls so the next search is instant (saved to the database) ----

@@ -83,7 +83,7 @@ test('live keyword search returns 20+ products and never truncates the cached ma
   assert.match(server, /items: cached\.slice\(0, 250\)/, 'cached matches are no longer capped at 40');
   assert.match(server, /items: \[\.\.\.persisted, \.\.\.cached\]\.slice\(0, 250\)/, 'the live payload is no longer capped at 40');
   // page-2 top-up so a thin first page still yields 20+ live products
-  assert.match(server, /amazonItems\.length < 20 && canTopUp/, 'a thin page 1 triggers the page-2 top-up');
+  assert.match(server, /if \(amazonItems\.length < 20\) \{/, 'a thin page 1 triggers the page-2 top-up');
   assert.match(server, /searchLiveAmazonProducts\(query, effectiveKeys, 2\)/, 'page 2 is fetched when needed');
   assert.match(server, /for \(const p of amazonItems\.slice\(0, 48\)\) liveItems\.push/, 'up to 48 live products flow into the response');
   // the free-plan paywall still applies on the client
