@@ -1318,6 +1318,33 @@ export function createApp() {
       items = items.filter((p) => p.authenticity.level === String(risk).toUpperCase());
     }
 
+    // Dashboard aggregates are computed over the FULL catalogue (before the first-page slice),
+    // so a limit=12 launch shows the true margins/revenue/categories instantly instead of
+    // numbers derived from 12 rows that then jump around.
+    const kpiMargins = [];
+    let kpiRevenue = 0;
+    const kpiCategories = new Set();
+    const kpiBrands = new Set();
+    for (const p of items) {
+      const price = p.financials?.inputs?.sellingPrice?.value ?? null;
+      const profit = p.financials?.active?.netProfit?.value ?? null;
+      if (price !== null && price > 0 && profit !== null) {
+        const m = (profit / price) * 100;
+        if (Number.isFinite(m) && m > 0) kpiMargins.push(m);
+      }
+      kpiRevenue += p.bsrDemand?.monthlyRevenue?.value ?? 0;
+      const cat = p.category || p.financials?.categoryLabel;
+      if (cat) kpiCategories.add(cat);
+      if (p.brand) kpiBrands.add(p.brand);
+    }
+    const dashboardStats = {
+      avgMarginPct: kpiMargins.length ? kpiMargins.reduce((a, b) => a + b, 0) / kpiMargins.length : 0,
+      profitSampleSize: kpiMargins.length,
+      monthlyRevenue: kpiRevenue,
+      categories: kpiCategories.size,
+      brands: kpiBrands.size,
+    };
+
     const savedIdSet = new Set(userSavedList.map((s) => s.id));
     const compareIdSet = new Set(store.compareIds);
     const dailyPick = selectDailyWinningPick(allEnriched);
@@ -1384,6 +1411,7 @@ export function createApp() {
         updatedAt: liveFeed.updatedAt || null,
         liveCount: liveFeed.products.length,
       },
+      dashboardStats,
       firstPageLimit: firstPageLimit || null,
       truncated: Boolean(firstPageLimit && responseItems.length > firstPageLimit),
       items: (firstPageLimit ? responseItems.slice(0, firstPageLimit) : responseItems).map((item) => ({

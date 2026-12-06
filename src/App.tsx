@@ -181,6 +181,14 @@ export default function App() {
     () => BOOT_CACHE?.totals ?? { total: 0, amazon: 0, shopify: 0 },
   );
   const [lockedPreviews, setLockedPreviews] = useState<Array<Record<string, any>>>(() => BOOT_CACHE?.lockedPreviews ?? []);
+  /** Aggregates over the FULL catalogue from the server, so the first 12-product page shows true KPIs. */
+  const [dashboardStats, setDashboardStats] = useState<{
+    avgMarginPct: number;
+    profitSampleSize: number;
+    monthlyRevenue: number;
+    categories: number;
+    brands: number;
+  } | null>(null);
   const [vipModalOpen, setVipModalOpen] = useState(false);
   /**
    * SECRET OWNER ENTRY. The Owner console is invisible in the normal UI: it only exists when
@@ -455,6 +463,7 @@ export default function App() {
       shopify: Number(c.countsByPlatform?.shopify || 0),
     });
     setLockedPreviews(Array.isArray(c.lockedPreviews) ? c.lockedPreviews : []);
+    if (c.dashboardStats) setDashboardStats(c.dashboardStats);
     if (c.vipActive) {
       setVipPassActive(true);
       const local = getVipPass();
@@ -2422,6 +2431,7 @@ export default function App() {
                 <ErrorBoundary sectionName="Dashboard">
                   <DashboardView
                     products={allCatalog}
+                    stats={dashboardStats}
                     currency={currency}
                     rates={rates}
                     isPro={isPro}

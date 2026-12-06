@@ -21,8 +21,18 @@ import { ProUpgradeBanner } from './ProUpgradeBanner';
 
 type Tab = 'dashboard' | 'amazon' | 'shopify' | 'blackbox' | 'stores' | 'calculator' | 'compare' | 'saved' | 'settings';
 
+interface DashboardStats {
+  avgMarginPct: number;
+  profitSampleSize: number;
+  monthlyRevenue: number;
+  categories: number;
+  brands: number;
+}
+
 interface Props {
   products: EnrichedProduct[];
+  /** Aggregates computed by the server over the FULL catalogue (the grid may only hold page 1). */
+  stats?: DashboardStats | null;
   currency: string;
   rates: Record<string, number>;
   isPro: boolean;
@@ -72,6 +82,7 @@ const MarketplaceIcon: React.FC<{ kind: BrandKind }> = ({ kind }) => (
 
 export const DashboardView: React.FC<Props> = ({
   products,
+  stats,
   currency,
   rates,
   isPro,
@@ -106,11 +117,18 @@ export const DashboardView: React.FC<Props> = ({
       return Number.isFinite(m) && m > 0 ? m : null;
     })
     .filter((m): m is number => m !== null);
-  const avgMargin = margins.length ? margins.reduce((a, b) => a + b, 0) / margins.length : 0;
-  const monthlyRevenue = products.reduce((sum, p) => sum + (p.bsrDemand?.monthlyRevenue?.value ?? 0), 0);
-  const categories = new Set(
+  const localAvgMargin = margins.length ? margins.reduce((a, b) => a + b, 0) / margins.length : 0;
+  const localMonthlyRevenue = products.reduce((sum, p) => sum + (p.bsrDemand?.monthlyRevenue?.value ?? 0), 0);
+  const localCategories = new Set(
     products.map((p) => p.category || p.financials?.categoryLabel).filter((c): c is string => Boolean(c))
   );
+  // The grid can hold just the first page (limit=12), so prefer the server's full-catalogue
+  // aggregates — the KPIs are then correct on the very first paint instead of jumping later.
+  const avgMargin = stats ? stats.avgMarginPct : localAvgMargin;
+  const monthlyRevenue = stats ? stats.monthlyRevenue : localMonthlyRevenue;
+  const categories = stats ? { size: stats.categories } : localCategories;
+  const marginSampleSize = stats ? stats.profitSampleSize : margins.length;
+  const brandCount = stats ? stats.brands : new Set(products.map((p) => p.brand).filter(Boolean)).size;
 
   const kpis = [
     {
@@ -124,8 +142,8 @@ export const DashboardView: React.FC<Props> = ({
     {
       label: 'Avg Profit Margin',
       value: `${avgMargin.toFixed(1)}%`,
-      hint: margins.length
-        ? `Across ${margins.length} product${margins.length === 1 ? '' : 's'} with verified profit`
+      hint: marginSampleSize
+        ? `Across ${marginSampleSize} product${marginSampleSize === 1 ? '' : 's'} with verified profit`
         : 'No verified profit yet',
       Icon: Percent,
     },
@@ -138,7 +156,7 @@ export const DashboardView: React.FC<Props> = ({
     {
       label: 'Active Categories',
       value: String(categories.size),
-      hint: `${new Set(products.map((p) => p.brand).filter(Boolean)).size} brands tracked`,
+      hint: `${brandCount} brands tracked`,
       Icon: Layers,
     },
   ];

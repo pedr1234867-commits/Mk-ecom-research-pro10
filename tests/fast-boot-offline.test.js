@@ -101,3 +101,18 @@ test('DASHBOARD: the four KPI cards are a 2x2 grid on phones, 4-up on laptops', 
     assert.ok(dash.includes(`'${label}'`), `${label} card kept`);
   }
 });
+
+test('KPI: dashboard aggregates come from the server so page-1 numbers are already correct', () => {
+  const server = read('server/index.js');
+  assert.ok(/const dashboardStats = \{/.test(server), 'the catalog route returns full-catalogue aggregates');
+  assert.ok(/avgMarginPct: kpiMargins\.length/.test(server) && /monthlyRevenue: kpiRevenue/.test(server), 'margin + revenue computed before the limit slice');
+  assert.ok(/categories: kpiCategories\.size,/.test(server) && /brands: kpiBrands\.size,/.test(server), 'categories + brands too');
+  assert.ok(/dashboardStats,\n/.test(server), 'exposed in the response');
+
+  const app = read('src/App.tsx');
+  assert.ok(/setDashboardStats\(c\.dashboardStats\)/.test(app), 'the client stores them');
+  assert.ok(/stats=\{dashboardStats\}/.test(app), 'and hands them to the dashboard');
+
+  const dash = read('src/components/DashboardView.tsx');
+  assert.ok(/const avgMargin = stats \? stats\.avgMarginPct : localAvgMargin;/.test(dash), 'KPIs prefer the server aggregates');
+});
