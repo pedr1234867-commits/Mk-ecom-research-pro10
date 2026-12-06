@@ -17,6 +17,8 @@ import {
   Table2,
   ShoppingBag,
   Store,
+  Music2,
+  Tag,
   ShieldCheck,
   ShieldAlert,
   ShieldQuestion,
@@ -37,7 +39,7 @@ interface Props {
 }
 
 interface FilterCriteria {
-  platform: 'all' | 'amazon' | 'shopify';
+  platform: 'all' | 'amazon' | 'shopify' | 'tiktok' | 'ebay';
   category: string;
   minPrice: string;
   maxPrice: string;
@@ -89,6 +91,8 @@ export const BlackBoxFinderView: React.FC<Props> = ({
 
   const amazonCount = useMemo(() => allProducts.filter((p) => p.platform === 'amazon').length, [allProducts]);
   const shopifyCount = useMemo(() => allProducts.filter((p) => p.platform === 'shopify').length, [allProducts]);
+  const tiktokCount = useMemo(() => allProducts.filter((p) => p.platform === 'tiktok').length, [allProducts]);
+  const ebayCount = useMemo(() => allProducts.filter((p) => p.platform === 'ebay').length, [allProducts]);
 
   const applyCriteria = (next: FilterCriteria) => {
     setDraft(next);
@@ -198,7 +202,7 @@ export const BlackBoxFinderView: React.FC<Props> = ({
               <div className="flex items-center gap-2 flex-wrap">
                 <h1 className="text-base sm:text-lg font-extrabold text-white">Black Box Finder</h1>
                 <span className="text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded-full bg-sky-500/15 text-sky-300 border border-sky-500/35">
-                  Amazon + Shopify Database
+                  Amazon + Shopify + TikTok + eBay Database
                 </span>
               </div>
               <p className="text-xs text-slate-400">
@@ -211,7 +215,7 @@ export const BlackBoxFinderView: React.FC<Props> = ({
           <div className="inline-flex items-center rounded-xl bg-slate-950 border border-slate-800 p-1 gap-1 flex-wrap">
             <button
               type="button"
-              onClick={() => setDraft((d) => ({ ...d, platform: 'all' }))}
+              onClick={() => applyCriteria({ ...draft, platform: 'all', minScore: '' })}
               className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-colors ${
                 draft.platform === 'all'
                   ? 'bg-sky-500 text-slate-950'
@@ -222,7 +226,7 @@ export const BlackBoxFinderView: React.FC<Props> = ({
             </button>
             <button
               type="button"
-              onClick={() => setDraft((d) => ({ ...d, platform: 'amazon' }))}
+              onClick={() => applyCriteria({ ...draft, platform: 'amazon', minScore: '' })}
               className={`inline-flex items-center gap-1 px-3 py-1.5 rounded-lg text-xs font-bold transition-colors ${
                 draft.platform === 'amazon'
                   ? 'bg-orange-500 text-slate-950'
@@ -234,7 +238,7 @@ export const BlackBoxFinderView: React.FC<Props> = ({
             </button>
             <button
               type="button"
-              onClick={() => setDraft((d) => ({ ...d, platform: 'shopify' }))}
+              onClick={() => applyCriteria({ ...draft, platform: 'shopify', minScore: '' })}
               className={`inline-flex items-center gap-1 px-3 py-1.5 rounded-lg text-xs font-bold transition-colors ${
                 draft.platform === 'shopify'
                   ? 'bg-emerald-500 text-slate-950'
@@ -243,6 +247,30 @@ export const BlackBoxFinderView: React.FC<Props> = ({
             >
               <Store className="w-3.5 h-3.5" />
               Shopify ({shopifyCount})
+            </button>
+            <button
+              type="button"
+              onClick={() => applyCriteria({ ...draft, platform: 'tiktok', minScore: '' })}
+              className={`inline-flex items-center gap-1 px-3 py-1.5 rounded-lg text-xs font-bold transition-colors ${
+                draft.platform === 'tiktok'
+                  ? 'bg-fuchsia-500 text-white'
+                  : 'text-slate-400 hover:text-white'
+              }`}
+            >
+              <Music2 className="w-3.5 h-3.5" />
+              TikTok ({tiktokCount})
+            </button>
+            <button
+              type="button"
+              onClick={() => applyCriteria({ ...draft, platform: 'ebay', minScore: '' })}
+              className={`inline-flex items-center gap-1 px-3 py-1.5 rounded-lg text-xs font-bold transition-colors ${
+                draft.platform === 'ebay'
+                  ? 'bg-sky-500 text-slate-950'
+                  : 'text-slate-400 hover:text-white'
+              }`}
+            >
+              <Tag className="w-3.5 h-3.5" />
+              eBay ({ebayCount})
             </button>
           </div>
         </div>

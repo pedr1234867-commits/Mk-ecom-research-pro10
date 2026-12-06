@@ -1,5 +1,8 @@
 export type ProvenanceStatus = 'verified' | 'estimated' | 'missing';
 
+/** Every first-class marketplace the app researches. */
+export type MarketplacePlatform = 'amazon' | 'shopify' | 'tiktok' | 'ebay';
+
 export interface TrackedMetric {
   value: number | null;
   status: ProvenanceStatus;
@@ -13,6 +16,10 @@ export interface TrackedMetric {
 
 export interface ChannelSummary {
   referralFee?: TrackedMetric;
+  /** TikTok / eBay marketplace commission line. */
+  marketplaceFee?: TrackedMetric;
+  /** TikTok creator / affiliate commission line. */
+  creatorCommission?: TrackedMetric;
   fbaFulfillmentFee?: TrackedMetric;
   storageFee?: TrackedMetric;
   adSpend?: TrackedMetric;
@@ -36,7 +43,7 @@ export interface SensitivityRow {
 }
 
 export interface FinancialsResult {
-  platform: 'amazon' | 'shopify';
+  platform: MarketplacePlatform;
   category: string;
   categoryLabel: string;
   shopifyPlan: string;
@@ -51,6 +58,10 @@ export interface FinancialsResult {
   };
   amazon: ChannelSummary;
   shopify: ChannelSummary;
+  /** TikTok Shop: 6% referral + creator commission + payment processing. */
+  tiktok?: ChannelSummary;
+  /** eBay: 13.25% final value fee + $0.30 order fee. */
+  ebay?: ChannelSummary;
   active: ChannelSummary;
   sensitivity: SensitivityRow[];
   dataIntegrity: {
@@ -195,7 +206,15 @@ export interface EnrichedProduct {
   isLiveStoreFeed?: boolean;
   fetchedVia?: string;
   fetchNotice?: string;
-  platform: 'amazon' | 'shopify';
+  platform: MarketplacePlatform;
+  /** TikTok Shop — creator/affiliate commission % offered on the listing. */
+  creatorCommissionPct?: number;
+  /** TikTok Shop — viral velocity label (Explosive / Rising / Steady) + creator view count. */
+  viralVelocity?: string;
+  viralViews?: number;
+  /** eBay — sell-through rate % and lifetime sold count. */
+  sellThroughRatePct?: number;
+  soldCount?: number;
   asin?: string;
   sku?: string;
   bsr?: number | null;

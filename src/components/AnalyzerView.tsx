@@ -391,7 +391,13 @@ export const AnalyzerView: React.FC<Props> = ({
                       : 'bg-emerald-500/15 text-emerald-300 border-emerald-500/35'
                   }`}
                 >
-                  {draft.platform === 'amazon' ? 'Amazon FBA' : 'Shopify DTC'}
+                  {draft.platform === 'amazon'
+                    ? 'Amazon FBA'
+                    : draft.platform === 'shopify'
+                      ? 'Shopify DTC'
+                      : draft.platform === 'tiktok'
+                        ? 'TikTok Shop'
+                        : 'eBay'}
                 </span>
                 {draft.fetchedVia && (
                   <span className="text-[10px] font-semibold px-2 py-0.5 rounded-full bg-sky-500/15 text-sky-300 border border-sky-500/30">
@@ -602,6 +608,28 @@ export const AnalyzerView: React.FC<Props> = ({
               }`}
             >
               Shopify DTC ({f.shopify.netProfit.value !== null ? formatMoney(f.shopify.netProfit.value, currency, rates) : 'Incomplete'})
+            </button>
+            <button
+              type="button"
+              onClick={() => recalc({ platform: 'tiktok' })}
+              className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-all ${
+                draft.platform === 'tiktok'
+                  ? 'bg-fuchsia-500 text-white shadow'
+                  : 'text-slate-400 hover:text-white'
+              }`}
+            >
+              TikTok Shop ({f.tiktok?.netProfit?.value != null ? formatMoney(f.tiktok.netProfit.value, currency, rates) : 'Incomplete'})
+            </button>
+            <button
+              type="button"
+              onClick={() => recalc({ platform: 'ebay' })}
+              className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-all ${
+                draft.platform === 'ebay'
+                  ? 'bg-sky-500 text-slate-950 shadow'
+                  : 'text-slate-400 hover:text-white'
+              }`}
+            >
+              eBay ({f.ebay?.netProfit?.value != null ? formatMoney(f.ebay.netProfit.value, currency, rates) : 'Incomplete'})
             </button>
           </div>
 
@@ -1328,6 +1356,36 @@ export const AnalyzerView: React.FC<Props> = ({
                     className="w-full rounded-lg bg-slate-950 border border-slate-800 px-2.5 py-1.5 text-xs text-white focus:outline-none focus:border-sky-500"
                   />
                 </div>
+              ) : draft.platform === 'tiktok' ? (
+                <div>
+                  <label className="block text-[11px] text-slate-400 mb-1">Creator / Affiliate Commission (%)</label>
+                  <input
+                    type="number"
+                    step="1"
+                    min="0"
+                    max="50"
+                    defaultValue={Number(draft.creatorCommissionPct ?? 10)}
+                    key={`creator-${draft.id}`}
+                    onBlur={(e) =>
+                      recalc({ creatorCommissionPct: Math.max(0, Number(e.target.value) || 0) } as Partial<EnrichedProduct>)
+                    }
+                    className="w-full rounded-lg bg-slate-950 border border-slate-800 px-2.5 py-1.5 text-xs text-white focus:outline-none focus:border-fuchsia-500"
+                  />
+                </div>
+              ) : draft.platform === 'ebay' ? (
+                <div>
+                  <label className="block text-[11px] text-slate-400 mb-1">eBay Promoted Listings Ad Rate (%)</label>
+                  <input
+                    type="number"
+                    step="1"
+                    min="0"
+                    max="30"
+                    defaultValue={Number(((draft.adTacosRate || 0) * 100).toFixed(1))}
+                    key={`ebay-ads-${draft.id}`}
+                    onBlur={(e) => recalc({ adTacosRate: Math.max(0, Number(e.target.value) || 0) / 100 })}
+                    className="w-full rounded-lg bg-slate-950 border border-slate-800 px-2.5 py-1.5 text-xs text-white focus:outline-none focus:border-sky-500"
+                  />
+                </div>
               ) : (
                 <div>
                   <label className="block text-[11px] text-slate-400 mb-1">Shopify Ad CPA ($/order)</label>
@@ -1379,7 +1437,14 @@ export const AnalyzerView: React.FC<Props> = ({
               <div className="flex items-center gap-2">
                 <Calculator className="w-4 h-4 text-sky-400" />
                 <h4 className="text-sm font-semibold text-white">
-                  {draft.platform === 'amazon' ? 'Amazon FBA' : 'Shopify DTC'} Fee &amp; Profit Ledger
+                  {draft.platform === 'amazon'
+                    ? 'Amazon FBA'
+                    : draft.platform === 'shopify'
+                      ? 'Shopify DTC'
+                      : draft.platform === 'tiktok'
+                        ? 'TikTok Shop'
+                        : 'eBay'}{' '}
+                  Fee &amp; Profit Ledger
                 </h4>
               </div>
               <span className="text-[11px] text-slate-400">Display: {currency}</span>
@@ -1403,11 +1468,24 @@ export const AnalyzerView: React.FC<Props> = ({
                       { label: 'Monthly FBA Storage', metric: f.amazon.storageFee!, negative: true },
                       { label: 'Amazon PPC / Ad Spend', metric: f.amazon.adSpend!, negative: true },
                     ]
-                  : [
-                      { label: 'Shopify Payment Processing', metric: f.shopify.paymentFee!, negative: true },
-                      { label: 'Outbound Fulfillment Shipping', metric: f.shopify.outboundShipping!, negative: true },
-                      { label: 'Marketing / Ad CPA', metric: f.shopify.adCpa!, negative: true },
-                    ]),
+                  : draft.platform === 'tiktok'
+                    ? [
+                        { label: 'TikTok Shop Referral Fee (6%)', metric: f.tiktok!.marketplaceFee!, negative: true },
+                        { label: 'Creator / Affiliate Commission', metric: f.tiktok!.creatorCommission!, negative: true },
+                        { label: 'Payment Processing (2.9% + $0.30)', metric: f.tiktok!.paymentFee!, negative: true },
+                        { label: 'Outbound Fulfillment Shipping', metric: f.tiktok!.outboundShipping!, negative: true },
+                      ]
+                    : draft.platform === 'ebay'
+                      ? [
+                          { label: 'eBay Final Value Fee (13.25%)', metric: f.ebay!.marketplaceFee!, negative: true },
+                          { label: 'eBay Per-Order Fee ($0.30)', metric: f.ebay!.paymentFee!, negative: true },
+                          { label: 'Outbound Fulfillment Shipping', metric: f.ebay!.outboundShipping!, negative: true },
+                        ]
+                      : [
+                          { label: 'Shopify Payment Processing', metric: f.shopify.paymentFee!, negative: true },
+                          { label: 'Outbound Fulfillment Shipping', metric: f.shopify.outboundShipping!, negative: true },
+                          { label: 'Marketing / Ad CPA', metric: f.shopify.adCpa!, negative: true },
+                        ]),
                 { label: '= Total Platform & Fulfillment Fees', metric: active.totalFees, highlight: 'bg-slate-900/90 font-semibold' },
               ].map((row, idx) => (
                 <div key={idx} className={`px-3 py-2.5 flex items-center justify-between gap-2 ${row.highlight || ''}`}>

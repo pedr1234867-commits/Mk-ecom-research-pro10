@@ -14,6 +14,7 @@ import {
   Sparkles,
   Flame,
   Crown,
+  LayoutGrid,
 } from 'lucide-react';
 import { EnrichedProduct } from '../types';
 import { ProductGridCard } from './ProductGridCard';
@@ -41,6 +42,9 @@ interface Props {
   totalProducts: number;
   amazonTotal?: number;
   shopifyTotal?: number;
+  /** TikTok Shop + eBay live catalogue sizes (first-class marketplaces). */
+  tiktokTotal?: number;
+  ebayTotal?: number;
   savedItems: EnrichedProduct[];
   compareItems: EnrichedProduct[];
   onNavigate: (tab: Tab) => void;
@@ -91,6 +95,8 @@ export const DashboardView: React.FC<Props> = ({
   totalProducts,
   amazonTotal,
   shopifyTotal,
+  tiktokTotal,
+  ebayTotal,
   savedItems,
   compareItems,
   onNavigate,
@@ -134,9 +140,11 @@ export const DashboardView: React.FC<Props> = ({
     {
       label: 'Total Products Analyzed',
       value: total.toLocaleString(),
-      hint: `${amazonTotal ?? products.filter((p) => p.platform === 'amazon').length} Amazon · ${
+      hint: `${amazonTotal ?? products.filter((p) => p.platform === 'amazon').length} AMZ · ${
         shopifyTotal ?? products.filter((p) => p.platform === 'shopify').length
-      } Shopify`,
+      } SHP · ${tiktokTotal ?? products.filter((p) => p.platform === 'tiktok').length} TT · ${
+        ebayTotal ?? products.filter((p) => p.platform === 'ebay').length
+      } EB`,
       Icon: Boxes,
     },
     {
@@ -171,6 +179,8 @@ export const DashboardView: React.FC<Props> = ({
   }[] = [
     { label: 'Amazon FBA', sub: 'Research', brand: 'amazon', tab: 'amazon' as Tab, tone: 'text-orange-400' },
     { label: 'Shopify Live', sub: 'Products', brand: 'shopify', tab: 'shopify' as Tab, tone: 'text-emerald-400' },
+    { label: 'TikTok Shop', sub: 'Viral Picks', brand: 'tiktok', tab: 'tiktok' as Tab, tone: 'text-fuchsia-400' },
+    { label: 'eBay Live', sub: 'High Margin', brand: 'ebay', tab: 'ebay' as Tab, tone: 'text-sky-400' },
     { label: 'AliExpress', sub: 'Research', brand: 'aliexpress', tab: 'calculator' as Tab, tone: 'text-rose-400' },
     { label: 'Alibaba', sub: 'Sourcing', brand: 'alibaba', tab: 'calculator' as Tab, tone: 'text-amber-400' },
     { label: 'Black Box', sub: 'Finder', Icon: Sparkles, tab: 'blackbox' as Tab, tone: 'text-sky-400' },
@@ -228,6 +238,10 @@ export const DashboardView: React.FC<Props> = ({
             <span className="hidden sm:inline text-slate-600">|</span>
             <MarketplaceIcon kind="shopify" />
             <span className="hidden sm:inline text-slate-600">|</span>
+            <MarketplaceIcon kind="tiktok" />
+            <span className="hidden sm:inline text-slate-600">|</span>
+            <MarketplaceIcon kind="ebay" />
+            <span className="hidden sm:inline text-slate-600">|</span>
             <MarketplaceIcon kind="aliexpress" />
             <span className="hidden sm:inline text-slate-600">|</span>
             <MarketplaceIcon kind="alibaba" />
@@ -247,7 +261,12 @@ export const DashboardView: React.FC<Props> = ({
               <div className="min-w-0">
                 <div className="text-[10px] sm:text-[11px] font-semibold text-slate-400 leading-tight">{label}</div>
                 <div className="mt-0.5 sm:mt-1 text-[17px] sm:text-[22px] font-extrabold text-white leading-none tabular-nums truncate">{value}</div>
-                <div className="mt-0.5 sm:mt-1 text-[9px] sm:text-[10px] text-slate-500 truncate">{hint}</div>
+                <div
+                  className="mt-0.5 sm:mt-1 text-[9px] sm:text-[10px] text-slate-500 truncate"
+                  title={label === 'Total Products Analyzed' ? 'Amazon · Shopify · TikTok Shop · eBay' : hint}
+                >
+                  {hint}
+                </div>
               </div>
             </div>
           </div>
@@ -270,7 +289,7 @@ export const DashboardView: React.FC<Props> = ({
           </button>
         </div>
 
-        <div className="grid grid-cols-2 sm:grid-cols-3 xl:grid-cols-6 gap-2.5">
+        <div className="grid grid-cols-2 sm:grid-cols-3 xl:grid-cols-4 gap-2.5">
           {quickTools.map(({ label, sub, Icon, brand, tab, tone }) => (
             <button
               key={`${label}-${sub}`}
@@ -287,6 +306,49 @@ export const DashboardView: React.FC<Props> = ({
                 <span className="block text-[11.5px] font-bold text-white leading-tight truncate">{label}</span>
                 <span className="block text-[10px] text-slate-500 leading-tight truncate">{sub}</span>
               </span>
+            </button>
+          ))}
+        </div>
+      </section>
+
+      {/* ==================== BROWSE BY MARKETPLACE ==================== */}
+      <section>
+        <div className="flex items-center justify-between gap-2 mb-2.5">
+          <h2 className="flex items-center gap-2 text-[15px] font-extrabold text-white">
+            <LayoutGrid className="w-4 h-4 text-emerald-400" />
+            Browse by Category
+          </h2>
+          <button
+            type="button"
+            onClick={() => onNavigate('amazon')}
+            className="inline-flex items-center gap-1 text-[11.5px] font-semibold text-emerald-400 hover:text-emerald-300"
+          >
+            All Categories <ArrowRight className="w-3.5 h-3.5" />
+          </button>
+        </div>
+        <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
+          {(
+            [
+              { brand: 'amazon' as BrandKind, label: 'Amazon FBA', sub: 'US marketplace', tab: 'amazon' as Tab, count: amazonTotal },
+              { brand: 'shopify' as BrandKind, label: 'Shopify Live', sub: 'DTC stores', tab: 'shopify' as Tab, count: shopifyTotal },
+              { brand: 'tiktok' as BrandKind, label: 'TikTok Shop', sub: 'Viral products', tab: 'tiktok' as Tab, count: tiktokTotal },
+              { brand: 'ebay' as BrandKind, label: 'eBay', sub: 'High-margin listings', tab: 'ebay' as Tab, count: ebayTotal },
+            ] as const
+          ).map(({ brand, label, sub, tab, count }) => (
+            <button
+              key={label}
+              type="button"
+              onClick={() => onNavigate(tab)}
+              className="group rounded-2xl border border-[#1E293B] bg-[#131A22] hover:border-emerald-500/45 hover:bg-[#182430] p-2.5 sm:p-3 text-left transition-colors"
+            >
+              <div className="h-[36px] sm:h-[44px] flex items-center justify-center rounded-xl bg-white/95 ring-1 ring-white/30 px-2">
+                <BrandBadge kind={brand} w={62} h={30} surface="bg-transparent" rounded="rounded-none" className="border-0 shadow-none" />
+              </div>
+              <div className="mt-2 text-[11.5px] font-extrabold text-white leading-tight truncate">{label}</div>
+              <div className="text-[10px] text-slate-500 leading-tight truncate">
+                {sub}
+                {count ? ` · ${count}` : ''}
+              </div>
             </button>
           ))}
         </div>

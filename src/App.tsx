@@ -16,6 +16,7 @@ import {
   LogIn,
   LogOut,
   Menu,
+  Music2,
   PlusCircle,
   RefreshCw,
   ScanLine,
@@ -27,6 +28,7 @@ import {
   Sparkles,
   Store,
   Table2,
+  Tag,
   TrendingUp,
   User,
   Wifi,
@@ -82,7 +84,21 @@ const XrayMarketModal = lazy(() =>
 // Ask AI Hunter ships as its own chunk; the bar paints a lightweight placeholder first.
 const AskAIHunter = lazy(() => import('./components/AskAIHunter').then((m) => ({ default: m.AskAIHunter })));
 
-type Tab = 'dashboard' | 'amazon' | 'shopify' | 'blackbox' | 'stores' | 'calculator' | 'compare' | 'saved' | 'settings';
+type Tab =
+  | 'dashboard'
+  | 'amazon'
+  | 'shopify'
+  | 'tiktok'
+  | 'ebay'
+  | 'blackbox'
+  | 'stores'
+  | 'calculator'
+  | 'compare'
+  | 'saved'
+  | 'settings';
+/** Marketplace tabs that share the same research grid. */
+const MARKETPLACE_TABS = ['amazon', 'shopify', 'tiktok', 'ebay'] as const;
+type MarketplaceTab = (typeof MARKETPLACE_TABS)[number];
 
 // Instant fallback meta — the UI renders even if /api/meta is slow or unreachable
 const FALLBACK_META: MetaResponse = {
@@ -177,8 +193,20 @@ export default function App() {
   );
   const [lockedCatalogCount, setLockedCatalogCount] = useState<number>(() => BOOT_CACHE?.lockedCount ?? 0);
   const [curatedCatalogCount, setCuratedCatalogCount] = useState<number>(() => BOOT_CACHE?.curatedCount ?? 0);
-  const [serverTotals, setServerTotals] = useState<{ total: number; amazon: number; shopify: number }>(
-    () => BOOT_CACHE?.totals ?? { total: 0, amazon: 0, shopify: 0 },
+  const [serverTotals, setServerTotals] = useState<{
+    total: number;
+    amazon: number;
+    shopify: number;
+    tiktok: number;
+    ebay: number;
+  }>(
+    () => ({
+      total: Number(BOOT_CACHE?.totals?.total || 0),
+      amazon: Number(BOOT_CACHE?.totals?.amazon || 0),
+      shopify: Number(BOOT_CACHE?.totals?.shopify || 0),
+      tiktok: Number(BOOT_CACHE?.totals?.tiktok || 0),
+      ebay: Number(BOOT_CACHE?.totals?.ebay || 0),
+    }),
   );
   const [lockedPreviews, setLockedPreviews] = useState<Array<Record<string, any>>>(() => BOOT_CACHE?.lockedPreviews ?? []);
   /** Aggregates over the FULL catalogue from the server, so the first 12-product page shows true KPIs. */
@@ -270,6 +298,8 @@ export default function App() {
     total: 0,
     items: [],
   });
+  /** Keyword-search marketplace selector: All / Amazon / Shopify / TikTok / eBay. */
+  const [searchMarketplace, setSearchMarketplace] = useState<'all' | 'amazon' | 'shopify' | 'tiktok' | 'ebay'>('all');
   const [selectedCategory, setSelectedCategory] = useState<string>('all');
   const [riskFilter, setRiskFilter] = useState<'all' | 'LOW' | 'MODERATE' | 'HIGH' | 'CRITICAL'>('all');
   const [completeOnly, setCompleteOnly] = useState<boolean>(false);
@@ -461,6 +491,8 @@ export default function App() {
       total: Number(c.total || 0),
       amazon: Number(c.countsByPlatform?.amazon || 0),
       shopify: Number(c.countsByPlatform?.shopify || 0),
+      tiktok: Number(c.countsByPlatform?.tiktok || 0),
+      ebay: Number(c.countsByPlatform?.ebay || 0),
     });
     setLockedPreviews(Array.isArray(c.lockedPreviews) ? c.lockedPreviews : []);
     if (c.dashboardStats) setDashboardStats(c.dashboardStats);
@@ -487,6 +519,8 @@ export default function App() {
         total: Number(c.total || 0),
         amazon: Number(c.countsByPlatform?.amazon || 0),
         shopify: Number(c.countsByPlatform?.shopify || 0),
+        tiktok: Number(c.countsByPlatform?.tiktok || 0),
+        ebay: Number(c.countsByPlatform?.ebay || 0),
       },
       lockedCount: Number(c.lockedCount || 0),
       curatedCount: Number(c.curatedCount || 0),
@@ -950,7 +984,14 @@ export default function App() {
    * 2. If fewer than 6 matches exist, automatically fires the LIVE ScraperAPI Amazon search +
    *    Shopife store scan for that exact keyword, shows the 15–20 fresh products and SAVES them.
    */
-  const handleUniversalSearch = async (rawKeyword: string) => {
+  const handleUniversalSearch = async (
+    rawKeyword: string,
+    platformOverride?: 'amazon' | 'shopify' | 'tiktok' | 'ebay',
+  ) => {
+    // A tab-level "Search live eBay/TikTok" click scopes this one search to that marketplace
+    // (and lights up the same selector pill) without touching the default "All" behaviour.
+    const scope = platformOverride ?? searchMarketplace;
+    if (platformOverride) setSearchMarketplace(platformOverride);
     const keyword = rawKeyword.trim();
     if (!keyword) {
       setLiveSearch(null);
@@ -962,14 +1003,24 @@ export default function App() {
       const hay = `${p.title || ''} ${p.brand || ''} ${p.category || ''} ${p.asin || ''} ${(p.tags || []).join(' ')}`.toLowerCase();
       return tokens.every((t) => hay.includes(t));
     };
-    const cachedMatches = allCatalog.filter(matches);
+    const inMarketplace = (p: EnrichedProduct) =>
+      scope === 'all' || (p.platform || 'amazon') === scope;
+    const cachedMatches = allCatalog.filter(matches).filter(inMarketplace);
     // instant local paint — no waiting on the network
     // An explicit submit: this is the ONLY place the page is allowed to move.
     setLiveSearchError(null);
     setLiveSearchWarning(null);
     setLiveSearch({ query: keyword, items: cachedMatches, cachedCount: cachedMatches.length, liveCount: 0, note: null, pending: true });
     // Results render directly beneath the search bar — we never move the page ourselves.
-    setTab((cur) => (['amazon', 'shopify', 'blackbox', 'stores'].includes(cur) ? cur : 'amazon'));
+    // A marketplace-scoped search jumps to that marketplace's section so the grid shows it;
+    // "All" keeps whatever research tab the user is already on.
+    setTab((cur) =>
+      scope !== 'all'
+        ? (scope as Tab)
+        : MARKETPLACE_TABS.includes(cur as MarketplaceTab)
+          ? cur
+          : 'amazon',
+    );
 
     // ALWAYS go live for an explicit submit: cached matches paint instantly above, then the
     // ScraperAPI Amazon + Shopify pull for this exact keyword replaces them with 20+ fresh ones.
@@ -980,7 +1031,7 @@ export default function App() {
         headers: { 'Content-Type': 'application/json', ...getRequestHeaders() },
         // forceLive: an explicit submit always pulls a full live page instead of settling for
         // the few cached matches the server happens to hold.
-        body: JSON.stringify({ query: keyword, forceLive: true }),
+        body: JSON.stringify({ query: keyword, forceLive: true, platform: scope }),
       });
       const data = await res.json().catch(() => ({}));
       if (res.status === 402) {
@@ -1533,23 +1584,34 @@ export default function App() {
     }
   };
 
-  // Separate Amazon & Shopify lists + Category counts for active section
+  // Separate marketplace lists (Amazon / Shopify / TikTok Shop / eBay) + Category counts
   const amazonProducts = allCatalog.filter((p) => p.platform === 'amazon');
   const shopifyProducts = allCatalog.filter((p) => p.platform === 'shopify');
+  const tiktokProducts = allCatalog.filter((p) => p.platform === 'tiktok');
+  const ebayProducts = allCatalog.filter((p) => p.platform === 'ebay');
   // Public visitors only receive 5 cards, but we still show the true catalog size
   const amazonCount = Math.max(amazonProducts.length, serverTotals.amazon);
   const shopifyCount = Math.max(shopifyProducts.length, serverTotals.shopify);
+  const tiktokCount = Math.max(tiktokProducts.length, serverTotals.tiktok || 0);
+  const ebayCount = Math.max(ebayProducts.length, serverTotals.ebay || 0);
+  const productsForTab = (target: Tab): EnrichedProduct[] => {
+    if (target === 'shopify') return shopifyProducts;
+    if (target === 'tiktok') return tiktokProducts;
+    if (target === 'ebay') return ebayProducts;
+    return amazonProducts;
+  };
   const fullSectionCount = Math.max(
     sectionBaseProductsCount(),
     0
   );
   function sectionBaseProductsCount() {
-    return tab === 'shopify'
-      ? Math.max(shopifyProducts.length, serverTotals.shopify)
-      : Math.max(amazonProducts.length, serverTotals.amazon);
+    if (tab === 'shopify') return Math.max(shopifyProducts.length, serverTotals.shopify);
+    if (tab === 'tiktok') return Math.max(tiktokProducts.length, serverTotals.tiktok || 0);
+    if (tab === 'ebay') return Math.max(ebayProducts.length, serverTotals.ebay || 0);
+    return Math.max(amazonProducts.length, serverTotals.amazon);
   }
 
-  const sectionBaseProducts = tab === 'shopify' ? shopifyProducts : amazonProducts;
+  const sectionBaseProducts = productsForTab(tab);
   const categoryCounts: Record<string, number> = {};
   for (const p of sectionBaseProducts) {
     categoryCounts[p.category] = (categoryCounts[p.category] || 0) + 1;
@@ -1577,7 +1639,7 @@ export default function App() {
     setVisibleCount(24);
   };
 
-  // ---------- global product search (Amazon + Shopify, live as you type) ----------
+  // ---------- global product search (Amazon + Shopify + TikTok + eBay, live as you type) ----------
   const trimmedSearch = searchQuery.trim();
   const isSearching = trimmedSearch.length >= 2;
   const searchNeedle = trimmedSearch.toLowerCase();
@@ -1585,8 +1647,9 @@ export default function App() {
     if (!isSearching) return [];
     const seen = new Set<string>();
     const out: EnrichedProduct[] = [];
-    for (const p of [...amazonProducts, ...shopifyProducts]) {
+    for (const p of [...amazonProducts, ...shopifyProducts, ...tiktokProducts, ...ebayProducts]) {
       if (!p || seen.has(p.id)) continue;
+      if (searchMarketplace !== 'all' && (p.platform || 'amazon') !== searchMarketplace) continue;
       seen.add(p.id);
       out.push(p);
     }
@@ -1764,6 +1827,8 @@ export default function App() {
     { id: 'dashboard', label: 'Dashboard', Icon: LayoutDashboard, accent: 'text-emerald-400' },
     { id: 'amazon', label: 'Amazon FBA', Icon: ShoppingBag, badge: amazonCount, accent: 'text-orange-400' },
     { id: 'shopify', label: 'Shopify Live', Icon: Store, badge: shopifyCount, accent: 'text-emerald-400' },
+    { id: 'tiktok', label: 'TikTok Shop', Icon: Music2, badge: tiktokCount, accent: 'text-fuchsia-400' },
+    { id: 'ebay', label: 'eBay Live', Icon: Tag, badge: ebayCount, accent: 'text-amber-400' },
     { id: 'blackbox', label: 'Black Box Finder', Icon: SlidersHorizontal, badge: allCatalog.length, accent: 'text-cyan-400', proOnly: true },
     { id: 'stores', label: 'Trending Stores', Icon: TrendingUp, badge: (liveFeedMeta?.storesSucceeded || 22) + (meta?.customShopifyStores?.length || 0), accent: 'text-violet-400' },
     { id: 'calculator', label: 'Calculator', Icon: Calculator, accent: 'text-sky-400' },
@@ -1777,7 +1842,9 @@ export default function App() {
   ];
 
   // Phones: Dashboard · Amazon · Shopify · Calculator · Saved (Black Box / Trending Stores / Compare live in the ☰ drawer)
-  const mobileNav = [desktopNav[0], desktopNav[1], desktopNav[2], desktopNav[5], desktopNav[7]].filter(Boolean);
+  // Keep the exact same five phone tabs (Dashboard · Amazon · Shopify · Calculator · Saved) — the
+  // new TikTok / eBay tabs sit in the ☰ drawer right below Shopify, exactly like desktop.
+  const mobileNav = [desktopNav[0], desktopNav[1], desktopNav[2], desktopNav[7], desktopNav[9]].filter(Boolean);
   const rates = meta?.fx.rates || { USD: 1 };
   const scraperCount = meta?.settings.apiKeys.scraperKeyCount ?? (meta?.settings.apiKeys.hasScraperApi ? 1 : 0);
   const activeAmazonProvider = hasByokKey
@@ -1832,7 +1899,7 @@ export default function App() {
   useEffect(() => {
     if (!isSearching) return;
     setTab((currentTab) => {
-      const gridTabs: Tab[] = ['amazon', 'shopify', 'calculator', 'settings', 'blackbox', 'stores', 'compare', 'saved'];
+      const gridTabs: Tab[] = ['amazon', 'shopify', 'tiktok', 'ebay', 'calculator', 'settings', 'blackbox', 'stores', 'compare', 'saved'];
       return gridTabs.includes(currentTab) ? currentTab : 'amazon';
     });
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -1871,7 +1938,7 @@ export default function App() {
                   type="button"
                   onClick={() => {
                     setTab(id);
-                    if (id === 'amazon' || id === 'shopify') setSelectedCategory('all');
+                    if (MARKETPLACE_TABS.includes(id as MarketplaceTab)) setSelectedCategory('all');
                   }}
                   className={`w-full flex items-center gap-3 px-3 py-2.5 rounded-xl text-[13px] font-semibold transition-colors ${
                     active
@@ -2338,7 +2405,7 @@ export default function App() {
                 type="button"
                 onClick={() => {
                   setTab(id);
-                  if (id === 'amazon' || id === 'shopify') setSelectedCategory('all');
+                  if (MARKETPLACE_TABS.includes(id as MarketplaceTab)) setSelectedCategory('all');
                 }}
                 className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-[11.5px] font-semibold whitespace-nowrap border transition-colors ${
                   tab === id
@@ -2440,11 +2507,13 @@ export default function App() {
                     totalProducts={Math.max(serverTotals.total || 0, allCatalog.length)}
                     amazonTotal={serverTotals.amazon}
                     shopifyTotal={serverTotals.shopify}
+                    tiktokTotal={serverTotals.tiktok}
+                    ebayTotal={serverTotals.ebay}
                     savedItems={savedItems}
                     compareItems={compareItems}
                     onNavigate={(t) => {
                       setTab(t as Tab);
-                      if (t === 'amazon' || t === 'shopify') setSelectedCategory('all');
+                      if (MARKETPLACE_TABS.includes(t as MarketplaceTab)) setSelectedCategory('all');
                     }}
                     onSave={handleSaveProduct}
                     onToggleSave={handleToggleSaveProduct}
@@ -2459,8 +2528,8 @@ export default function App() {
                 </ErrorBoundary>
               )}
 
-              {/* ==================== DEDICATED AMAZON & SHOPIFY SECTIONS ==================== */}
-              {(tab === 'amazon' || tab === 'shopify') && (
+              {/* ============ DEDICATED MARKETPLACE SECTIONS (Amazon · Shopify · TikTok · eBay) ============ */}
+              {MARKETPLACE_TABS.includes(tab as MarketplaceTab) && (
                 <div className="flex flex-col gap-3">
                   {/* While a search is live the RESULTS come first: the dashboard widgets below are
                       pushed under them with order-last, so nothing has to be scrolled into view. */}
@@ -2484,12 +2553,62 @@ export default function App() {
                   </div>
 
 
+                  {/* 0. MARKETPLACE-SCOPED KEYWORD SEARCH — All / Amazon / Shopify / TikTok / eBay.
+                      Picking a marketplace re-scopes both the instant client match and the live pull. */}
+                  <div className="flex flex-wrap items-center gap-1.5 py-0.5">
+                    <span className="hidden sm:inline shrink-0 text-[10px] font-bold uppercase text-slate-500 pl-1">
+                      Search in:
+                    </span>
+                    {(
+                      [
+                        { id: 'all', label: 'All', accent: 'bg-emerald-500 text-slate-950' },
+                        { id: 'amazon', label: 'Amazon', accent: 'bg-orange-500 text-slate-950' },
+                        { id: 'shopify', label: 'Shopify', accent: 'bg-emerald-500 text-slate-950' },
+                        { id: 'tiktok', label: 'TikTok', accent: 'bg-fuchsia-500 text-white' },
+                        { id: 'ebay', label: 'eBay', accent: 'bg-sky-500 text-slate-950' },
+                      ] as const
+                    ).map((opt) => {
+                      const active = searchMarketplace === opt.id;
+                      return (
+                        <button
+                          key={opt.id}
+                          type="button"
+                          aria-pressed={active}
+                          onClick={() => {
+                            setSearchMarketplace(opt.id);
+                            setSelectedCategory('all');
+                            setVisibleCount(24);
+                            if (opt.id !== 'all') setTab(opt.id as Tab);
+                          }}
+                          className={`shrink-0 px-2 sm:px-2.5 py-1 rounded-full text-[10.5px] sm:text-[11px] font-extrabold border transition-colors ${
+                            active
+                              ? `${opt.accent} border-transparent`
+                              : 'bg-[#131A22] text-slate-300 border-[#1E293B] hover:border-[#2A3A4D]'
+                          }`}
+                        >
+                          {opt.label}
+                        </button>
+                      );
+                    })}
+                    {searchMarketplace !== 'all' && (
+                      <span className="shrink-0 text-[10px] font-semibold text-slate-500">
+                        · live pulls limited to {searchMarketplace === 'tiktok' ? 'TikTok Shop' : searchMarketplace === 'ebay' ? 'eBay US' : searchMarketplace === 'shopify' ? 'Shopify stores' : 'Amazon US'}
+                      </span>
+                    )}
+                  </div>
+
                   {/* 1. SLIM TOOLBAR — the bulky "Winning Product Research" search card is gone.
                       One line: live status + the 1-tap quick-pull pills (they run the same master search). */}
                   <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar py-0.5">
                     <span className="shrink-0 inline-flex items-center gap-1.5 text-[10px] font-bold px-2.5 py-1 rounded-full bg-emerald-500/15 text-emerald-300 border border-emerald-500/35">
                       <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse" />
-                      {tab === 'shopify' ? `Live Stores · ${shopifyCount} products` : 'US Marketplace · Live'}
+                      {tab === 'shopify'
+                        ? `Live Stores · ${shopifyCount} products`
+                        : tab === 'tiktok'
+                          ? `TikTok Shop · ${tiktokCount} viral products`
+                          : tab === 'ebay'
+                            ? `eBay US · ${ebayCount} high-margin listings`
+                            : 'US Marketplace · Live'}
                     </span>
 
                     {tab === 'shopify' ? (
@@ -2504,18 +2623,38 @@ export default function App() {
                       </button>
                     ) : (
                       <>
+                        {(tab === 'tiktok' || tab === 'ebay') && (
+                          <button
+                            type="button"
+                            disabled={searchBusy}
+                            onClick={() => handleUniversalSearch(searchQuery.trim() || (tab === 'tiktok' ? 'viral' : 'bundle'), tab)}
+                            className="shrink-0 inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-emerald-500 hover:bg-emerald-400 text-slate-950 text-[11px] font-extrabold transition-colors disabled:opacity-50"
+                            title={`Pull live ${tab === 'tiktok' ? 'TikTok Shop trending products' : 'eBay US listings'} for the keyword in the search bar`}
+                          >
+                            {searchBusy ? <Loader2 className="w-3 h-3 animate-spin" /> : <Search className="w-3 h-3" />}
+                            Search live {tab === 'tiktok' ? 'TikTok' : 'eBay'}
+                          </button>
+                        )}
                         <span className="shrink-0 text-[10px] font-semibold text-slate-500 uppercase pl-1">Quick pull:</span>
-                        {['kitchen gadgets', 'beauty skincare', 'pet toys', 'fitness gear', 'phone accessories'].map((kw) => (
+                        {(tab === 'tiktok'
+                          ? ['viral slime', 'led lamp', 'skincare serum', 'pet hair remover', 'mini projector']
+                          : tab === 'ebay'
+                            ? ['iphone unlocked', 'vintage watch', 'lego sealed', 'tool set', 'graphics card']
+                            : ['kitchen gadgets', 'beauty skincare', 'pet toys', 'fitness gear', 'phone accessories']
+                        ).map((kw) => (
                           <button
                             key={kw}
                             type="button"
                             disabled={searchBusy}
-                            onClick={() => handleMasterSearch(kw)}
+                            onClick={() =>
+                              tab === 'tiktok' || tab === 'ebay' ? handleUniversalSearch(kw, tab) : handleMasterSearch(kw)
+                            }
                             className="shrink-0 px-2.5 py-1 rounded-full bg-[#131A22] hover:bg-orange-500/20 border border-[#1E293B] hover:border-orange-500/40 text-[11px] font-semibold text-slate-300 hover:text-orange-200 transition-colors disabled:opacity-50"
                           >
                             + {kw}
                           </button>
                         ))}
+
                       </>
                     )}
                   </div>
@@ -2547,7 +2686,7 @@ export default function App() {
                     counts={categoryCounts}
                     totalCount={sectionBaseProducts.length}
                     onSelect={setSelectedCategory}
-                    platform={tab === 'shopify' ? 'shopify' : 'amazon'}
+                    platform={(MARKETPLACE_TABS.includes(tab as MarketplaceTab) ? tab : 'amazon') as 'amazon' | 'shopify' | 'tiktok' | 'ebay'}
                     onSelectPlatform={(p) => {
                       setTab(p);
                       setSelectedCategory('all');
@@ -2937,7 +3076,14 @@ export default function App() {
                           <strong className="text-white">
                             {Math.max(filteredSectionProducts.length, fullSectionCount + lockedCatalogCount > 0 && !isPro ? fullSectionCount : filteredSectionProducts.length)}
                           </strong>{' '}
-                          {tab === 'amazon' ? 'Amazon FBA' : 'Shopify Live'} product
+                          {tab === 'amazon'
+                            ? 'Amazon FBA'
+                            : tab === 'shopify'
+                              ? 'Shopify Live'
+                              : tab === 'tiktok'
+                                ? 'TikTok Shop'
+                                : 'eBay'}{' '}
+                          product
                           {filteredSectionProducts.length === 1 ? '' : 's'}
                         </>
                       )}
@@ -3470,7 +3616,7 @@ export default function App() {
                     type="button"
                     onClick={() => {
                       setTab(id);
-                      if (id === 'amazon' || id === 'shopify') setSelectedCategory('all');
+                      if (MARKETPLACE_TABS.includes(id as MarketplaceTab)) setSelectedCategory('all');
                       setMobileMenuOpen(false);
                     }}
                     className={`w-full flex items-center gap-3 px-3 py-2.5 rounded-xl text-[13.5px] font-semibold transition-colors ${
@@ -3588,7 +3734,7 @@ export default function App() {
                 type="button"
                 onClick={() => {
                   setTab(id);
-                  if (id === 'amazon' || id === 'shopify') setSelectedCategory('all');
+                  if (MARKETPLACE_TABS.includes(id as MarketplaceTab)) setSelectedCategory('all');
                 }}
                 className={`relative flex flex-col items-center justify-center py-1.5 rounded-xl transition-colors ${
                   active ? 'text-emerald-400 bg-emerald-500/12' : 'text-slate-500'

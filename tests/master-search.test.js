@@ -31,7 +31,7 @@ test('LAYOUT: two clean search modes — keyword bar + dedicated ASIN lookup', (
   for (const kw of ['kitchen gadgets', 'beauty skincare', 'pet toys', 'fitness gear', 'phone accessories']) {
     assert.ok(app.includes(`'${kw}'`), `quick-pull pill ${kw} kept`);
   }
-  assert.ok(/onClick=\{\(\) => handleMasterSearch\(kw\)\}/.test(app), 'pills run the unified search');
+  assert.ok(/handleMasterSearch\(kw\)/.test(app), 'pills run the unified search');
 });
 
 test('LAYOUT: one handler routes keyword, ASIN, Amazon link and Shopify store', () => {

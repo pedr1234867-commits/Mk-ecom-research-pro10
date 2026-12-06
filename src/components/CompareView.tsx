@@ -156,7 +156,7 @@ export const CompareView: React.FC<Props> = ({
                             : 'bg-emerald-500/15 text-emerald-300 border-emerald-500/35'
                         }`}
                       >
-                        {p.platform === 'amazon' ? 'AMZ' : 'SHP'}
+                        {p.platform === 'amazon' ? 'AMZ' : p.platform === 'shopify' ? 'SHP' : p.platform === 'tiktok' ? 'TTK' : 'EBY'}
                       </span>
                       <span className="min-w-0 flex-1">
                         <span className="block text-[11.5px] font-semibold text-white truncate">{p.title}</span>
@@ -198,7 +198,13 @@ export const CompareView: React.FC<Props> = ({
                             : 'bg-emerald-500/15 text-emerald-300 border-emerald-500/35'
                         }`}
                       >
-                        {p.platform === 'amazon' ? 'Amazon FBA' : 'Shopify DTC'}
+                        {p.platform === 'amazon'
+                          ? 'Amazon FBA'
+                          : p.platform === 'shopify'
+                            ? 'Shopify DTC'
+                            : p.platform === 'tiktok'
+                              ? 'TikTok Shop'
+                              : 'eBay'}
                       </span>
                       <button
                         type="button"

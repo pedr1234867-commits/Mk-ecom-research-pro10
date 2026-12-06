@@ -29,10 +29,10 @@ interface Props {
   counts: Record<string, number>;
   totalCount: number;
   onSelect: (key: string) => void;
-  /** Current platform tab — drives the Amazon FBA / Shopify highlight. */
-  platform?: 'amazon' | 'shopify' | 'all';
-  /** Switch platform from the first two brand tiles. */
-  onSelectPlatform?: (p: 'amazon' | 'shopify') => void;
+  /** Current platform tab — drives the Amazon FBA / Shopify / TikTok / eBay highlight. */
+  platform?: 'amazon' | 'shopify' | 'tiktok' | 'ebay' | 'all';
+  /** Switch marketplace from the four brand tiles. */
+  onSelectPlatform?: (p: 'amazon' | 'shopify' | 'tiktok' | 'ebay') => void;
 }
 
 const Tile: React.FC<{
@@ -47,7 +47,7 @@ const Tile: React.FC<{
     type="button"
     onClick={onClick}
     aria-pressed={active}
-    className={`shrink-0 w-[92px] sm:w-[104px] h-[104px] sm:h-[112px] rounded-2xl border flex flex-col items-center justify-center gap-2 px-2 transition-all ${
+    className={`shrink-0 w-[84px] sm:w-[104px] h-[100px] sm:h-[112px] rounded-2xl border flex flex-col items-center justify-center gap-1.5 sm:gap-2 px-1.5 sm:px-2 transition-all ${
       active
         ? 'bg-emerald-500/10 border-emerald-400/70 shadow-[0_0_0_1px_rgba(16,185,129,0.35),0_10px_30px_-18px_rgba(16,185,129,0.9)]'
         : 'bg-[#131A22] border-[#1E293B] hover:border-[#2A3A4D] hover:bg-[#182430]'
@@ -98,20 +98,34 @@ export const CategoryStrip: React.FC<Props> = ({
         </button>
       </div>
 
-      <div className="flex items-stretch gap-2.5 overflow-x-auto no-scrollbar pb-1.5">
+      <div className="flex items-stretch gap-2 sm:gap-2.5 overflow-x-auto no-scrollbar pb-1.5">
         {/* Amazon FBA */}
         <Tile
           active={platform === 'amazon'}
           onClick={() => onSelectPlatform?.('amazon')}
           label="Amazon FBA"
-          icon={<BrandBadge kind="amazon" w={62} h={40} rounded="rounded-lg" />}
+          icon={<BrandBadge kind="amazon" w={56} h={34} rounded="rounded-lg" />}
         />
         {/* Shopify Products */}
         <Tile
           active={platform === 'shopify'}
           onClick={() => onSelectPlatform?.('shopify')}
           label="Shopify Products"
-          icon={<BrandBadge kind="shopify" w={62} h={40} rounded="rounded-lg" />}
+          icon={<BrandBadge kind="shopify" w={56} h={34} rounded="rounded-lg" />}
+        />
+        {/* TikTok Shop */}
+        <Tile
+          active={platform === 'tiktok'}
+          onClick={() => onSelectPlatform?.('tiktok')}
+          label="TikTok Shop"
+          icon={<BrandBadge kind="tiktok" w={56} h={34} rounded="rounded-lg" />}
+        />
+        {/* eBay Live */}
+        <Tile
+          active={platform === 'ebay'}
+          onClick={() => onSelectPlatform?.('ebay')}
+          label="eBay Products"
+          icon={<BrandBadge kind="ebay" w={56} h={34} rounded="rounded-lg" />}
         />
         {/* Category tiles */}
         {visibleSections.map(({ key, label, Icon, accent }) => {

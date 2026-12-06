@@ -247,7 +247,13 @@ export const SavedView: React.FC<Props> = ({
                                 : 'bg-emerald-500/15 text-emerald-300 border-emerald-500/35'
                             }`}
                           >
-                            {p.platform === 'amazon' ? 'Amazon' : 'Shopify'}
+                            {p.platform === 'amazon'
+                              ? 'Amazon'
+                              : p.platform === 'shopify'
+                                ? 'Shopify'
+                                : p.platform === 'tiktok'
+                                  ? 'TikTok Shop'
+                                  : 'eBay'}
                           </span>
                           <span
                             className={`inline-flex items-center gap-1 text-[10px] font-bold px-2 py-0.5 rounded-full border ${

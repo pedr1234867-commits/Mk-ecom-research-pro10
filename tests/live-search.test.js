@@ -117,7 +117,11 @@ test('an explicit search forces the live pull instead of settling for a few cach
   assert.match(server, /const forceLive = Boolean\(req\.body\?\.forceLive\)/, 'the route reads forceLive');
   assert.match(server, /if \(!forceLive && cached\.length >= MIN_MATCHES\)/, 'cached matches only short-circuit when the user is not submitting');
   const app = read('src/App.tsx');
-  assert.match(app, /JSON\.stringify\(\{ query: keyword, forceLive: true \}\)/, 'the client always asks for a live page on submit');
+  assert.match(
+    app,
+    /JSON\.stringify\(\{ query: keyword, forceLive: true, platform: scope \}\)/,
+    'the client always asks for a live page on submit, scoped to the chosen marketplace',
+  );
 });
 
 test('server route: diagnostics, liveError/liveWarning pass-through and a 60s maxDuration', () => {

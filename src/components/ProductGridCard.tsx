@@ -18,6 +18,7 @@ import {
   Flame,
 } from 'lucide-react';
 import { EnrichedProduct } from '../types';
+import { BrandMark } from './BrandLogos';
 import { formatMoney } from '../utils/format';
 
 interface Props {
@@ -83,6 +84,20 @@ export const ProductGridCard: React.FC<Props> = ({
   const monthlyUnits = product.bsrDemand?.monthlyUnits?.value ?? null;
   // Shopify has NO Amazon BSR — its demand figure is a labelled store estimate, never a BSR.
   const isShopify = product.platform === 'shopify';
+  const platformLabel =
+    product.platform === 'shopify'
+      ? 'Shopify'
+      : product.platform === 'tiktok'
+        ? 'TikTok Shop'
+        : product.platform === 'ebay'
+          ? 'eBay'
+          : 'Amazon FBA';
+  const platformChipClass =
+    product.platform === 'tiktok'
+      ? 'border-fuchsia-400/50 text-fuchsia-200'
+      : product.platform === 'ebay'
+        ? 'border-sky-400/50 text-sky-200'
+        : 'border-white/10 text-slate-100';
   const netProfit = f.netProfit?.value ?? null;
   const marginPct =
     price != null && price > 0 && netProfit != null ? (netProfit / price) * 100 : f.roiPct?.value ?? null;
@@ -126,11 +141,11 @@ export const ProductGridCard: React.FC<Props> = ({
   return (
     <div data-product-card="true" className="group flex flex-col rounded-2xl bg-[#131A22] border border-[#1E293B] hover:border-[#2A3A4D] transition-colors overflow-visible">
       {/* ---------- Image ---------- */}
-      <div className="relative rounded-t-2xl overflow-hidden bg-white">
+      <div className={`relative rounded-t-2xl overflow-hidden ${img ? 'bg-white' : 'bg-[#0E141B]'}`}>
         <button
           type="button"
           onClick={() => (onOpenDetail ? onOpenDetail(product) : onCalculateProfit(product))}
-          className="block w-full aspect-[16/10] overflow-hidden bg-white p-4"
+          className={`block w-full aspect-[16/10] overflow-hidden p-4 ${img ? 'bg-white' : 'bg-[#0E141B]'}`}
           aria-label={`Open ${product.title}`}
         >
           {img ? (
@@ -142,8 +157,21 @@ export const ProductGridCard: React.FC<Props> = ({
               className="w-full h-full object-contain group-hover:scale-[1.02] transition-transform duration-300"
             />
           ) : (
-            <div className="w-full h-full flex items-center justify-center bg-white">
-              <ShoppingCart className="w-8 h-8 text-slate-300" />
+            /* Seeded / scraped rows without a photo still get a branded, deliberate tile —
+               never an empty white block. */
+            <div className="w-full h-full flex flex-col items-center justify-center gap-2.5 rounded-xl bg-gradient-to-br from-[#111A23] via-[#0E141B] to-[#0B1117] border border-[#1E293B]">
+              {product.platform === 'tiktok' || product.platform === 'ebay' || product.platform === 'shopify' || product.platform === 'amazon' ? (
+                <BrandMark
+                  kind={product.platform as 'amazon' | 'shopify' | 'tiktok' | 'ebay'}
+                  className="w-16 h-10 sm:w-20 sm:h-12"
+                  pad={2}
+                />
+              ) : (
+                <ShoppingCart className="w-8 h-8 text-slate-300" />
+              )}
+              <span className="text-[9.5px] font-bold uppercase tracking-wider text-slate-500">
+                {platformLabel} · photo pending
+              </span>
             </div>
           )}
         </button>
@@ -187,9 +215,26 @@ export const ProductGridCard: React.FC<Props> = ({
 
         {/* Platform chip + 🔥 Fresh Weekly Drop */}
         <div className="absolute top-2.5 left-2.5 flex flex-col items-start gap-1.5 max-w-[calc(100%-6rem)]">
-          <div className="inline-flex items-center gap-1 rounded-md bg-slate-950/75 backdrop-blur-md border border-white/10 px-2 py-0.5 text-[10px] font-bold text-slate-100">
-            {product.platform === 'shopify' ? 'Shopify' : 'Amazon FBA'}
+          <div
+            className={`inline-flex items-center gap-1 rounded-md bg-slate-950/75 backdrop-blur-md border px-2 py-0.5 text-[10px] font-bold ${platformChipClass}`}
+          >
+            {platformLabel}
           </div>
+          {/* Marketplace-native signal: TikTok creator commission / viral velocity, eBay sell-through / sold */}
+          {product.platform === 'tiktok' && (product.creatorCommissionPct != null || product.viralVelocity) && (
+            <div className="inline-flex items-center gap-1 rounded-md bg-fuchsia-950/80 backdrop-blur-md border border-fuchsia-400/50 px-2 py-0.5 text-[9.5px] font-bold text-fuchsia-200 whitespace-nowrap">
+              {product.creatorCommissionPct != null && <span>{Math.round(product.creatorCommissionPct)}% creator</span>}
+              {product.creatorCommissionPct != null && product.viralVelocity && <span className="opacity-60">·</span>}
+              {product.viralVelocity && <span>{product.viralVelocity}</span>}
+            </div>
+          )}
+          {product.platform === 'ebay' && (product.sellThroughRatePct != null || product.soldCount != null) && (
+            <div className="inline-flex items-center gap-1 rounded-md bg-sky-950/80 backdrop-blur-md border border-sky-400/50 px-2 py-0.5 text-[9.5px] font-bold text-sky-200 whitespace-nowrap">
+              {product.sellThroughRatePct != null && <span>{Math.round(product.sellThroughRatePct)}% sell-through</span>}
+              {product.sellThroughRatePct != null && product.soldCount != null && <span className="opacity-60">·</span>}
+              {product.soldCount != null && <span>{product.soldCount.toLocaleString()} sold</span>}
+            </div>
+          )}
           {product.isFreshDrop && (
             <div
               className="inline-flex items-center gap-1 rounded-md bg-slate-950/85 backdrop-blur-md border border-orange-400/55 px-2 py-0.5 text-[9.5px] font-bold text-orange-300 whitespace-nowrap shadow-lg shadow-black/30"

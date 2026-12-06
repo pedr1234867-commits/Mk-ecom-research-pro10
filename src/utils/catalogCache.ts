@@ -19,7 +19,7 @@ const MAX_AGE_MS = 7 * 24 * 60 * 60 * 1000;
 export interface CachedCatalog {
   ts: number;
   items: EnrichedProduct[];
-  totals: { total: number; amazon: number; shopify: number };
+  totals: { total: number; amazon: number; shopify: number; tiktok?: number; ebay?: number };
   lockedCount: number;
   curatedCount: number;
   lockedPreviews: Array<Record<string, any>>;

@@ -386,10 +386,28 @@ export function calculateShopifyOutboundShipping(outboundOverride, weightField) 
 }
 
 /**
- * Full Financial Calculation for Amazon FBA and Shopify
+ * TikTok Shop & eBay fee models (US, 2026 published rates).
+ * - TikTok Shop: 6% referral commission + creator/affiliate commission (product or 10% default)
+ *   + 2.9% + $0.30 payment processing.
+ * - eBay: 13.25% final value fee on most categories + $0.30 per-order fee (payments included).
+ */
+export const MARKETPLACE_FEES = {
+  tiktok: { referralRate: 0.06, paymentRate: 0.029, paymentFixed: 0.3, defaultCreatorRate: 0.1 },
+  ebay: { finalValueRate: 0.1325, paymentRate: 0, paymentFixed: 0.3, defaultCreatorRate: 0 },
+};
+
+/**
+ * Full Financial Calculation for Amazon FBA, Shopify, TikTok Shop and eBay
  */
 export function calculateFinancials(input = {}) {
-  const platform = input.platform === 'shopify' ? 'shopify' : 'amazon';
+  const platform =
+    input.platform === 'shopify'
+      ? 'shopify'
+      : input.platform === 'tiktok'
+      ? 'tiktok'
+      : input.platform === 'ebay'
+      ? 'ebay'
+      : 'amazon';
   const categoryKey = AMAZON_CATEGORIES[input.category] ? input.category : 'general';
   const category = AMAZON_CATEGORIES[categoryKey];
   const shopifyPlanKey = SHOPIFY_PLANS[input.shopifyPlan] ? input.shopifyPlan : 'basic';
@@ -695,6 +713,105 @@ export function calculateFinancials(input = {}) {
     shopifyBreakEvenUnits = { value: null, status: 'missing', source: msg, missingDependencies: uniqueMissing };
   }
 
+  // ==================== TIKTOK SHOP & eBay CHANNELS ====================
+  // Percentage-driven marketplaces share the Shopify fulfilment cost basis (3PL outbound) but
+  // carry their own commission stacks. Both are labelled with the exact published rates.
+  const buildMarketplaceChannel = ({
+    label,
+    rate,
+    fixed,
+    paymentRate = 0,
+    creatorRate,
+    creatorLabel,
+    rateLabel,
+    paymentLabel = 'Payment processing',
+  }) => {
+    if (sellingPrice.status === 'missing') {
+      const miss = {
+        value: null,
+        status: 'missing',
+        source: `Selling price required (${label} fees)`,
+        missingDependencies: ['Selling Price'],
+      };
+      return { summary: { totalFees: miss, netProfit: miss, marginPct: miss, roiPct: miss, breakEvenPrice: miss, breakEvenUnits: miss }, rate };
+    }
+    const marketFee = {
+      value: round2(sellingPrice.value * rate),
+      status: combineStatus(sellingPrice.status, 'verified'),
+      source: `${rateLabel} (${round2(rate * 100)}% of selling price)`,
+    };
+    // Payment processing is its own line so the ledger adds up exactly (never hidden in a total).
+    const paymentFee = {
+      value: round2(sellingPrice.value * paymentRate + fixed),
+      status: combineStatus(sellingPrice.status, 'verified'),
+      source: `${paymentLabel} (${round2(paymentRate * 100)}% + $${fixed.toFixed(2)} per order)`,
+    };
+    const creatorFee = creatorRate > 0
+      ? {
+          value: round2(sellingPrice.value * creatorRate),
+          status: 'estimated',
+          source: `${creatorLabel} (${round2(creatorRate * 100)}% of selling price)`,
+        }
+      : { value: 0, status: 'verified', source: 'No creator/affiliate commission applied' };
+    const ship = shopifyOutboundShipping;
+    const fees = {
+      value: round2(marketFee.value + paymentFee.value + creatorFee.value + ship.value),
+      status: combineStatus(marketFee.status, ship.status),
+      source: 'Marketplace commission + payment processing + creator commission + outbound fulfilment',
+    };
+    const totalRate = rate + paymentRate + creatorRate;
+    if (landedUnitCost.status === 'missing' || ship.status === 'missing') {
+      const miss = { value: null, status: 'missing', source: 'Requires supplier cost and weight', missingDependencies: ['Landed Cost', 'Weight'] };
+      return { summary: { totalFees: fees, netProfit: miss, marginPct: miss, roiPct: miss, breakEvenPrice: miss, breakEvenUnits: miss }, rate: totalRate };
+    }
+    const net = round2(sellingPrice.value - landedUnitCost.value - fees.value);
+    const margin = sellingPrice.value > 0 ? round2((net / sellingPrice.value) * 100) : null;
+    const roi = landedUnitCost.value > 0 ? round2((net / landedUnitCost.value) * 100) : null;
+    const status = combineStatus(sellingPrice.status, landedUnitCost.status, fees.status);
+    const bePrice = round2((landedUnitCost.value + ship.value + fixed) / (1 - totalRate));
+    return {
+      summary: {
+        marketplaceFee: marketFee,
+        paymentFee,
+        ...(creatorRate > 0 ? { creatorCommission: creatorFee } : {}),
+        outboundShipping: ship,
+        totalFees: fees,
+        netProfit: { value: net, status, source: `Selling Price − Landed Cost − ${label} fees` },
+        marginPct: { value: margin, status, source: 'Net Profit ÷ Selling Price × 100' },
+        roiPct: { value: roi, status, source: 'Net Profit ÷ Landed Unit Cost × 100' },
+        breakEvenPrice: { value: bePrice, status, source: `Break-even covering landed cost, fulfilment and ${round2(totalRate * 100)}% total commission` },
+        breakEvenUnits: { value: 1, status, source: 'Profitable from unit 1 (no fixed launch/MOQ capital entered)' },
+      },
+      rate: totalRate,
+    };
+  };
+
+  const tiktokRate = Number(input.creatorCommissionPct ?? MARKETPLACE_FEES.tiktok.defaultCreatorRate * 100) / 100;
+  const tiktokChannel = buildMarketplaceChannel({
+    label: 'TikTok Shop',
+    rate: MARKETPLACE_FEES.tiktok.referralRate,
+    fixed: MARKETPLACE_FEES.tiktok.paymentFixed,
+    paymentRate: MARKETPLACE_FEES.tiktok.paymentRate,
+    creatorRate: Number.isFinite(tiktokRate) ? tiktokRate : MARKETPLACE_FEES.tiktok.defaultCreatorRate,
+    creatorLabel: 'Creator / affiliate commission',
+    rateLabel: 'TikTok Shop referral commission',
+    paymentLabel: 'TikTok Shop payment processing',
+  });
+  const ebayChannel = buildMarketplaceChannel({
+    label: 'eBay',
+    rate: MARKETPLACE_FEES.ebay.finalValueRate,
+    fixed: MARKETPLACE_FEES.ebay.paymentFixed,
+    paymentRate: MARKETPLACE_FEES.ebay.paymentRate,
+    creatorRate: 0,
+    creatorLabel: 'Promoted listings',
+    rateLabel: 'eBay final value fee',
+    paymentLabel: 'eBay per-order fee',
+  });
+  const tiktokSummary = tiktokChannel.summary;
+  const ebaySummary = ebayChannel.summary;
+  const marketplaceTotalRate =
+    platform === 'tiktok' ? tiktokChannel.rate : platform === 'ebay' ? ebayChannel.rate : 0;
+
   const amazonSummary = {
     referralFee: amazonReferralFee,
     fbaFulfillmentFee: amazonFbaFulfillment,
@@ -720,7 +837,14 @@ export function calculateFinancials(input = {}) {
     breakEvenUnits: shopifyBreakEvenUnits,
   };
 
-  const activeSummary = platform === 'shopify' ? shopifySummary : amazonSummary;
+  const activeSummary =
+    platform === 'shopify'
+      ? shopifySummary
+      : platform === 'tiktok'
+      ? (tiktokSummary)
+      : platform === 'ebay'
+      ? (ebaySummary)
+      : amazonSummary;
 
   // Data Integrity Audit across core inputs + active fees
   const auditedFields = [
@@ -733,6 +857,17 @@ export function calculateFinancials(input = {}) {
           { key: 'referralFee', label: 'Amazon Referral Fee', ...amazonReferralFee },
           { key: 'fbaFulfillmentFee', label: 'FBA Fulfillment Fee', ...amazonFbaFulfillment },
           { key: 'storageFee', label: 'FBA Storage Fee', ...amazonStorageFee },
+        ]
+      : platform === 'tiktok'
+      ? [
+          { key: 'marketplaceFee', label: 'TikTok Referral Commission', ...(tiktokSummary.marketplaceFee || shopifyPaymentFee) },
+          { key: 'creatorCommission', label: 'Creator / Affiliate Commission', ...(tiktokSummary.creatorCommission || shopifyPaymentFee) },
+          { key: 'outboundShipping', label: 'Outbound Fulfilment', ...shopifyOutboundShipping },
+        ]
+      : platform === 'ebay'
+      ? [
+          { key: 'marketplaceFee', label: 'eBay Final Value Fee', ...(ebaySummary.marketplaceFee || shopifyPaymentFee) },
+          { key: 'outboundShipping', label: 'Outbound Shipping', ...shopifyOutboundShipping },
         ]
       : [
           { key: 'paymentFee', label: 'Shopify Payment Fee', ...shopifyPaymentFee },
@@ -753,7 +888,11 @@ export function calculateFinancials(input = {}) {
     for (const delta of [-0.1, 0, 0.1]) {
       const testPrice = round2(sellingPrice.value * (1 + delta));
       let testFees;
-      if (platform === 'amazon') {
+      if (platform === 'tiktok' || platform === 'ebay') {
+        const commission = round2(testPrice * marketplaceTotalRate);
+        const fixedFee = platform === 'ebay' ? MARKETPLACE_FEES.ebay.paymentFixed : 0;
+        testFees = round2(commission + fixedFee + shopifyOutboundShipping.value);
+      } else if (platform === 'amazon') {
         const ref = round2(category.referralFn(testPrice));
         const ad = adTacosRate > 0 ? round2(testPrice * adTacosRate) : 0;
         testFees = round2(ref + amazonFbaFulfillment.value + amazonStorageFee.value + ad);
@@ -790,6 +929,8 @@ export function calculateFinancials(input = {}) {
     },
     amazon: amazonSummary,
     shopify: shopifySummary,
+    tiktok: tiktokSummary,
+    ebay: ebaySummary,
     active: activeSummary,
     sensitivity,
     dataIntegrity: {

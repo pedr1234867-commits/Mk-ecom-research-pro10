@@ -1,5 +1,5 @@
 import React from 'react';
-import { AMAZON_SVG, SHOPIFY_SVG, ALIEXPRESS_SVG, ALIBABA_SVG } from './brandSvg';
+import { AMAZON_SVG, SHOPIFY_SVG, ALIEXPRESS_SVG, ALIBABA_SVG, TIKTOK_SVG, EBAY_SVG } from './brandSvg';
 
 /**
  * 100% authentic official brand marks.
@@ -9,18 +9,22 @@ import { AMAZON_SVG, SHOPIFY_SVG, ALIEXPRESS_SVG, ALIBABA_SVG } from './brandSvg
  *  • Shopify     — official green shopping bag with the upright white "S"
  *  • AliExpress  — official 2024 wordmark (red + yellow)
  *  • Alibaba     — official English wordmark (Alibaba orange)
+ *  • TikTok Shop — official TikTok note glyph (cyan/pink/black) + SHOP
+ *  • eBay        — official four-colour wordmark (red, blue, yellow, green)
  *
  * They are inlined as SVG markup, so they stay razor-sharp at any size and render
  * even when the preview sandbox has no network access (no CDN/external asset needed).
  */
 
-export type BrandKind = 'amazon' | 'shopify' | 'aliexpress' | 'alibaba';
+export type BrandKind = 'amazon' | 'shopify' | 'aliexpress' | 'alibaba' | 'tiktok' | 'ebay';
 
 const SVGS: Record<BrandKind, string> = {
   amazon: AMAZON_SVG,
   shopify: SHOPIFY_SVG,
   aliexpress: ALIEXPRESS_SVG,
   alibaba: ALIBABA_SVG,
+  tiktok: TIKTOK_SVG,
+  ebay: EBAY_SVG,
 };
 
 const LABELS: Record<BrandKind, string> = {
@@ -28,6 +32,8 @@ const LABELS: Record<BrandKind, string> = {
   shopify: 'Shopify',
   aliexpress: 'AliExpress',
   alibaba: 'Alibaba',
+  tiktok: 'TikTok Shop',
+  ebay: 'eBay',
 };
 
 interface MarkProps {
@@ -99,4 +105,13 @@ export const AliExpressBadge: React.FC<Omit<React.ComponentProps<typeof BrandBad
 );
 export const AlibabaBadge: React.FC<Omit<React.ComponentProps<typeof BrandBadge>, 'kind'>> = (p) => (
   <BrandBadge kind="alibaba" {...p} />
+);
+export const TikTokShopLogo: React.FC<MarkProps> = (p) => <BrandMark kind="tiktok" {...p} />;
+export const EbayLogo: React.FC<MarkProps> = (p) => <BrandMark kind="ebay" {...p} />;
+
+export const TikTokShopBadge: React.FC<Omit<React.ComponentProps<typeof BrandBadge>, 'kind'>> = (p) => (
+  <BrandBadge kind="tiktok" {...p} />
+);
+export const EbayBadge: React.FC<Omit<React.ComponentProps<typeof BrandBadge>, 'kind'>> = (p) => (
+  <BrandBadge kind="ebay" {...p} />
 );

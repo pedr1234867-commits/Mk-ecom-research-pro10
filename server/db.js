@@ -73,20 +73,27 @@ function seedStore() {
   // Auto-seed the database with the built-in curated catalog on first launch so that
   // an empty Supabase / cold serverless start still serves real products instantly
   // (zero API credits, no waiting on live scrapes).
-  const seedAmazon = SEED_PRODUCTS.filter((p) => p.platform === 'amazon');
-  const amazonSearchCache = seedAmazon.length
-    ? {
-        seed_catalog_v1: {
+  // Every first-class marketplace is seeded, not just Amazon: the store's search cache needs
+  // TikTok Shop + eBay rows too, otherwise those tabs start empty on a cold start.
+  const buildSeedCacheEntry = (platform) => {
+    const rows = SEED_PRODUCTS.filter((p) => p.platform === platform);
+    return rows.length
+      ? {
           query: '__curated_seed__',
-          platform: 'amazon',
+          platform,
           page: 1,
-          items: seedAmazon,
+          items: rows,
           provider: 'Built-in curated seed',
           fetchedAt: now,
           cachedAt: now,
-        },
-      }
-    : {};
+        }
+      : null;
+  };
+  const amazonSearchCache = {};
+  for (const platform of ['amazon', 'shopify', 'tiktok', 'ebay']) {
+    const entry = buildSeedCacheEntry(platform);
+    if (entry) amazonSearchCache[`seed_catalog_v1_${platform}`] = entry;
+  }
 
   return {
     ...structuredClone(DEFAULT_STORE),

@@ -9,6 +9,7 @@ import {
   AMAZON_CATEGORIES,
   SHOPIFY_PLANS,
   SHIPPING_MODES,
+  MARKETPLACE_FEES,
   calculateFinancials,
 } from './engines/feeEngine.js';
 import { analyzeAuthenticityRisk } from './engines/authenticityEngine.js';
@@ -16,6 +17,13 @@ import { generateProductReview } from './engines/reviewEngine.js';
 import { estimateBsrDemand, estimateShopifyDemand, categoryKeyFromAmazonLabel, fetchKeepaHistory } from './engines/bsrEngine.js';
 import { analyzeWinningAndSaturation, selectDailyWinningPick } from './engines/winningEngine.js';
 import { getLiveShopifyFeed, LIVE_SHOPIFY_STORES } from './engines/liveFeedEngine.js';
+import {
+  searchLiveEbayProducts,
+  searchLiveTikTokProducts,
+  fetchMarketplaceUrl,
+  parseEbaySearchHtml,
+  parseTikTokShopHtml,
+} from './engines/marketplaceScraperEngine.js';
 import {
   fetchLiveProductFromUrl,
   fetchAmazonDpDirect,
@@ -431,9 +439,27 @@ export function enrichProduct(product, settings = {}, options = {}) {
   if (financialInputs.weightLb !== merged.weightLb) merged.weightLb = financialInputs.weightLb;
 
   const review = generateProductReview(merged, financials, authenticity);
+
+  // ==================== TIKTOK SHOP & eBay DEMAND SIGNALS ====================
+  // Neither marketplace publishes an Amazon BSR. Both DO publish a sold count, so we convert it
+  // into an explicitly-labelled monthly-units ESTIMATE (lifetime sold ÷ 6 months of listing life)
+  // instead of leaving demand empty — that keeps the Winning Score, monthly revenue and niche
+  // revenue driven by the marketplace's own signal. It is never labelled "verified".
+  const marketplaceSold =
+    (merged.platform === 'tiktok' || merged.platform === 'ebay') && Number(merged.soldCount) > 0
+      ? Math.round(Number(merged.soldCount))
+      : null;
+  // Lifetime sold counts are spread over a 12-month listing life, then capped at a sane
+  // per-listing ceiling so one mega-listing can never inflate a portfolio revenue total.
+  const DERIVED_UNITS_CAP = 2000;
+  const derivedMonthlyUnits =
+    marketplaceSold !== null && (merged.monthlyEstSales === null || merged.monthlyEstSales === undefined)
+      ? Math.min(DERIVED_UNITS_CAP, Math.max(10, Math.round(marketplaceSold / 12)))
+      : null;
+
   let bsrDemand = estimateBsrDemand({
     bsr: merged.bsr,
-    monthlyEstSales: merged.monthlyEstSales,
+    monthlyEstSales: derivedMonthlyUnits ?? merged.monthlyEstSales,
     category: merged.category,
     sellingPrice: financials.inputs.sellingPrice,
     netProfit: financials.active.netProfit,
@@ -452,6 +478,19 @@ export function enrichProduct(product, settings = {}, options = {}) {
       storeRank: merged.storeRank ?? merged.shopifyRank ?? merged.bsr ?? null,
       netProfit: financials.active.netProfit?.value ?? null,
     });
+  }
+  if (derivedMonthlyUnits !== null) {
+    const marketplaceLabel = merged.platform === 'tiktok' ? 'TikTok Shop' : 'eBay';
+    const source = `${marketplaceLabel} sold count (${marketplaceSold.toLocaleString()}) ÷ 12 months${
+      Math.round(marketplaceSold / 12) > DERIVED_UNITS_CAP ? ` capped at ${DERIVED_UNITS_CAP.toLocaleString()}` : ''
+    } → est. ${derivedMonthlyUnits.toLocaleString()} units/mo`;
+    bsrDemand = {
+      ...bsrDemand,
+      monthlyUnits: { ...bsrDemand.monthlyUnits, value: derivedMonthlyUnits, status: 'estimated', source },
+      dailyUnits: bsrDemand.dailyUnits
+        ? { ...bsrDemand.dailyUnits, status: 'estimated', source: `${source} ÷ 30` }
+        : bsrDemand.dailyUnits,
+    };
   }
   const winning = analyzeWinningAndSaturation(merged, financials, authenticity, bsrDemand);
 
@@ -1023,6 +1062,38 @@ export function createApp() {
         perKgUsd: s.perKgUsd,
         transitDays: s.transitDays,
       })),
+      marketplaces: [
+        {
+          key: 'amazon',
+          label: 'Amazon FBA',
+          referralRateDisplay: '8%–15% by category',
+          feeSummary: 'Referral fee + FBA fulfilment + monthly storage',
+        },
+        {
+          key: 'shopify',
+          label: 'Shopify DTC',
+          referralRateDisplay: '0% marketplace fee',
+          feeSummary: 'Plan fee + payment processing + outbound shipping + ad CPA',
+        },
+        {
+          key: 'tiktok',
+          label: 'TikTok Shop',
+          referralRateDisplay: `${(MARKETPLACE_FEES.tiktok.referralRate * 100).toFixed(2)}% referral`,
+          feeSummary: `${
+            (MARKETPLACE_FEES.tiktok.referralRate * 100).toFixed(2)
+          }% referral + ${(MARKETPLACE_FEES.tiktok.paymentRate * 100).toFixed(1)}% + $${
+            MARKETPLACE_FEES.tiktok.paymentFixed.toFixed(2)
+          } payment + creator/affiliate commission`,
+        },
+        {
+          key: 'ebay',
+          label: 'eBay',
+          referralRateDisplay: `${(MARKETPLACE_FEES.ebay.finalValueRate * 100).toFixed(2)}% final value fee`,
+          feeSummary: `${
+            (MARKETPLACE_FEES.ebay.finalValueRate * 100).toFixed(2)
+          }% final value fee + $${MARKETPLACE_FEES.ebay.paymentFixed.toFixed(2)} per order`,
+        },
+      ],
       liveStores: LIVE_SHOPIFY_STORES.map((s) => ({
         domain: s.domain,
         label: s.label,
@@ -1281,11 +1352,10 @@ export function createApp() {
     const allEnriched = Array.from(map.values()).map((p) => enrichProduct(p, store.settings));
 
     // Compute counts per platform and per category before filtering so UI tabs show accurate counts
-    const countsByPlatform = { all: allEnriched.length, amazon: 0, shopify: 0 };
+    const countsByPlatform = { all: allEnriched.length, amazon: 0, shopify: 0, tiktok: 0, ebay: 0 };
     const countsByCategory = {};
     for (const item of allEnriched) {
-      if (item.platform === 'amazon') countsByPlatform.amazon++;
-      else countsByPlatform.shopify++;
+      if (countsByPlatform[item.platform] !== undefined) countsByPlatform[item.platform]++;
       if (platform === 'all' || item.platform === platform) {
         countsByCategory[item.category] = (countsByCategory[item.category] || 0) + 1;
       }
@@ -1358,10 +1428,10 @@ export function createApp() {
     let responseItems = items;
     let lockedCount = 0;
     if (!isUnlocked) {
-      const perPlatform = { amazon: 0, shopify: 0 };
+      const perPlatform = { amazon: 0, shopify: 0, tiktok: 0, ebay: 0 };
       const kept = [];
       for (const item of items) {
-        const key = item.platform === 'amazon' ? 'amazon' : 'shopify';
+        const key = perPlatform[item.platform] === undefined ? 'shopify' : item.platform;
         if (perPlatform[key] < FREE_CARDS_LIMIT) {
           perPlatform[key] += 1;
           kept.push(item);
@@ -1599,6 +1669,12 @@ export function createApp() {
       // An explicit search (Enter / "Search live") must actually go live — a handful of cached
       // matches never satisfies it, otherwise a new keyword like "iPhone 17 Pro" returns thin.
       const forceLive = Boolean(req.body?.forceLive);
+      // Marketplace selector: All / Amazon / Shopify / TikTok / eBay. Filtering happens here so a
+      // user who picks "eBay" only ever sees eBay cards (cached AND live).
+      const marketplaceFilter = ['amazon', 'shopify', 'tiktok', 'ebay'].includes(String(req.body?.platform || '').trim())
+        ? String(req.body.platform).trim()
+        : 'all';
+      const wantsPlatform = (p) => marketplaceFilter === 'all' || p === marketplaceFilter;
 
       const q = query.toLowerCase();
       const tokens = q.split(/\s+/).filter(Boolean);
@@ -1612,7 +1688,7 @@ export function createApp() {
       for (const p of SEED_PRODUCTS || []) pool.set(p.id, p);
       for (const p of getAllProductOverrides() || []) if (p?.id) pool.set(p.id, p);
       for (const p of getSavedProductsForUser(authUser?.id) || []) if (p?.id) pool.set(p.id, p);
-      const catalogItems = [...pool.values()].filter(matches);
+      const catalogItems = [...pool.values()].filter(matches).filter((p) => wantsPlatform(p.platform || 'amazon'));
 
       const cached = catalogItems.map((p) => enrichProduct(p, store.settings, { autoProfit: ent.autoProfit }));
 
@@ -1663,7 +1739,7 @@ export function createApp() {
       let liveProvider = null;
       let liveDiagnostics = null;
       let liveWarning = null;
-      try {
+      if (wantsPlatform('amazon')) try {
         const page1 = await searchLiveAmazonProducts(query, effectiveKeys, 1);
         liveProvider = page1?.provider || null;
         // A degraded provider (local DB / RapidAPI fallback) still returns products, but the user
@@ -1698,12 +1774,36 @@ export function createApp() {
       }
 
       // 2) Shopify live store scan — keyword-filtered from the tracked stores
-      try {
+      if (wantsPlatform('shopify')) try {
         const feed = await getLiveShopifyFeed(false);
         const shopify = (feed?.products || []).filter(matches).slice(0, 20);
         for (const p of shopify) liveItems.push({ ...p, platform: 'shopify' });
       } catch (err) {
         console.log(`[search-live] shopify failed: ${String(err.message).slice(0, 120)}`);
+      }
+
+      // 3) eBay US live keyword search (ScraperAPI, 1 credit per page, plain HTML)
+      if (wantsPlatform('ebay')) {
+        try {
+          const ebay = await searchLiveEbayProducts(query, effectiveKeys, { limit: 24 });
+          if (ebay?.fallbackMode === 'scrape_failed' && ebay?.failoverNote) liveErrors.push(`eBay: ${ebay.failoverNote}`);
+          if (ebay?.provider) liveProvider = liveProvider || ebay.provider;
+          for (const p of ebay?.items || []) liveItems.push(p);
+        } catch (err) {
+          liveErrors.push(`eBay: ${String(err.message).slice(0, 120)}`);
+        }
+      }
+
+      // 4) TikTok Shop live keyword / trending search (rendered page, geo-fenced)
+      if (wantsPlatform('tiktok')) {
+        try {
+          const tiktok = await searchLiveTikTokProducts(query, effectiveKeys, { limit: 24 });
+          if (tiktok?.fallbackMode === 'scrape_failed' && tiktok?.failoverNote) liveErrors.push(`TikTok: ${tiktok.failoverNote}`);
+          if (tiktok?.provider) liveProvider = liveProvider || tiktok.provider;
+          for (const p of tiktok?.items || []) liveItems.push(p);
+        } catch (err) {
+          liveErrors.push(`TikTok: ${String(err.message).slice(0, 120)}`);
+        }
       }
 
       // ---- persist the fresh pulls so the next search is instant (saved to the database) ----
@@ -2368,6 +2468,72 @@ export function createApp() {
   });
 
   // Live URL / ASIN Fetch — STRICT Pro Guard (0 credits spent by Free users!)
+  // ==================== DEDICATED MARKETPLACE LIVE SEARCH ====================
+  // Powers the "Search live eBay" / "Search live TikTok" buttons on the eBay Live and
+  // TikTok Shop tabs. Always returns cached matches AND (when a key is present and the
+  // tier allows it) a fresh live pull, clearly labelled with its provider.
+  app.post('/api/marketplace/search', async (req, res) => {
+    try {
+      const platform = String(req.body?.platform || '').trim();
+      const query = String(req.body?.query || '').trim().slice(0, 120);
+      if (!['ebay', 'tiktok'].includes(platform)) {
+        return res.status(400).json({ error: "platform must be 'ebay' or 'tiktok'." });
+      }
+      if (!query) return res.status(400).json({ error: 'Type a keyword to search.' });
+
+      const store = readStore();
+      const authUser = getAuthUser(req);
+      const byokScraperApiKey = String(req.headers['x-user-scraperapi-key'] || '').trim();
+      const tokens = query.toLowerCase().split(/\s+/).filter(Boolean);
+      const matches = (p) => {
+        const hay = `${p.title || ''} ${p.brand || ''} ${p.category || ''} ${(p.tags || []).join(' ')} ${p.description || ''}`.toLowerCase();
+        return tokens.every((t) => hay.includes(t));
+      };
+
+      const pool = new Map();
+      for (const p of SEED_PRODUCTS || []) pool.set(p.id, p);
+      for (const p of getAllProductOverrides() || []) if (p?.id) pool.set(p.id, p);
+      const cached = [...pool.values()].filter((p) => (p.platform || 'amazon') === platform).filter(matches);
+      const cachedItems = cached.slice(0, 120).map((p) => enrichProduct(p, store.settings));
+
+      const effectiveKeys = { ...store.settings.apiKeys, ...(byokScraperApiKey ? { byokScraperApiKey } : {}) };
+      const live = platform === 'ebay'
+        ? await searchLiveEbayProducts(query, effectiveKeys, { limit: 24 })
+        : await searchLiveTikTokProducts(query, effectiveKeys, { limit: 24 });
+
+      const persisted = [];
+      const seen = new Set(cachedItems.map((p) => p.id));
+      for (const raw of live?.items || []) {
+        try {
+          const enriched = enrichProduct({ ...raw, fetchedVia: `Live ${platform} search` }, store.settings);
+          if (seen.has(enriched.id)) continue;
+          seen.add(enriched.id);
+          saveProductOverride(enriched);
+          persisted.push(enriched);
+        } catch { /* one bad row never kills the search */ }
+      }
+
+      res.json({
+        platform,
+        query,
+        provider: live?.provider || null,
+        triggeredLive: persisted.length > 0,
+        fallbackMode: live?.fallbackMode || null,
+        liveNote: live?.failoverNote || null,
+        liveCount: persisted.length,
+        cachedCount: cachedItems.length,
+        items: [...persisted, ...cachedItems].slice(0, 150),
+        note: persisted.length
+          ? `${persisted.length} live ${platform === 'ebay' ? 'eBay US' : 'TikTok Shop'} product(s) pulled and saved.`
+          : cachedItems.length
+            ? `Showing ${cachedItems.length} catalog match(es) for “${query}”.`
+            : `No ${platform === 'ebay' ? 'eBay' : 'TikTok Shop'} match for “${query}”.`,
+      });
+    } catch (err) {
+      res.status(400).json({ error: err.message || 'Marketplace search failed.' });
+    }
+  });
+
   app.post('/api/fetch-url', async (req, res) => {
     try {
       const { url } = req.body || {};
@@ -2388,7 +2554,19 @@ export function createApp() {
         ...store.settings.apiKeys,
         ...(byokScraperApiKey ? { byokScraperApiKey } : {}),
       };
-      const fetched = await fetchLiveProductFromUrl(url, effectiveKeys);
+      // eBay item links and TikTok Shop product links go to the marketplace scrapers.
+      const isMarketplaceUrl = /ebay\./i.test(String(url || '')) || /tiktok\.com/i.test(String(url || ''));
+      const fetched = isMarketplaceUrl
+        ? await fetchMarketplaceUrl(url, effectiveKeys)
+        : await fetchLiveProductFromUrl(url, effectiveKeys);
+      const platformTag =
+        fetched.platform === 'shopify'
+          ? 'Shopify Live'
+          : fetched.platform === 'ebay'
+            ? 'eBay Live'
+            : fetched.platform === 'tiktok'
+              ? 'TikTok Shop Live'
+              : 'Amazon Live';
       const product = {
         id: `live-${crypto.randomUUID().slice(0, 8)}`,
         isReferenceSample: false,
@@ -2397,7 +2575,7 @@ export function createApp() {
         shopifyPlan: store.settings.defaultShopifyPlan || 'basic',
         customsDutyRate: 0.03,
         adTacosRate: 0.1,
-        tags: [fetched.platform === 'shopify' ? 'Shopify Live' : 'Amazon Live'],
+        tags: [platformTag],
       };
       const enriched = enrichProduct(product, store.settings);
       const supplierLookup = await lookupSupplierCost({

@@ -137,7 +137,15 @@ export const DailyWinningPickCard: React.FC<Props> = ({
       {/* subtle highlight line */}
       <div className="mt-3 flex items-center gap-1.5 text-[10px] text-slate-500">
         <Sparkles className="w-3 h-3 text-amber-400/70" />
-        Hand-scored daily from {p.platform === 'shopify' ? 'live Shopify stores' : 'verified Amazon FBA data'} — refreshed every 24h
+        Hand-scored daily from{' '}
+        {p.platform === 'shopify'
+          ? 'live Shopify stores'
+          : p.platform === 'tiktok'
+            ? 'live TikTok Shop trends'
+            : p.platform === 'ebay'
+              ? 'live eBay US listings'
+              : 'verified Amazon FBA data'}{' '}
+        — refreshed every 24h
       </div>
     </div>
   );

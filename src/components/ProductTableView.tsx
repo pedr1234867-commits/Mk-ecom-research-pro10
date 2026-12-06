@@ -64,7 +64,13 @@ export const ProductTableView: React.FC<Props> = ({
               const sat = win?.saturation;
               const bsr = p.bsrDemand;
               const isAmazon = p.platform === 'amazon';
-              const feeVal = isAmazon ? f.amazon.fbaFulfillmentFee?.value : f.shopify.outboundShipping?.value;
+              const feeVal = isAmazon
+                ? f.amazon.fbaFulfillmentFee?.value
+                : p.platform === 'tiktok'
+                  ? f.tiktok?.paymentFee?.value ?? f.tiktok?.marketplaceFee?.value ?? null
+                  : p.platform === 'ebay'
+                    ? f.ebay?.marketplaceFee?.value ?? null
+                    : f.shopify.outboundShipping?.value;
               const alibabaUrl = `https://www.alibaba.com/trade/search?SearchText=${encodeURIComponent(cleanKw(p.title))}`;
 
               const scoreClass =
