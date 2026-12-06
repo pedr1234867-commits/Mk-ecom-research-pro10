@@ -44,7 +44,7 @@ export const XrayScanButton: React.FC<{
       title="Xray Market Scan — analyse every product in the current results"
     >
       <ScanLine className="w-3.5 h-3.5" />
-      <span className="hidden lg:inline">Xray Scan</span>
+      <span className="hidden 2xl:inline">Xray Scan</span>
       {!unlocked && <Lock className="w-3 h-3 opacity-80" />}
     </button>
   );

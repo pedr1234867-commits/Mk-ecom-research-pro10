@@ -1,36 +1,37 @@
 import React, { useState, useEffect, useCallback, useRef, lazy, Suspense } from 'react';
 import {
-  LayoutDashboard,
-  Zap,
-  Search,
-  Calculator,
-  GitCompare,
-  Bookmark,
-  Settings,
-  Link2,
-  PlusCircle,
-  TrendingUp,
-  Loader2,
-  Sparkles,
   AlertCircle,
-  ShoppingBag,
-  Store,
-  RefreshCw,
-  Wifi,
-  LayoutList,
-  Table2,
-  ShieldCheck,
-  SlidersHorizontal,
+  ArrowLeft,
+  Barcode,
+  Bookmark,
+  Calculator,
   Crown,
+  GitCompare,
   KeyRound,
+  LayoutDashboard,
+  LayoutList,
+  Link2,
+  Loader2,
   Lock,
   LogIn,
   LogOut,
-  User,
   Menu,
-  X,
+  PlusCircle,
+  RefreshCw,
   ScanLine,
-  ArrowLeft,
+  Search,
+  Settings,
+  ShieldCheck,
+  ShoppingBag,
+  SlidersHorizontal,
+  Sparkles,
+  Store,
+  Table2,
+  TrendingUp,
+  User,
+  Wifi,
+  X,
+  Zap,
 } from 'lucide-react';
 import { AuthUser, EnrichedProduct, MetaResponse, DailyWinningPick } from './types';
 import { ProductCard } from './components/ProductCard';
@@ -162,7 +163,7 @@ const StartupSkeleton: React.FC = () => (
  */
 const BOOT_CACHE = readCachedCatalog();
 /** First paint only needs this many products — the rest stream in silently. */
-const FIRST_PAGE_SIZE = 20;
+const FIRST_PAGE_SIZE = 12;
 const BOOT_META = readCachedMeta<MetaResponse>();
 
 export default function App() {
@@ -290,6 +291,9 @@ export default function App() {
   const loadMoreRef = useRef<HTMLDivElement | null>(null);
 
   const [urlInput, setUrlInput] = useState('');
+  /** Which of the two header search boxes a phone is showing (desktop shows both at once). */
+  const [searchMode, setSearchMode] = useState<'keyword' | 'asin'>('keyword');
+  const [asinInput, setAsinInput] = useState('');
   const [fetchingUrl, setFetchingUrl] = useState(false);
   const [refreshingLive, setRefreshingLive] = useState(false);
   const [liveAmazonQuery, setLiveAmazonQuery] = useState('kitchen gadgets');
@@ -2030,17 +2034,94 @@ export default function App() {
               </span>
             </div>
 
-            {/* ===== THE ONE MASTER SEARCH BAR =====
-                Keyword · ASIN · Amazon link · Shopify store — all routed from here. */}
+            {/* ===== TWO CLEAN SEARCH MODES =====
+                Desktop: keyword bar + compact ASIN box side by side.
+                Phones: one bar with a [Keyword | ASIN] pill switch inside it, so both are 1 tap away. */}
+
+            {/* ---- phones: single bar + segmented mode pill ---- */}
+            <form
+              role="search"
+              onSubmit={(e) => {
+                e.preventDefault();
+                if (searchMode === 'keyword') handleMasterSearch(searchQuery);
+                else if (asinInput.trim()) handleMasterSearch(asinInput.trim());
+              }}
+              className="sm:hidden order-last w-full"
+            >
+              <div className="flex items-center gap-1.5 rounded-full bg-[#131A22] border border-[#1E293B] pl-1 pr-1 py-1 focus-within:border-emerald-500/60">
+                <div className="flex items-center rounded-full bg-[#0B0F14] border border-[#1E293B] p-0.5 shrink-0" role="tablist" aria-label="Search mode">
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={searchMode === 'keyword'}
+                    onClick={() => setSearchMode('keyword')}
+                    className={`px-1.5 py-1 rounded-full text-[10px] font-extrabold transition-colors ${
+                      searchMode === 'keyword' ? 'bg-emerald-500 text-slate-950' : 'text-slate-400'
+                    }`}
+                  >
+                    Keyword
+                  </button>
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={searchMode === 'asin'}
+                    onClick={() => setSearchMode('asin')}
+                    className={`px-1.5 py-1 rounded-full text-[10px] font-extrabold transition-colors ${
+                      searchMode === 'asin' ? 'bg-emerald-500 text-slate-950' : 'text-slate-400'
+                    }`}
+                  >
+                    ASIN
+                  </button>
+                </div>
+                {searchMode === 'keyword' ? (
+                  <input
+                    type="text"
+                    inputMode="search"
+                    value={searchQuery}
+                    onChange={(e) => {
+                      setSearchQuery(e.target.value);
+                      setVisibleCount(24);
+                    }}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Escape') {
+                        setLiveSearch(null);
+                        setSearchQuery('');
+                      }
+                    }}
+                    placeholder={searchMode === 'keyword' ? 'Search keyword…' : ''}
+                    aria-label="Search products by keyword"
+                    className="flex-1 min-w-0 bg-transparent px-1 text-[16px] leading-tight text-white placeholder-slate-500 focus:outline-none"
+                  />
+                ) : (
+                  <input
+                    type="text"
+                    inputMode="text"
+                    autoCapitalize="characters"
+                    value={asinInput}
+                    onChange={(e) => setAsinInput(e.target.value.toUpperCase())}
+                    placeholder="Paste ASIN…"
+                    aria-label="Look up an Amazon ASIN"
+                    className="flex-1 min-w-0 bg-transparent px-1 text-[16px] leading-tight text-white placeholder-slate-500 focus:outline-none"
+                  />
+                )}
+                <button
+                  type="submit"
+                  aria-label={searchMode === 'keyword' ? 'Search live Amazon and Shopify' : 'Fetch this Amazon ASIN'}
+                  className="inline-flex items-center justify-center w-9 h-9 rounded-full bg-emerald-500 hover:bg-emerald-400 text-slate-950 transition-colors shrink-0"
+                >
+                  {searchBusy || fetchingUrl ? <Loader2 className="w-4 h-4 animate-spin" /> : <Search className="w-4 h-4" strokeWidth={2.6} />}
+                </button>
+              </div>
+            </form>
+
+            {/* ---- desktop: keyword bar + dedicated ASIN lookup ---- */}
             <form
               role="search"
               onSubmit={(e) => {
                 e.preventDefault();
                 handleMasterSearch(searchQuery);
               }}
-              // Phones: the bar takes its own full-width line under the icons so the emerald
-              // button never squeezes the text field. Desktop keeps it inline and flexible.
-              className="relative order-last w-full min-w-0 sm:order-none sm:w-auto sm:flex-1"
+              className="hidden sm:block relative flex-1 min-w-[180px]"
             >
               <Search className="w-4 h-4 text-slate-500 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
               <input
@@ -2061,19 +2142,53 @@ export default function App() {
                     setSearchQuery('');
                   }
                 }}
-                placeholder="Search ANY keyword or paste Amazon ASIN — press Enter for live results..."
-                aria-label="Search any keyword or paste an Amazon ASIN"
-                // 16px on touch/phone widths: iOS Safari zooms the whole page when a focused
-                // input is under 16px, which reads as a sudden scroll/shift.
+                placeholder="Search ANY keyword"
+                aria-label="Search products by keyword (e.g. watch, skincare)"
                 className="w-full rounded-full bg-[#131A22] border border-[#1E293B] pl-10 pr-12 py-2.5 text-[16px] lg:text-[13px] leading-tight text-white placeholder-slate-500 focus:outline-none focus:border-emerald-500/60 transition-colors"
               />
               <button
                 type="submit"
                 aria-label="Search live Amazon and Shopify"
-                title="Search live Amazon & Shopify"
+                title="Search live Amazon & Shopify by keyword"
                 className="absolute right-1.5 top-1/2 -translate-y-1/2 inline-flex items-center justify-center w-8 h-8 rounded-full bg-emerald-500 hover:bg-emerald-400 text-slate-950 transition-colors"
               >
                 {searchBusy ? <Loader2 className="w-4 h-4 animate-spin" /> : <Search className="w-4 h-4" strokeWidth={2.6} />}
+              </button>
+            </form>
+
+            {/* ---- desktop: dedicated Amazon ASIN lookup → /dp/{asin} analysis ---- */}
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                if (asinInput.trim()) handleMasterSearch(asinInput.trim());
+              }}
+              className="hidden sm:block relative w-[136px] lg:w-[192px] 2xl:w-[224px] shrink-0"
+            >
+              <Barcode className="w-3.5 h-3.5 text-slate-500 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+              <input
+                type="text"
+                autoCapitalize="characters"
+                value={asinInput}
+                onChange={(e) => setAsinInput(e.target.value.toUpperCase())}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') {
+                    e.preventDefault();
+                    if (asinInput.trim()) handleMasterSearch(asinInput.trim());
+                  }
+                }}
+                placeholder="Paste ASIN"
+                aria-label="Amazon ASIN lookup"
+                title="Paste an Amazon ASIN (e.g. B0GVQ6NYR3) to fetch its live /dp page and profit analysis"
+                className="w-full rounded-full bg-[#131A22] border border-[#1E293B] pl-8 pr-[86px] py-2.5 text-[16px] lg:text-[12px] leading-tight text-white placeholder-slate-500 focus:outline-none focus:border-sky-500/60 transition-colors uppercase"
+              />
+              <button
+                type="submit"
+                disabled={fetchingUrl || !asinInput.trim()}
+                aria-label="Fetch this Amazon ASIN"
+                className="absolute right-1 top-1/2 -translate-y-1/2 inline-flex items-center gap-1 px-2 py-1.5 rounded-full bg-sky-500 hover:bg-sky-400 disabled:opacity-40 text-slate-950 text-[10.5px] font-extrabold transition-colors"
+              >
+                {fetchingUrl ? <Loader2 className="w-3 h-3 animate-spin" /> : <Barcode className="w-3 h-3" />}
+                <span className="hidden lg:inline">Fetch</span>
               </button>
             </form>
 
@@ -2085,7 +2200,7 @@ export default function App() {
               className="hidden sm:inline-flex items-center gap-1.5 px-3 py-2 rounded-full bg-fuchsia-500/12 hover:bg-fuchsia-500/20 border border-fuchsia-500/35 text-[11.5px] font-extrabold text-fuchsia-200 transition-colors shrink-0"
             >
               <Sparkles className="w-3.5 h-3.5" />
-              <span className="hidden lg:inline">AI Hunter</span>
+              <span className="hidden 2xl:inline">AI Hunter</span>
             </button>
 
             {/* Xray Market Scan — desktop pill (phones reach it from the ☰ drawer + full-width bar) */}
@@ -2093,7 +2208,7 @@ export default function App() {
 
             {/* Sort by (desktop) */}
             <div className="hidden md:flex items-center gap-1.5 shrink-0 rounded-full bg-[#131A22] border border-[#1E293B] pl-3 pr-1 py-1">
-              <span className="text-[11px] font-semibold text-slate-500 whitespace-nowrap">Sort by:</span>
+              <span className="hidden xl:inline text-[11px] font-semibold text-slate-500 whitespace-nowrap">Sort by:</span>
               <select
                 value={sortBy}
                 onChange={(e) => {

@@ -218,17 +218,18 @@ export const DashboardView: React.FC<Props> = ({
       </section>
 
       {/* ==================== KPI CARDS ==================== */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-3.5">
+      {/* 2x2 on phones — same compact card language as the laptop layout */}
+      <div className="grid grid-cols-2 xl:grid-cols-4 gap-2.5 sm:gap-3.5">
         {kpis.map(({ label, value, hint, Icon }) => (
-          <div key={label} className="rounded-2xl border border-[#1E293B] bg-[#131A22] p-4">
-            <div className="flex items-start gap-3">
-              <div className="w-11 h-11 rounded-xl bg-emerald-500/10 border border-emerald-500/25 flex items-center justify-center shrink-0">
-                <Icon className="w-5 h-5 text-emerald-400" />
+          <div key={label} className="rounded-2xl border border-[#1E293B] bg-[#131A22] p-2.5 sm:p-4 min-w-0">
+            <div className="flex items-start gap-2 sm:gap-3">
+              <div className="w-8 h-8 sm:w-11 sm:h-11 rounded-lg sm:rounded-xl bg-emerald-500/10 border border-emerald-500/25 flex items-center justify-center shrink-0">
+                <Icon className="w-4 h-4 sm:w-5 sm:h-5 text-emerald-400" />
               </div>
               <div className="min-w-0">
-                <div className="text-[11px] font-semibold text-slate-400 leading-tight">{label}</div>
-                <div className="mt-1 text-xl sm:text-[22px] font-extrabold text-white leading-none tabular-nums">{value}</div>
-                <div className="mt-1 text-[10px] text-slate-500 truncate">{hint}</div>
+                <div className="text-[10px] sm:text-[11px] font-semibold text-slate-400 leading-tight">{label}</div>
+                <div className="mt-0.5 sm:mt-1 text-[17px] sm:text-[22px] font-extrabold text-white leading-none tabular-nums truncate">{value}</div>
+                <div className="mt-0.5 sm:mt-1 text-[9px] sm:text-[10px] text-slate-500 truncate">{hint}</div>
               </div>
             </div>
           </div>

@@ -63,7 +63,7 @@ test('OFFLINE: the app refuses to run on stale data and offers a Retry', () => {
 
 test('BOOT: instant shell + 20-product first page, rest in the background', () => {
   const app = read('src/App.tsx');
-  assert.ok(/const FIRST_PAGE_SIZE = 20;/.test(app), 'first page is 20 products');
+  assert.ok(/const FIRST_PAGE_SIZE = 12;/.test(app), 'first page is 12 products');
   assert.ok(/fetchCatalog\(FIRST_PAGE_SIZE, false\)/.test(app), 'the first request is small and skips the live scrape');
   assert.ok(/&limit=\$\{limit\}/.test(app), 'the limit travels to the API');
   assert.ok(/scheduleFullCatalog\(\)/.test(app), 'the remaining catalogue loads after the first paint');
@@ -87,4 +87,17 @@ test('DEPLOY: a new build is detected and the tab swaps itself in (<1s, no hard 
   assert.ok(/setInterval\(\(\) => void checkForNewDeploy\(\), 20_000\)/.test(main), 'checked every 20s on an open tab');
   assert.ok(/window\.addEventListener\('focus', \(\) => void checkForNewDeploy\(\)\)/.test(main), 'and immediately when the tab regains focus');
   assert.ok(/cache: 'no-store'/.test(main), 'the deploy check itself is never cached');
+});
+
+test('DASHBOARD: the four KPI cards are a 2x2 grid on phones, 4-up on laptops', () => {
+  const dash = read('src/components/DashboardView.tsx');
+  assert.ok(
+    /className="grid grid-cols-2 xl:grid-cols-4 gap-2\.5 sm:gap-3\.5"/.test(dash),
+    'two columns on phones (no more tall 1-column stack), four on desktop'
+  );
+  assert.ok(/p-2\.5 sm:p-4/.test(dash), 'compact padding on phones');
+  assert.ok(/text-\[17px\] sm:text-\[22px\]/.test(dash), 'crisp numbers sized per breakpoint');
+  for (const label of ['Total Products Analyzed', 'Avg Profit Margin', 'Potential Monthly Revenue', 'Active Categories']) {
+    assert.ok(dash.includes(`'${label}'`), `${label} card kept`);
+  }
 });

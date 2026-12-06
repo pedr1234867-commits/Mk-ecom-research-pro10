@@ -106,7 +106,7 @@ test('FAST START: catalogue renders from a localStorage SWR cache and heavy tabs
   assert.ok(/writeCachedCatalog\(\{/.test(app), 'every successful refresh updates the cache');
   assert.ok(/bootSlow && \(loading \|\| !meta\) && allCatalog\.length === 0/.test(app),
     'the shell paints instantly; a skeleton only appears after the 350ms grace window');
-  assert.ok(/const FIRST_PAGE_SIZE = 20;/.test(app), 'the first request pulls only the top 20 products');
+  assert.ok(/const FIRST_PAGE_SIZE = 12;/.test(app), 'the first request pulls only the top 12 products');
   // lazy chunks
   for (const view of ['BlackBoxFinderView', 'TrendingStoresView', 'AnalyzerView', 'CompareView', 'SavedView', 'SettingsView']) {
     assert.ok(new RegExp(`lazy\\(\\(\\) =>\\s*import\\('\\./components/${view}'`).test(app), `${view} is code-split`);

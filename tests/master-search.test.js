@@ -4,21 +4,30 @@ import fs from 'node:fs';
 
 const read = (p) => fs.readFileSync(new URL(`../${p}`, import.meta.url), 'utf8');
 
-test('LAYOUT: exactly one master search bar — the duplicate keyword/ASIN card is gone', () => {
+test('LAYOUT: two clean search modes — keyword bar + dedicated ASIN lookup', () => {
   const app = read('src/App.tsx');
 
-  // one input, inside the header form, with the emerald submit button inside it
-  assert.equal((app.match(/placeholder="Search ANY keyword or paste Amazon ASIN/g) || []).length, 1, 'exactly one master search input');
-  assert.ok(/placeholder="Search ANY keyword or paste Amazon ASIN — press Enter for live results\.\.\."/.test(app), 'keyword + ASIN in one placeholder');
-  assert.ok(/aria-label="Search live Amazon and Shopify"/.test(app), 'the emerald button inside the bar submits it');
-  assert.ok(/bg-emerald-500 hover:bg-emerald-400 text-slate-950/.test(app.split('aria-label="Search live Amazon and Shopify"')[1].slice(0, 400)), 'the submit button is emerald');
+  // keyword bar (primary, emerald search button)
+  assert.ok(/aria-label="Search products by keyword \(e\.g\. watch, skincare\)"/.test(app), 'desktop keyword bar is labelled');
+  assert.ok(/aria-label="Search live Amazon and Shopify"/.test(app), 'the emerald Search button still submits the keyword bar');
+  assert.ok(/bg-emerald-500 hover:bg-emerald-400 text-slate-950/.test(app.split('aria-label="Search live Amazon and Shopify"')[1].slice(0, 400)), 'the keyword button is emerald');
 
-  // the bulky body card (its old placeholder + heading) must be gone
+  // companion ASIN box with its own Fetch button
+  assert.ok(/aria-label="Amazon ASIN lookup"/.test(app), 'dedicated ASIN input');
+  assert.ok(/placeholder="Paste ASIN"/.test(app), 'compact Paste ASIN placeholder');
+  assert.ok(/aria-label="Fetch this Amazon ASIN"/.test(app), 'Fetch ASIN button');
+  assert.ok(/B0GVQ6NYR3/.test(app.split('AMAZON_ASIN_HINT')[0] || app), 'the ASIN example is shown to users');
+
+  // phones: [ Keyword | ASIN ] pill switch inside the bar
+  assert.ok(/const \[searchMode, setSearchMode\] = useState<'keyword' \| 'asin'>\('keyword'\)/.test(app), 'the pill switch has state');
+  assert.ok(/role="tab"\s+aria-selected=\{searchMode === 'keyword'\}/.test(app), 'Keyword pill');
+  assert.ok(/aria-selected=\{searchMode === 'asin'\}/.test(app), 'ASIN pill');
+  assert.ok(/aria-label="Look up an Amazon ASIN"/.test(app), 'the same bar swaps into ASIN mode on phones');
+
+  // the bulky duplicate card is still gone, the quick-pull pills survive
   assert.ok(!/Search LIVE Amazon US by keyword/.test(app), 'the duplicate orange search box is deleted');
   assert.ok(!/Paste ANY Shopify store URL/.test(app), 'the duplicate Shopify input is deleted');
   assert.ok(!/Winning <span className="text-emerald-400">Product Research<\/span>/.test(app), 'the bulky title card is removed from the body');
-
-  // the quick-pull pills survived, in one slim strip driven by the same master search
   for (const kw of ['kitchen gadgets', 'beauty skincare', 'pet toys', 'fitness gear', 'phone accessories']) {
     assert.ok(app.includes(`'${kw}'`), `quick-pull pill ${kw} kept`);
   }
@@ -38,7 +47,7 @@ test('LAYOUT: Ask AI Hunter is on demand — header toggle, sidebar, mobile draw
   const app = read('src/App.tsx');
   assert.ok(/const \[hunterOpen, setHunterOpen\] = useState\(false\)/.test(app), 'dialog state');
   assert.ok(/onClick=\{\(\) => setHunterOpen\(true\)\}/.test(app), 'opens from the header / sidebar / drawer buttons');
-  assert.ok(/<span className="hidden lg:inline">AI Hunter<\/span>/.test(app), 'sleek header toggle next to Xray Scan');
+  assert.ok(/<span className="hidden 2xl:inline">AI Hunter<\/span>/.test(app), 'sleek header toggle next to Xray Scan (icon-only until 1536px so the header stays on one line)');
   assert.ok(/<AskAIHunter[\s\S]{0,400}variant="panel"/.test(app), 'rendered inside the dialog');
   const inlineBar = /variant="bar"\s*\/>\s*<\/Suspense>/.test(app);
   assert.equal(inlineBar, false, 'the always-on inline AI Hunter panel is gone');
