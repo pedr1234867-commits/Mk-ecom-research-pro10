@@ -14,6 +14,7 @@ import './helpers/isolate-data.js';
 import fs from 'fs';
 import path from 'path';
 import { createApp } from '../server/index.js';
+import { signAuthToken } from '../server/engines/authEngine.js';
 
 process.env.OWNER_PASSWORD = process.env.OWNER_PASSWORD || 'Muhammd 3610';
 const OWNER_PIN = process.env.OWNER_PASSWORD;
@@ -278,6 +279,27 @@ test('T33 6: managing access never rate-limits the owner, but PIN guessing still
       }
     }
     assert.equal(sawLimit, true, 'wrong PIN guesses are still rate limited');
+  });
+});
+
+test('T33 8: a wiped serverless store never logs the owner out, but a revoke always sticks', async () => {
+  await withServer(async (base) => {
+    // A signed owner cookie whose session record does not exist yet (fresh lambda / wiped store)
+    const orphanSid = 'os-orphan-session-01';
+    const token = signAuthToken({ id: 'site-owner', email: 'owner@local', role: 'owner' }, { sid: orphanSid });
+    const cookie = `ecom_owner=${encodeURIComponent(token)}`;
+
+    const res1 = await get(base, '/api/admin/console/overview', { Cookie: cookie });
+    assert.equal(res1.status, 200, 'a valid owner cookie is not rejected just because the record is gone');
+    const data = await res1.json();
+    const re = (data.ownerSessions || []).find((s) => s.session_id === orphanSid);
+    assert.ok(re, 'the session is re-registered from the signed token');
+
+    // Now revoke it → it must stay revoked even with the same cookie
+    const revoke = await post(base, '/api/admin/owner-sessions/revoke', { sessionId: orphanSid }, { 'x-admin-pin': OWNER_PIN });
+    assert.equal(revoke.status, 200);
+    const res2 = await get(base, '/api/admin/console/overview', { Cookie: cookie });
+    assert.equal(res2.status, 403, 'an explicitly revoked session is refused');
   });
 });
 

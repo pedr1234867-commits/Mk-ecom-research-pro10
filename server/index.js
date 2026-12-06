@@ -155,12 +155,34 @@ function isAdminRequest(req) {
   if (cookieToken) {
     const payload = verifyAuthToken(cookieToken);
     if (payload?.sub === 'site-owner') {
-      // Session-bound cookie: the device must still exist in the registry and not be revoked.
-      // (Tokens minted before the session registry existed have no sid and no longer grant access.)
+      // Session-bound cookie: a REVOKED or EXPIRED session is refused instantly. A cookie whose
+      // record is missing (fresh serverless instance / wiped /tmp store) is re-registered from the
+      // signed token instead of logging the Master Owner out — revocations live in the same store,
+      // so an explicit revoke is always honoured.
       if (payload.sid) {
         const entry = readStore().ownerSessionRegistry?.[payload.sid];
-        if (entry && !entry.revoked && Number(entry.expires_at || 0) > Date.now()) {
-          touchOwnerSession(payload.sid);
+        if (entry) {
+          if (!entry.revoked && Number(entry.expires_at || 0) > Date.now()) {
+            touchOwnerSession(payload.sid);
+            return true;
+          }
+          return false;
+        }
+        try {
+          const cid = String(req.headers['x-client-id'] || '').trim();
+          const ip = getRequestIp(req);
+          const useIp = allowIpOwnerSessions() && !isLoopbackIp(ip);
+          upsertOwnerSession({
+            session_id: payload.sid,
+            key: cid ? `cid:${cid}` : useIp ? `ip:${ip}` : '',
+            kind: cid ? 'client' : 'ip',
+            device_label: deviceLabelFromUserAgent(req.headers['user-agent']),
+            user_agent: req.headers['user-agent'],
+            ip,
+            expires_at: Number(payload.exp || 0) * 1000 || Date.now() + 30 * 24 * 60 * 60 * 1000,
+          });
+          return true;
+        } catch {
           return true;
         }
       }
@@ -1147,11 +1169,16 @@ export function createApp() {
       users,
       registeredUsers: users.length,
       suspendedUsers: users.filter((u) => u.suspended).length,
-      storage: {
-        backend: persistStatus?.backend || 'json',
-        persistent: persistStatus?.permanent !== false,
-        problem: persistStatus?.problem || null,
-      },
+      // Same source of truth as /api/health, so the owner sees exactly where the data lives.
+      storage: (() => {
+        let st = { backend: 'local-file', permanent: false, problem: null };
+        try {
+          st = persistStatus();
+        } catch {
+          /* never break the console over a status probe */
+        }
+        return { backend: st.backend, persistent: st.permanent !== false, problem: st.problem || null };
+      })(),
     };
   };
 

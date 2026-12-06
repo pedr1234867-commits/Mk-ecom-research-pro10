@@ -241,7 +241,9 @@ export const OwnerAccessConsole: React.FC<{ onNotify?: (msg: string) => void; re
         </div>
         <div className="rounded-xl bg-slate-950/60 border border-slate-800 px-3 py-2">
           <div className="text-[9.5px] font-bold uppercase tracking-wide text-slate-400">Storage</div>
-          <div className="text-[12px] font-extrabold text-white leading-tight uppercase">{data?.storage?.backend || 'json'}</div>
+          <div className="text-[12px] font-extrabold text-white leading-tight uppercase">
+            {data?.storage?.backend === 'local-file' ? 'JSON file' : data?.storage?.backend || 'JSON file'}
+          </div>
           <div className="text-[9.5px] text-slate-500 truncate" title={data?.storage?.problem || ''}>
             {data?.storage?.persistent === false ? 'non-permanent host — set SUPABASE_URL' : 'persistent'}
           </div>
