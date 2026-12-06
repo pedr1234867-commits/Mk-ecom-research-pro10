@@ -2591,8 +2591,19 @@ export default function App() {
                       );
                     })}
                     {searchMarketplace !== 'all' && (
-                      <span className="shrink-0 text-[10px] font-semibold text-slate-500">
-                        · live pulls limited to {searchMarketplace === 'tiktok' ? 'TikTok Shop' : searchMarketplace === 'ebay' ? 'eBay US' : searchMarketplace === 'shopify' ? 'Shopify stores' : 'Amazon US'}
+                      <span
+                        className="shrink-0 text-[10px] font-semibold text-slate-500"
+                        title={`Live source: ${meta?.marketplaceLive?.[searchMarketplace] || 'ScraperAPI'}`}
+                      >
+                        · live pulls limited to{' '}
+                        {searchMarketplace === 'tiktok'
+                          ? 'TikTok Shop'
+                          : searchMarketplace === 'ebay'
+                            ? 'eBay US'
+                            : searchMarketplace === 'shopify'
+                              ? 'Shopify stores'
+                              : 'Amazon US'}
+                        {meta?.marketplaceLive?.[searchMarketplace] ? ` (${meta.marketplaceLive[searchMarketplace]})` : ''}
                       </span>
                     )}
                   </div>

@@ -21,6 +21,7 @@ import {
   searchLiveEbayProducts,
   searchLiveTikTokProducts,
   fetchMarketplaceUrl,
+  hasEbayBrowseCredentials,
   parseEbaySearchHtml,
   parseTikTokShopHtml,
 } from './engines/marketplaceScraperEngine.js';
@@ -1062,6 +1063,16 @@ export function createApp() {
         perKgUsd: s.perKgUsd,
         transitDays: s.transitDays,
       })),
+      // Which live source each marketplace actually has right now — the UI states it honestly.
+      marketplaceLive: {
+        ebay: hasEbayBrowseCredentials({
+          ebayClientId: store.settings?.apiKeys?.ebayClientId,
+          ebayClientSecret: store.settings?.apiKeys?.ebayClientSecret,
+        })
+          ? 'eBay Browse API (official)'
+          : 'ScraperAPI HTML',
+        tiktok: 'ScraperAPI (rendered TikTok Shop page)',
+      },
       marketplaces: [
         {
           key: 'amazon',

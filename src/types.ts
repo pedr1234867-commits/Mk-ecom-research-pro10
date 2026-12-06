@@ -320,6 +320,10 @@ export interface MetaResponse {
   shopifyPlans: Array<{ key: string; label: string; ratePct: number; fixed: number }>;
   shippingModes: Array<{ key: string; label: string; perKgUsd: number; transitDays: string }>;
   liveStores?: Array<{ domain: string; label: string; category: string }>;
+  /** The four first-class marketplaces with their headline fee labels. */
+  marketplaces?: Array<{ key: MarketplacePlatform; label: string; referralRateDisplay: string; feeSummary: string }>;
+  /** Which live data source each marketplace actually has configured right now. */
+  marketplaceLive?: Record<string, string>;
   fx: {
     status: ProvenanceStatus;
     source: string;

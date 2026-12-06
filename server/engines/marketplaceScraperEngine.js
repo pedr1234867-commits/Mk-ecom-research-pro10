@@ -105,6 +105,137 @@ async function fetchViaScraperApi(targetUrl, key, { render = false, premium = fa
   }
 }
 
+
+/* ------------------------------------------------------- eBay official Browse API */
+
+/**
+ * eBay's own Browse API (free for developers, 5k calls/day) is the most reliable live source:
+ * one OAuth client-credentials token, then a clean JSON payload with real prices, images,
+ * seller feedback and item URLs. It activates automatically once EBAY_CLIENT_ID +
+ * EBAY_CLIENT_SECRET (or the Settings equivalents) are configured, and the HTML scrape stays
+ * as the key-only fallback.
+ */
+function ebayCredentials(apiKeys = {}) {
+  const clientId = String(
+    apiKeys.ebayClientId || process.env.EBAY_CLIENT_ID || process.env.EBAY_APP_ID || '',
+  ).trim();
+  const clientSecret = String(
+    apiKeys.ebayClientSecret || process.env.EBAY_CLIENT_SECRET || process.env.EBAY_CERT_ID || '',
+  ).trim();
+  return clientId && clientSecret ? { clientId, clientSecret } : null;
+}
+
+export function hasEbayBrowseCredentials(apiKeys = {}) {
+  return Boolean(ebayCredentials(apiKeys));
+}
+
+let ebayTokenCache = { token: null, expiresAt: 0, keyFingerprint: '' };
+
+async function getEbayToken({ clientId, clientSecret }) {
+  const fingerprint = `${clientId.slice(0, 6)}:${clientSecret.slice(0, 4)}`;
+  if (ebayTokenCache.token && ebayTokenCache.keyFingerprint === fingerprint && Date.now() < ebayTokenCache.expiresAt - 60000) {
+    return ebayTokenCache.token;
+  }
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 12000);
+  try {
+    const res = await fetch('https://api.ebay.com/identity/v1/oauth2/token', {
+      method: 'POST',
+      signal: controller.signal,
+      headers: {
+        'Content-Type': 'application/x-www-form-urlencoded',
+        Authorization: `Basic ${Buffer.from(`${clientId}:${clientSecret}`).toString('base64')}`,
+      },
+      body: 'grant_type=client_credentials&scope=https%3A%2F%2Fapi.ebay.com%2Foauth%2Fapi_scope',
+    });
+    const json = await res.json().catch(() => ({}));
+    if (!res.ok || !json.access_token) {
+      throw new Error(json.error_description || `eBay OAuth HTTP ${res.status}`);
+    }
+    ebayTokenCache = {
+      token: json.access_token,
+      expiresAt: Date.now() + Number(json.expires_in || 7200) * 1000,
+      keyFingerprint: fingerprint,
+    };
+    return json.access_token;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+async function searchEbayViaBrowseApi(query, apiKeys, limit) {
+  const creds = ebayCredentials(apiKeys);
+  if (!creds) return null;
+  const token = await getEbayToken(creds);
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 15000);
+  try {
+    const url =
+      'https://api.ebay.com/buy/browse/v1/item_summary/search?' +
+      new URLSearchParams({
+        q: query,
+        limit: String(Math.min(48, limit)),
+        filter: 'buyingOptions:{FIXED_PRICE}',
+        sort: 'newlyListed',
+      }).toString();
+    const res = await fetch(url, {
+      signal: controller.signal,
+      headers: {
+        Authorization: `Bearer ${token}`,
+        'X-EBAY-C-MARKETPLACE-ID': 'EBAY_US',
+        'Content-Type': 'application/json',
+      },
+    });
+    const json = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(json?.errors?.[0]?.message || `eBay Browse HTTP ${res.status}`);
+    const summaries = Array.isArray(json.itemSummaries) ? json.itemSummaries : [];
+    const items = summaries
+      .map((it) => {
+        const price = Number(it?.price?.value);
+        const title = String(it?.title || '').trim();
+        if (!title || !Number.isFinite(price) || price <= 0) return null;
+        const seller = it.seller || {};
+        const shippingCost = Number(it?.shippingOptions?.[0]?.shippingCost?.value);
+        return {
+          id: `live-ebay-${it.itemId}`,
+          isReferenceSample: false,
+          isLiveStoreFeed: true,
+          fetchedVia: `Live eBay Browse API (${query})`,
+          platform: 'ebay',
+          sku: String(it.itemId || ''),
+          title,
+          brand: String(seller.username || ''),
+          category: inferCategoryFromText(title),
+          description: [it.condition, seller.feedbackPercentage ? `${seller.feedbackPercentage}% seller feedback` : null]
+            .filter(Boolean)
+            .join(' · '),
+          url: it.itemWebUrl || '',
+          imageUrl: it?.image?.imageUrl || '',
+          sellerName: seller.username || null,
+          rating: seller.feedbackPercentage ? Number(seller.feedbackPercentage) / 20 : null,
+          ratingsTotal: Number(seller.feedbackScore) || null,
+          soldCount: null,
+          sellingPrice: {
+            value: round2(price),
+            status: 'verified',
+            source: 'eBay Browse API (official, live)',
+          },
+          supplierCost: {
+            value: null,
+            status: 'missing',
+            source: 'Type your real supplier quote to verify margin',
+          },
+          weightLb: { value: null, status: 'missing', source: 'eBay listing did not publish an item weight' },
+          tags: ['eBay Live', Number.isFinite(shippingCost) && shippingCost > 0 ? `+$${round2(shippingCost)} shipping` : 'Free shipping'],
+        };
+      })
+      .filter(Boolean);
+    return { provider: 'eBay Browse API (official)', items };
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 /* -------------------------------------------------------------- eBay parsing */
 
 /**
@@ -212,13 +343,30 @@ export async function searchLiveEbayProducts(rawQuery, apiKeys = {}, options = {
     },
   ];
 
+  // 1) Official eBay Browse API — free, fast and JSON-clean. Used whenever credentials exist.
+  try {
+    const browse = await searchEbayViaBrowseApi(query, apiKeys, limit);
+    if (browse && browse.items.length > 0) {
+      return {
+        provider: browse.provider,
+        items: browse.items,
+        rawCount: browse.items.length,
+        fallbackMode: null,
+        failoverNote: null,
+      };
+    }
+  } catch (err) {
+    console.log(`[ebay-browse] ${String(err.message || err).slice(0, 120)}`);
+  }
+
   const keys = getOrderedScraperKeys(apiKeys);
   if (keys.length === 0) {
     return {
       provider: null,
       items: [],
       fallbackMode: 'no_key',
-      failoverNote: 'No ScraperAPI key configured — add SCRAPERAPI_KEY_1 in Vercel env vars to pull live eBay listings.',
+      failoverNote:
+        'No live eBay source configured — add EBAY_CLIENT_ID + EBAY_CLIENT_SECRET (free at developer.ebay.com) or SCRAPERAPI_KEY_1 in Vercel env vars to pull live eBay US listings.',
     };
   }
 

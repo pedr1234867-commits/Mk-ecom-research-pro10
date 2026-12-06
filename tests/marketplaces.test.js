@@ -10,6 +10,7 @@ import {
   parseTikTokShopHtml,
   searchLiveEbayProducts,
   searchLiveTikTokProducts,
+  hasEbayBrowseCredentials,
 } from '../server/engines/marketplaceScraperEngine.js';
 import { createApp } from '../server/index.js';
 
@@ -152,7 +153,7 @@ test('T32 LIVE SCRAPE: no ScraperAPI key returns an explicit, honest explanation
   const ebay = await searchLiveEbayProducts('led lamp', {});
   assert.equal(ebay.items.length, 0);
   assert.equal(ebay.fallbackMode, 'no_key');
-  assert.match(ebay.failoverNote, /ScraperAPI key/i);
+  assert.match(ebay.failoverNote, /EBAY_CLIENT_ID|ScraperAPI/i, 'the eBay note names a real fix');
 
   const tiktok = await searchLiveTikTokProducts('slime kit', {});
   assert.equal(tiktok.items.length, 0);
@@ -365,4 +366,17 @@ test('T32 API: a marketplace-scoped /api/search/live runs end-to-end (no 500s, h
     const allBody = await all.json();
     assert.ok(Array.isArray(allBody.items));
   });
+});
+
+test('T32 EBAY API: the official Browse API is used whenever credentials are configured', () => {
+  const engine = read('server/engines/marketplaceScraperEngine.js');
+  assert.match(engine, /api\.ebay\.com\/identity\/v1\/oauth2\/token/, 'OAuth client-credentials token');
+  assert.match(engine, /api\.ebay\.com\/buy\/browse\/v1\/item_summary\/search/, 'Browse API search endpoint');
+  assert.match(engine, /X-EBAY-C-MARKETPLACE-ID': 'EBAY_US'/, 'US marketplace header');
+  assert.match(engine, /process\.env\.EBAY_CLIENT_ID/, 'env credentials are supported');
+  // credentials are optional: without them the key-less path still explains itself
+  assert.equal(hasEbayBrowseCredentials({}), false);
+  assert.equal(hasEbayBrowseCredentials({ ebayClientId: 'a', ebayClientSecret: 'b' }), true);
+  const server = read('server/index.js');
+  assert.match(server, /marketplaceLive:/, 'the API tells the UI which live source is active');
 });
