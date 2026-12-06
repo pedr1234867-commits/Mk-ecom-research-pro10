@@ -92,10 +92,10 @@ test('DEPLOY: a new build is detected and the tab swaps itself in (<1s, no hard 
 test('DASHBOARD: the four KPI cards are a 2x2 grid on phones, 4-up on laptops', () => {
   const dash = read('src/components/DashboardView.tsx');
   assert.ok(
-    /className="grid grid-cols-2 xl:grid-cols-4 gap-2\.5 sm:gap-3\.5"/.test(dash),
+    /className="grid grid-cols-2 xl:grid-cols-4/.test(dash) && /data-kpi-card="true"/.test(dash),
     'two columns on phones (no more tall 1-column stack), four on desktop'
   );
-  assert.ok(/p-2\.5 sm:p-4/.test(dash), 'compact padding on phones');
+  assert.ok(/p-2 sm:p-3\.5/.test(dash), 'compact padding on phones');
   assert.ok(/text-\[17px\] sm:text-\[22px\]/.test(dash), 'crisp numbers sized per breakpoint');
   for (const label of ['Total Products Analyzed', 'Avg Profit Margin', 'Potential Monthly Revenue', 'Active Categories']) {
     assert.ok(dash.includes(`'${label}'`), `${label} card kept`);

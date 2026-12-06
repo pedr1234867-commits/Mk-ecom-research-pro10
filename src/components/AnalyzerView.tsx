@@ -476,16 +476,26 @@ export const AnalyzerView: React.FC<Props> = ({
                       {draft.ratingsTotal ? ` · ${Number(draft.ratingsTotal).toLocaleString()} reviews` : ''}
                     </span>
                   )}
-                  <button
-                    type="button"
-                    onClick={handleFetchDpData}
-                    disabled={dpLoading || !draft.asin}
-                    className="ml-auto inline-flex items-center gap-1 rounded-lg bg-sky-500/15 border border-sky-500/40 hover:bg-sky-500/25 px-2.5 py-1.5 text-[10.5px] font-extrabold text-sky-300 transition-colors disabled:opacity-60"
-                    title="Fetch the real Amazon product page (/dp/ASIN) via ScraperAPI and save it permanently"
-                  >
-                    {dpLoading ? <Loader2 className="w-3 h-3 animate-spin" /> : <Download className="w-3 h-3" />}
-                    {dpLoading ? 'Fetching real page…' : 'Fetch Real BSR / Sales'}
-                  </button>
+                  {draft.asin ? (
+                    <button
+                      type="button"
+                      onClick={handleFetchDpData}
+                      disabled={dpLoading}
+                      className="ml-auto inline-flex items-center gap-1 rounded-lg bg-sky-500/15 border border-sky-500/40 hover:bg-sky-500/25 px-2.5 py-1.5 text-[10.5px] font-extrabold text-sky-300 transition-colors disabled:opacity-60"
+                      title="Fetch the real Amazon product page (/dp/ASIN) via ScraperAPI and save it permanently"
+                    >
+                      {dpLoading ? <Loader2 className="w-3 h-3 animate-spin" /> : <Download className="w-3 h-3" />}
+                      {dpLoading ? 'Fetching real page…' : 'Fetch Real BSR / Sales'}
+                    </button>
+                  ) : (
+                    // No dead/disabled buttons: a Shopify product simply has no Amazon /dp page.
+                    <span
+                      className="ml-auto inline-flex items-center gap-1 rounded-lg border border-[#1E293B] bg-[#131A22] px-2.5 py-1.5 text-[10px] font-bold text-slate-400"
+                      title="Shopify products have no Amazon ASIN, so there is no /dp page to fetch"
+                    >
+                      <Info className="w-3 h-3" /> No Amazon ASIN
+                    </span>
+                  )}
                 </div>
                 {dpNotice && <div className="text-[10px] text-slate-400">{dpNotice}</div>}
                 {netProfitValue === null && (

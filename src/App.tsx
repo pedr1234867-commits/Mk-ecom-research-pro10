@@ -414,6 +414,18 @@ export default function App() {
     return () => window.removeEventListener('keydown', onKey);
   }, []);
 
+  // Escape always backs out of the on-demand tool overlays (Xray · AI Hunter) — no dead-end modal.
+  useEffect(() => {
+    if (!xrayOpen && !hunterOpen) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape') return;
+      if (hunterOpen) setHunterOpen(false);
+      if (xrayOpen) setXrayOpen(false);
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [xrayOpen, hunterOpen]);
+
   // Arriving on /?mkadmin=1 shows the Master Owner unlock box immediately.
   useEffect(() => {
     if (secretOwnerMode) setOwnerUnlockOpen(true);
@@ -1617,6 +1629,12 @@ export default function App() {
     categoryCounts[p.category] = (categoryCounts[p.category] || 0) + 1;
   }
 
+  // Counts for the Dashboard's single slim category pill row (all four marketplaces combined).
+  const dashboardCategoryCounts: Record<string, number> = {};
+  for (const p of allCatalog) {
+    dashboardCategoryCounts[p.category] = (dashboardCategoryCounts[p.category] || 0) + 1;
+  }
+
   const hasActiveAdvancedFilters =
     pricePreset !== 'all' ||
     minPrice !== '' ||
@@ -2524,6 +2542,9 @@ export default function App() {
                     asinFetchErrors={asinFetchErrors}
                     onUpgrade={() => openUpgradeModal()}
                     onRedeem={() => setVipModalOpen(true)}
+                    categoryCounts={dashboardCategoryCounts}
+                    selectedCategory={selectedCategory}
+                    onSelectCategory={setSelectedCategory}
                   />
                 </ErrorBoundary>
               )}

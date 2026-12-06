@@ -19,6 +19,7 @@ import {
 import { EnrichedProduct } from '../types';
 import { ProductGridCard } from './ProductGridCard';
 import { ProUpgradeBanner } from './ProUpgradeBanner';
+import { CategoryStrip } from './CategoryStrip';
 
 type Tab = 'dashboard' | 'amazon' | 'shopify' | 'blackbox' | 'stores' | 'calculator' | 'compare' | 'saved' | 'settings';
 
@@ -61,6 +62,10 @@ interface Props {
   asinFetchErrors?: Record<string, string>;
   onUpgrade: () => void;
   onRedeem: () => void;
+  /** Category pills (single slim row) — filter the Trending Winning Products below. */
+  categoryCounts?: Record<string, number>;
+  selectedCategory?: string;
+  onSelectCategory?: (key: string) => void;
 }
 
 const fmtMoney = (n: number, currency: string) => {
@@ -109,6 +114,9 @@ export const DashboardView: React.FC<Props> = ({
   asinFetchErrors,
   onUpgrade,
   onRedeem,
+  categoryCounts,
+  selectedCategory = 'all',
+  onSelectCategory,
 }) => {
   // ---------- live KPIs from the real catalogue ----------
   const total = totalProducts || products.length;
@@ -188,15 +196,17 @@ export const DashboardView: React.FC<Props> = ({
   ];
 
   // ---------- trending winning products (highest winning score first) ----------
-  const trending = [...products]
+  // The slim category pill row filters THIS list, so the owner never has to scroll a wall of cards.
+  const trendingPool = selectedCategory === 'all' ? products : products.filter((p) => p.category === selectedCategory);
+  const trending = [...trendingPool]
     .filter((p) => p.financials?.inputs?.sellingPrice?.value != null)
     .sort((a, b) => (b.winning?.winningScore ?? 0) - (a.winning?.winningScore ?? 0))
     .slice(0, isPro ? 9 : Math.max(3, Math.min(freeLimit, 6)));
 
   return (
-    <div className="space-y-5">
+    <div className="space-y-2.5 sm:space-y-4">
       {/* ==================== HERO ==================== */}
-      <section className="relative overflow-hidden rounded-2xl border border-emerald-500/25 bg-gradient-to-r from-[#08150F] via-[#0C2118] to-[#0B0F14] px-5 py-6 sm:px-8 sm:py-8">
+      <section className="relative overflow-hidden rounded-2xl border border-emerald-500/25 bg-gradient-to-r from-[#08150F] via-[#0C2118] to-[#0B0F14] px-3.5 py-2.5 sm:px-8 sm:py-5">
         {/* emerald wave */}
         <svg
           aria-hidden="true"
@@ -217,23 +227,23 @@ export const DashboardView: React.FC<Props> = ({
 
         <div className="relative flex flex-col lg:flex-row lg:items-center gap-6">
           <div className="flex-1 min-w-0">
-            <h1 className="text-[22px] sm:text-[32px] font-extrabold tracking-tight text-white leading-tight">
+            <h1 className="text-[18px] sm:text-[26px] font-extrabold tracking-tight text-white leading-tight">
               Welcome to MkEcomResearch <span className="text-emerald-400">Pro</span>
             </h1>
-            <p className="mt-2 text-[12.5px] sm:text-[14px] text-slate-300 max-w-xl leading-relaxed">
+            <p className="mt-1 text-[11px] sm:text-[13px] text-slate-300 max-w-xl leading-snug">
               Discover winning products, analyze profits and find trusted suppliers — all in one powerful platform.
             </p>
             <button
               type="button"
               onClick={() => onNavigate('amazon')}
-              className="mt-4 inline-flex items-center gap-2 px-5 py-2.5 rounded-xl border border-emerald-400/50 bg-emerald-500/10 hover:bg-emerald-500/20 text-emerald-300 text-[12.5px] font-extrabold transition-colors"
+              className="mt-2 sm:mt-4 inline-flex items-center gap-2 px-3.5 sm:px-5 py-1.5 sm:py-2.5 rounded-xl border border-emerald-400/50 bg-emerald-500/10 hover:bg-emerald-500/20 text-emerald-300 text-[12px] sm:text-[12.5px] font-extrabold transition-colors"
             >
               Start Research
               <ArrowRight className="w-4 h-4" />
             </button>
           </div>
 
-          <div className="flex flex-wrap items-center gap-2 sm:gap-4 lg:pr-2 shrink-0">
+          <div className="hidden lg:flex flex-wrap items-center gap-4 lg:pr-2 shrink-0">
             <MarketplaceIcon kind="amazon" />
             <span className="hidden sm:inline text-slate-600">|</span>
             <MarketplaceIcon kind="shopify" />
@@ -251,9 +261,9 @@ export const DashboardView: React.FC<Props> = ({
 
       {/* ==================== KPI CARDS ==================== */}
       {/* 2x2 on phones — same compact card language as the laptop layout */}
-      <div className="grid grid-cols-2 xl:grid-cols-4 gap-2.5 sm:gap-3.5">
+      <div className="grid grid-cols-2 xl:grid-cols-4 gap-2 sm:gap-3.5">
         {kpis.map(({ label, value, hint, Icon }) => (
-          <div key={label} className="rounded-2xl border border-[#1E293B] bg-[#131A22] p-2.5 sm:p-4 min-w-0">
+          <div key={label} data-kpi-card="true" className="rounded-2xl border border-[#1E293B] bg-[#131A22] p-2 sm:p-3.5 min-w-0">
             <div className="flex items-start gap-2 sm:gap-3">
               <div className="w-8 h-8 sm:w-11 sm:h-11 rounded-lg sm:rounded-xl bg-emerald-500/10 border border-emerald-500/25 flex items-center justify-center shrink-0">
                 <Icon className="w-4 h-4 sm:w-5 sm:h-5 text-emerald-400" />
@@ -275,7 +285,7 @@ export const DashboardView: React.FC<Props> = ({
 
       {/* ==================== QUICK TOOLS ==================== */}
       <section>
-        <div className="flex items-center justify-between gap-2 mb-2.5">
+        <div className="flex items-center justify-between gap-2 mb-1.5 sm:mb-2.5">
           <h2 className="flex items-center gap-2 text-[15px] font-extrabold text-white">
             <Sparkles className="w-4 h-4 text-emerald-400" />
             Quick Tools
@@ -289,13 +299,13 @@ export const DashboardView: React.FC<Props> = ({
           </button>
         </div>
 
-        <div className="grid grid-cols-2 sm:grid-cols-3 xl:grid-cols-4 gap-2.5">
+        <div className="grid grid-cols-2 sm:grid-cols-3 xl:grid-cols-4 gap-2 sm:gap-2.5">
           {quickTools.map(({ label, sub, Icon, brand, tab, tone }) => (
             <button
               key={`${label}-${sub}`}
               type="button"
               onClick={() => onNavigate(tab)}
-              className="flex items-center gap-2.5 rounded-xl border border-[#1E293B] bg-[#131A22] hover:border-[#2A3A4D] hover:bg-[#182430] px-3 py-3 text-left transition-colors"
+              className="flex items-center gap-1.5 sm:gap-2.5 rounded-xl border border-[#1E293B] bg-[#131A22] hover:border-[#2A3A4D] hover:bg-[#182430] px-2 py-1.5 sm:px-3 sm:py-3 text-left transition-colors"
             >
               {brand ? (
                 <BrandBadge kind={brand} w={46} h={28} rounded="rounded-md" />
@@ -303,60 +313,32 @@ export const DashboardView: React.FC<Props> = ({
                 <Icon className={`w-[18px] h-[18px] shrink-0 ${tone}`} />
               ) : null}
               <span className="min-w-0">
-                <span className="block text-[11.5px] font-bold text-white leading-tight truncate">{label}</span>
-                <span className="block text-[10px] text-slate-500 leading-tight truncate">{sub}</span>
+                <span className="block text-[11px] sm:text-[11.5px] font-bold text-white leading-tight truncate">{label}</span>
+                <span className="hidden sm:block text-[10px] text-slate-500 leading-tight truncate">{sub}</span>
               </span>
             </button>
           ))}
         </div>
       </section>
 
-      {/* ==================== BROWSE BY MARKETPLACE ==================== */}
-      <section>
-        <div className="flex items-center justify-between gap-2 mb-2.5">
-          <h2 className="flex items-center gap-2 text-[15px] font-extrabold text-white">
-            <LayoutGrid className="w-4 h-4 text-emerald-400" />
-            Browse by Category
-          </h2>
-          <button
-            type="button"
-            onClick={() => onNavigate('amazon')}
-            className="inline-flex items-center gap-1 text-[11.5px] font-semibold text-emerald-400 hover:text-emerald-300"
-          >
-            All Categories <ArrowRight className="w-3.5 h-3.5" />
-          </button>
-        </div>
-        <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
-          {(
-            [
-              { brand: 'amazon' as BrandKind, label: 'Amazon FBA', sub: 'US marketplace', tab: 'amazon' as Tab, count: amazonTotal },
-              { brand: 'shopify' as BrandKind, label: 'Shopify Live', sub: 'DTC stores', tab: 'shopify' as Tab, count: shopifyTotal },
-              { brand: 'tiktok' as BrandKind, label: 'TikTok Shop', sub: 'Viral products', tab: 'tiktok' as Tab, count: tiktokTotal },
-              { brand: 'ebay' as BrandKind, label: 'eBay', sub: 'High-margin listings', tab: 'ebay' as Tab, count: ebayTotal },
-            ] as const
-          ).map(({ brand, label, sub, tab, count }) => (
-            <button
-              key={label}
-              type="button"
-              onClick={() => onNavigate(tab)}
-              className="group rounded-2xl border border-[#1E293B] bg-[#131A22] hover:border-emerald-500/45 hover:bg-[#182430] p-2.5 sm:p-3 text-left transition-colors"
-            >
-              <div className="h-[36px] sm:h-[44px] flex items-center justify-center rounded-xl bg-white/95 ring-1 ring-white/30 px-2">
-                <BrandBadge kind={brand} w={62} h={30} surface="bg-transparent" rounded="rounded-none" className="border-0 shadow-none" />
-              </div>
-              <div className="mt-2 text-[11.5px] font-extrabold text-white leading-tight truncate">{label}</div>
-              <div className="text-[10px] text-slate-500 leading-tight truncate">
-                {sub}
-                {count ? ` · ${count}` : ''}
-              </div>
-            </button>
-          ))}
-        </div>
-      </section>
+      {/* ==================== SINGLE SLIM CATEGORY PILL ROW ====================
+          The old duplicate "Browse by Category" marketplace cards (Amazon FBA / Shopify / TikTok /
+          eBay) lived here and pushed Trending Winning Products below the fold. Marketplace switching
+          now happens only in Quick Tools + the tab nav, so this is one 36px pill row instead of a
+          190px card grid. */}
+      {onSelectCategory && (
+        <CategoryStrip
+          selected={selectedCategory}
+          counts={categoryCounts || {}}
+          totalCount={total}
+          onSelect={onSelectCategory}
+          label="Browse"
+        />
+      )}
 
       {/* ==================== TRENDING WINNING PRODUCTS ==================== */}
       <section>
-        <div className="flex items-center justify-between gap-2 mb-2.5">
+        <div className="flex items-center justify-between gap-2 mb-1.5 sm:mb-2.5">
           <div>
             <h2 className="flex items-center gap-2 text-[15px] font-extrabold text-white">
               <Flame className="w-4 h-4 text-orange-400" />

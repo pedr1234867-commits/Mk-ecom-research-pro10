@@ -308,9 +308,16 @@ test('T32 UI: official TikTok Shop + eBay logos exist and appear on the dashboar
   assert.match(stripe, /kind="ebay"/, 'eBay sits in the same banner strip');
   assert.match(dash, /brand: 'tiktok', tab: 'tiktok' as Tab/, 'Quick Tools has a TikTok tile');
   assert.match(dash, /brand: 'ebay', tab: 'ebay' as Tab/, 'Quick Tools has an eBay tile');
-  assert.match(dash, /Browse by Category/, 'the dashboard has category cards');
-  assert.match(dash, /brand: 'tiktok' as BrandKind, label: 'TikTok Shop'/, 'category card for TikTok Shop');
-  assert.match(dash, /brand: 'ebay' as BrandKind, label: 'eBay'/, 'category card for eBay');
+  // Task 35: the duplicate "Browse by Category" marketplace cards under Quick Tools were removed —
+  // Quick Tools is the single marketplace launcher, and the category row is now a slim pill strip.
+  assert.doesNotMatch(
+    dash,
+    /brand: 'tiktok' as BrandKind, label: 'TikTok Shop'/,
+    'the duplicated TikTok Shop category card is gone'
+  );
+  assert.doesNotMatch(dash, /brand: 'ebay' as BrandKind, label: 'eBay'/, 'the duplicated eBay category card is gone');
+  assert.match(dash, /import \{ CategoryStrip \} from '\.\/CategoryStrip'/, 'the dashboard uses the slim pill strip');
+  assert.match(dash, /<CategoryStrip/, 'and renders it');
 });
 
 test('T32 STORE: the first-boot seed caches all four marketplaces', () => {
