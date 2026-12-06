@@ -78,7 +78,7 @@ function absolutizeEbayImage(src = '') {
   return '';
 }
 
-async function fetchViaScraperApi(targetUrl, key, { render = false, country = 'us', timeoutMs = SCRAPE_TIMEOUT_MS } = {}) {
+async function fetchViaScraperApi(targetUrl, key, { render = false, premium = false, country = 'us', timeoutMs = SCRAPE_TIMEOUT_MS } = {}) {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
@@ -91,6 +91,9 @@ async function fetchViaScraperApi(targetUrl, key, { render = false, country = 'u
       params.set('render', 'true');
       params.set('render_wait', '2500');
     }
+    // Premium (residential) proxies are ScraperAPI's own answer for domains whose standard pool
+    // gets throttled — eBay is one of them. Only used as a second attempt, never for Amazon.
+    if (premium) params.set('premium', 'true');
     const res = await fetch(`https://api.scraperapi.com/?${params.toString()}`, {
       signal: controller.signal,
       headers: { 'User-Agent': 'EcomResearchPro/1.0' },
@@ -193,9 +196,20 @@ export async function searchLiveEbayProducts(rawQuery, apiKeys = {}, options = {
   // Two light-weight URL shapes: the standard desktop search grid and the mobile grid
   // (m.ebay.com returns a much smaller document, which ScraperAPI serves far faster when
   // the desktop page is being rate-limited).
+  // Attempt 1 is the cheapest (standard pool). Attempt 2 re-requests the same page through
+  // ScraperAPI's premium (residential) pool, which is what actually gets eBay to answer when the
+  // standard pool is throttled. Worst case ≈ 50s, still inside the 60s function budget.
   const targets = [
-    { url: `https://www.ebay.com/sch/i.html?_nkw=${encodeURIComponent(query)}&_sacat=0&LH_BIN=1&_ipg=48`, timeoutMs: 30000 },
-    { url: `https://m.ebay.com/sch/i.html?_nkw=${encodeURIComponent(query)}&_sacat=0&LH_BIN=1`, timeoutMs: 20000 },
+    {
+      url: `https://www.ebay.com/sch/i.html?_nkw=${encodeURIComponent(query)}&_sacat=0&LH_BIN=1&_ipg=48`,
+      timeoutMs: 20000,
+      premium: false,
+    },
+    {
+      url: `https://www.ebay.com/sch/i.html?_nkw=${encodeURIComponent(query)}&_sacat=0&LH_BIN=1&_ipg=48`,
+      timeoutMs: 30000,
+      premium: true,
+    },
   ];
 
   const keys = getOrderedScraperKeys(apiKeys);
@@ -212,7 +226,10 @@ export async function searchLiveEbayProducts(rawQuery, apiKeys = {}, options = {
   for (const { key, label } of keys) {
     for (const target of targets) {
     try {
-      const { ok, status, text } = await fetchViaScraperApi(target.url, key, { timeoutMs: target.timeoutMs });
+      const { ok, status, text } = await fetchViaScraperApi(target.url, key, {
+        timeoutMs: target.timeoutMs,
+        premium: Boolean(target.premium),
+      });
       if (!ok) {
         notes.push(`${label} HTTP ${status}`);
         continue;
