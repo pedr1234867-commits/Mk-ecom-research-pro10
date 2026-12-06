@@ -18,10 +18,16 @@ export function verifyPassword(password, storedHash) {
   return crypto.timingSafeEqual(derived, keyBuf);
 }
 
-export function signAuthToken(user) {
+/**
+ * @param {object} user  the account (or the synthetic site-owner)
+ * @param {object} extra optional extra claims — e.g. `{ sid }` binds an owner cookie to one
+ *                       revocable device session without changing the token format.
+ */
+export function signAuthToken(user, extra = {}) {
   const payload = {
     sub: user.id,
     email: user.email,
+    ...(extra && typeof extra === 'object' ? extra : {}),
     iat: Math.floor(Date.now() / 1000),
     exp: Math.floor(Date.now() / 1000) + 30 * 24 * 60 * 60, // 30 days
   };
@@ -55,7 +61,8 @@ export function sanitizeUser(user) {
     email: user.email,
     name: user.name || user.email.split('@')[0],
     provider: user.provider || 'email',
-    plan: user.plan === 'pro' ? 'pro' : 'free',
+    // Paid tiers (pro / pro_plus / elite / friend) survive — never silently downgraded to 'free'.
+    plan: ['free', 'pro', 'pro_plus', 'elite', 'friend'].includes(user.plan) ? user.plan : 'free',
     createdAt: user.createdAt,
     upgradedAt: user.upgradedAt || null,
   };

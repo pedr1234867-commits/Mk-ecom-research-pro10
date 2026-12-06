@@ -35,6 +35,9 @@ const DEFAULT_STORE = {
   userSavedProducts: {},
   customShopifyStores: [],
   ownerSessions: {},
+  // Rich per-device Owner Mode sessions (session_id, device label, unlocked_at, last_seen).
+  // The flat `ownerSessions` map above stays the fast lookup used on every request.
+  ownerSessionRegistry: {},
   inviteCodes: [],
   vipPasses: {},
   settings: {
@@ -153,6 +156,10 @@ function normalizeStore(parsed) {
       parsed.userSavedProducts && typeof parsed.userSavedProducts === 'object' ? parsed.userSavedProducts : {},
     customShopifyStores: Array.isArray(parsed.customShopifyStores) ? parsed.customShopifyStores : [],
     ownerSessions: parsed.ownerSessions && typeof parsed.ownerSessions === 'object' ? parsed.ownerSessions : {},
+    ownerSessionRegistry:
+      parsed.ownerSessionRegistry && typeof parsed.ownerSessionRegistry === 'object'
+        ? parsed.ownerSessionRegistry
+        : {},
     inviteCodes: Array.isArray(parsed.inviteCodes) ? parsed.inviteCodes : [],
     vipPasses: parsed.vipPasses && typeof parsed.vipPasses === 'object' ? parsed.vipPasses : {},
     settings: {
@@ -523,6 +530,14 @@ export function findUserById(id) {
   return (store.users || []).find((u) => u.id === id) || null;
 }
 
+/** Plans the app actually sells — anything else falls back to the public free tier. */
+export const VALID_PLANS = ['free', 'pro', 'pro_plus', 'elite', 'friend'];
+export function normalizePlan(plan) {
+  const clean = String(plan || 'free').trim().toLowerCase().replace(/[\s-]+/g, '_');
+  const alias = clean === 'proplus' || clean === 'pro+' ? 'pro_plus' : clean;
+  return VALID_PLANS.includes(alias) ? alias : 'free';
+}
+
 export function createUserAccount({ id, email, name, passwordHash, provider = 'email', plan = 'free' }) {
   const store = readStore();
   store.users = store.users || [];
@@ -536,9 +551,12 @@ export function createUserAccount({ id, email, name, passwordHash, provider = 'e
     name: String(name || cleanEmail.split('@')[0]).trim(),
     passwordHash: passwordHash || '',
     provider,
-    plan: plan === 'pro' ? 'pro' : 'free',
+    plan: normalizePlan(plan),
+    suspended: false,
+    suspendedAt: null,
+    searchesUsed: 0,
     createdAt: new Date().toISOString(),
-    upgradedAt: plan === 'pro' ? new Date().toISOString() : null,
+    upgradedAt: normalizePlan(plan) === 'free' ? null : new Date().toISOString(),
   };
   store.users.push(user);
   store.userSavedProducts = store.userSavedProducts || {};
@@ -554,8 +572,9 @@ export function setUserPlanByEmailOrId(identifier, plan) {
     (u) => u.id === identifier || u.email.toLowerCase() === clean
   );
   if (!target) return null;
-  target.plan = plan === 'pro' ? 'pro' : 'free';
-  target.upgradedAt = target.plan === 'pro' ? new Date().toISOString() : null;
+  // Paid tiers (pro_plus / elite / friend) are preserved instead of being coerced down to 'pro'.
+  target.plan = normalizePlan(plan);
+  target.upgradedAt = target.plan === 'free' ? null : new Date().toISOString();
   writeStore(store);
   return target;
 }
@@ -581,3 +600,115 @@ export function setSavedProductsForUser(userId, list) {
 }
 
 
+
+/* ==================== OWNER SESSION REGISTRY (per-device) ==================== */
+/**
+ * One entry per device that unlocked Owner Mode. `key` mirrors the legacy ownerSessions map
+ * (cid:<clientId> / ip:<ip>) so both stay in sync, while the record itself carries everything the
+ * owner needs to see and revoke: device label, IP, unlocked_at and last_seen.
+ */
+export function upsertOwnerSession(record) {
+  const store = readStore();
+  store.ownerSessionRegistry = store.ownerSessionRegistry || {};
+  const now = Date.now();
+  const existing = record.session_id ? store.ownerSessionRegistry[record.session_id] : null;
+  const entry = {
+    session_id: record.session_id,
+    key: record.key || '',
+    kind: record.kind || 'client',
+    device_label: record.device_label || 'Unknown device',
+    user_agent: String(record.user_agent || '').slice(0, 300),
+    ip: record.ip || '',
+    unlocked_at: existing?.unlocked_at || now,
+    last_seen: now,
+    expires_at: Number(record.expires_at) || now + 30 * 24 * 60 * 60 * 1000,
+    revoked: false,
+    revoked_at: null,
+  };
+  store.ownerSessionRegistry[entry.session_id] = entry;
+  // keep the fast map in sync so existing request checks keep working
+  store.ownerSessions = store.ownerSessions || {};
+  if (entry.key) store.ownerSessions[entry.key] = entry.expires_at;
+  // housekeeping — a year of sessions is plenty for one owner
+  const ids = Object.keys(store.ownerSessionRegistry);
+  if (ids.length > 200) {
+    for (const id of ids.slice(0, ids.length - 200)) delete store.ownerSessionRegistry[id];
+  }
+  writeStore(store);
+  return entry;
+}
+
+export function listOwnerSessions() {
+  const store = readStore();
+  return Object.values(store.ownerSessionRegistry || {}).sort((a, b) => Number(b.last_seen) - Number(a.last_seen));
+}
+
+export function touchOwnerSession(sessionId, { force = false } = {}) {
+  if (!sessionId) return null;
+  const store = readStore();
+  const entry = store.ownerSessionRegistry?.[sessionId];
+  if (!entry || entry.revoked) return null;
+  const now = Date.now();
+  if (!force && now - Number(entry.last_seen || 0) < 5 * 60 * 1000) return entry;
+  entry.last_seen = now;
+  store.ownerSessionRegistry[sessionId] = entry;
+  writeStore(store);
+  return entry;
+}
+
+/** Revoke one device. Returns the revoked record (or null when it never existed). */
+export function revokeOwnerSession(sessionId) {
+  const store = readStore();
+  const entry = store.ownerSessionRegistry?.[sessionId];
+  if (!entry) return null;
+  entry.revoked = true;
+  entry.revoked_at = Date.now();
+  store.ownerSessionRegistry[sessionId] = entry;
+  // killing the legacy key is what actually locks the device out on its next request
+  if (entry.key && store.ownerSessions) delete store.ownerSessions[entry.key];
+  writeStore(store);
+  return entry;
+}
+
+/** Revoke every owner device except `keepSessionId` (or absolutely all when omitted). */
+export function revokeAllOwnerSessions(keepSessionId = null) {
+  const store = readStore();
+  const registry = store.ownerSessionRegistry || {};
+  const revoked = [];
+  for (const [id, entry] of Object.entries(registry)) {
+    if (keepSessionId && id === keepSessionId) continue;
+    if (entry.revoked) continue;
+    entry.revoked = true;
+    entry.revoked_at = Date.now();
+    registry[id] = entry;
+    if (entry.key && store.ownerSessions) delete store.ownerSessions[entry.key];
+    revoked.push(id);
+  }
+  store.ownerSessionRegistry = registry;
+  if (!keepSessionId) store.ownerSessions = {};
+  writeStore(store);
+  return revoked;
+}
+
+/* ==================== USER SUSPENSION & SEARCH COUNTERS ==================== */
+export function setUserSuspended(identifier, suspended) {
+  const store = readStore();
+  const clean = String(identifier || '').trim().toLowerCase();
+  const target = (store.users || []).find((u) => u.id === identifier || u.email.toLowerCase() === clean);
+  if (!target) return null;
+  target.suspended = Boolean(suspended);
+  target.suspendedAt = suspended ? new Date().toISOString() : null;
+  writeStore(store);
+  return target;
+}
+
+export function bumpUserSearchCount(userId) {
+  if (!userId) return null;
+  const store = readStore();
+  const target = (store.users || []).find((u) => u.id === userId);
+  if (!target) return null;
+  target.searchesUsed = Number(target.searchesUsed || 0) + 1;
+  target.lastSearchAt = new Date().toISOString();
+  writeStore(store);
+  return target;
+}

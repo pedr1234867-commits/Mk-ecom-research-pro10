@@ -63,6 +63,13 @@ import {
   setUserPlanByEmailOrId,
   getSavedProductsForUser,
   setSavedProductsForUser,
+  upsertOwnerSession,
+  listOwnerSessions,
+  touchOwnerSession,
+  revokeOwnerSession,
+  revokeAllOwnerSessions,
+  setUserSuspended,
+  bumpUserSearchCount,
 } from './db.js';
 import {
   hashPassword,
@@ -85,8 +92,46 @@ function getCookieValue(req, name) {
   return '';
 }
 
-function signOwnerCookieToken() {
-  return signAuthToken({ id: 'site-owner', email: 'owner@local', plan: 'pro', role: 'owner' });
+/**
+ * The owner cookie is a signed token that ALSO carries the device session id (`sid`), so the
+ * Master Owner can revoke one device without invalidating the others. Tokens without a sid are
+ * legacy and are no longer accepted — the owner simply re-enters the PIN once after this upgrade.
+ */
+function signOwnerCookieToken(sessionId = null) {
+  return signAuthToken(
+    { id: 'site-owner', email: 'owner@local', plan: 'pro', role: 'owner' },
+    sessionId ? { sid: sessionId } : {}
+  );
+}
+
+/** Human-readable device label from a User-Agent string ("iPhone · Safari"). */
+export function deviceLabelFromUserAgent(ua = '') {
+  const s = String(ua || '');
+  const os = /iPhone/i.test(s)
+    ? 'iPhone'
+    : /iPad/i.test(s)
+      ? 'iPad'
+      : /Android/i.test(s)
+        ? 'Android'
+        : /Macintosh|Mac OS X/i.test(s)
+          ? 'Mac'
+          : /Windows/i.test(s)
+            ? 'Windows'
+            : /Linux/i.test(s)
+              ? 'Linux'
+              : 'Unknown device';
+  const browser = /Edg\//i.test(s)
+    ? 'Edge'
+    : /OPR\//i.test(s)
+      ? 'Opera'
+      : /Chrome\//i.test(s)
+        ? 'Chrome'
+        : /Firefox\//i.test(s)
+          ? 'Firefox'
+          : /Safari\//i.test(s)
+            ? 'Safari'
+            : 'Browser';
+  return `${os} · ${browser}`;
 }
 
 function getRequestIp(req) {
@@ -109,7 +154,17 @@ function isAdminRequest(req) {
   const cookieToken = getCookieValue(req, 'ecom_owner');
   if (cookieToken) {
     const payload = verifyAuthToken(cookieToken);
-    if (payload?.sub === 'site-owner') return true;
+    if (payload?.sub === 'site-owner') {
+      // Session-bound cookie: the device must still exist in the registry and not be revoked.
+      // (Tokens minted before the session registry existed have no sid and no longer grant access.)
+      if (payload.sid) {
+        const entry = readStore().ownerSessionRegistry?.[payload.sid];
+        if (entry && !entry.revoked && Number(entry.expires_at || 0) > Date.now()) {
+          touchOwnerSession(payload.sid);
+          return true;
+        }
+      }
+    }
   }
   const store = readStore();
   const sessions = store.ownerSessions || {};
@@ -124,12 +179,31 @@ function isAdminRequest(req) {
 }
 
 function getAuthUser(req) {
+  const user = getAuthUserRaw(req);
+  // A suspended account keeps its token but loses every paid entitlement instantly: it is treated
+  // exactly like an anonymous visitor (Public Free Mode) from the very next API call.
+  if (!user) return null;
+  if (user.suspended) return null;
+  return user;
+}
+
+/** The account behind the bearer token, ignoring the suspension flag (used for status reporting). */
+function getAuthUserRaw(req) {
   const authHeader = String(req.headers.authorization || '').trim();
   if (!authHeader.toLowerCase().startsWith('bearer ')) return null;
   const token = authHeader.slice(7).trim();
   const payload = verifyAuthToken(token);
   if (!payload?.sub) return null;
   return findUserById(payload.sub);
+}
+
+/** Session id carried by the current owner cookie (null when this device isn't the owner). */
+function currentOwnerSessionId(req) {
+  const token = getCookieValue(req, 'ecom_owner');
+  if (!token) return null;
+  const payload = verifyAuthToken(token);
+  if (payload?.sub !== 'site-owner') return null;
+  return payload.sid || null;
 }
 
 // ==================== VIP INVITE PASSES (friend / trial access) ====================
@@ -149,10 +223,30 @@ export function generateInviteCode() {
 /** Active (non-expired) VIP pass bound to this device, if any. */
 function getActiveVipPass(req) {
   const store = readStore();
-  const pass = (store.vipPasses || {})[getClientIdentity(req)];
+  const key = getClientIdentity(req);
+  const pass = (store.vipPasses || {})[key];
   if (!pass) return null;
   if (pass.revoked) return null;
   if (pass.expiresAt && Number(pass.expiresAt) < Date.now()) return null;
+  // Live "Last Active / Device" column for the owner console (write at most once every 2 minutes).
+  const now = Date.now();
+  if (!pass.lastSeenAt || now - Number(pass.lastSeenAt) > 2 * 60 * 1000) {
+    const label = deviceLabelFromUserAgent(req.headers['user-agent']);
+    if (pass.lastSeenAt === undefined || pass.deviceLabel !== label) {
+      store.vipPasses[key] = {
+        ...pass,
+        lastSeenAt: now,
+        deviceLabel: label,
+        ip: getRequestIp(req) || pass.ip || '',
+      };
+      try {
+        writeStore(store);
+      } catch {
+        /* a failed touch must never break a read */
+      }
+      return store.vipPasses[key];
+    }
+  }
   return pass;
 }
 
@@ -577,6 +671,10 @@ export function createApp() {
   startRateLimitJanitor();
   const apiLimiter = createRateLimiter({ windowMs: 60_000, max: 180, name: 'api' });
   const authLimiter = createRateLimiter({ windowMs: 60_000, max: 20, name: 'auth' });
+  // Two separate budgets for the owner surface:
+  //   • pinLimiter  — 12/min, only the endpoints that ACCEPT A PASSWORD/PIN (brute force).
+  //   • ownerApiLimiter — 120/min for everything else, so the Live Users console can poll and the
+  //     owner can revoke/suspend repeatedly without being locked out of their own admin.
   const secretLimiter = createRateLimiter({
     windowMs: 60_000,
     max: 12,
@@ -595,6 +693,7 @@ export function createApp() {
       });
     },
   });
+  const ownerApiLimiter = createRateLimiter({ windowMs: 60_000, max: 120, name: 'ownerapi' });
   const liveFetchLimiter = createRateLimiter({ windowMs: 60_000, max: 20, name: 'live' });
   const publicLiveLimiter = createRateLimiter({
     windowMs: 60_000,
@@ -605,8 +704,13 @@ export function createApp() {
 
   app.use('/api/', apiLimiter);
   app.use('/api/auth', authLimiter);
-  app.use('/api/admin', secretLimiter);
-  app.use('/api/vip', secretLimiter);
+  // PIN/password attempts keep the tight 12/min budget…
+  app.use(
+    ['/api/admin/verify-pin', '/api/admin/unlock', '/api/admin/lock', '/api/vip/verify', '/api/vip/redeem', '/api/vip/unlock'],
+    secretLimiter
+  );
+  // …while the rest of the owner console only needs a sanity ceiling.
+  app.use(['/api/admin', '/api/vip'], ownerApiLimiter);
   app.use(['/api/amazon/search', '/api/fetch-url', '/api/shopify/import-store'], liveFetchLimiter);
   app.use(['/api/amazon/search', '/api/fetch-url'], publicLiveLimiter);
 
@@ -662,6 +766,12 @@ export function createApp() {
     if (!user.passwordHash || !verifyPassword(password || '', user.passwordHash)) {
       return res.status(401).json({ error: 'Incorrect password. Please double-check and try again.' });
     }
+    if (user.suspended) {
+      return res.status(403).json({
+        error: 'This account was suspended by the owner. Contact support to restore access.',
+        suspended: true,
+      });
+    }
     const token = signAuthToken(user);
     res.json({
       token,
@@ -714,11 +824,14 @@ export function createApp() {
   });
 
   app.get('/api/auth/me', (req, res) => {
+    const rawUser = getAuthUserRaw(req);
     const user = getAuthUser(req);
+    const suspended = Boolean(rawUser?.suspended);
     const isAdmin = isAdminRequest(req);
     const ent = entitlementsFor(req, user);
     res.json({
       authenticated: Boolean(user),
+      suspended,
       user: sanitizeUser(user) && {
         ...sanitizeUser(user),
         plan: ent.tier === 'free' ? 'free' : ent.tier === 'owner' ? user?.plan || 'owner' : ent.tier,
@@ -945,6 +1058,174 @@ export function createApp() {
     res.json({ deleted: before !== store.inviteCodes.length });
   });
 
+  // ==================== OWNER CONSOLE: LIVE USERS / FRIENDS / OWNER SESSIONS ====================
+  // Everything the Master Owner needs to police access in one payload.
+  const buildConsoleOverview = (req) => {
+    const store = readStore();
+    const now = Date.now();
+    const passes = store.vipPasses || {};
+
+    // Live VIP passes grouped by the code that created them
+    const passesByCode = new Map();
+    for (const [cid, pass] of Object.entries(passes)) {
+      if (!pass || pass.revoked) continue;
+      if (pass.expiresAt && Number(pass.expiresAt) < now) continue;
+      const list = passesByCode.get(pass.code) || [];
+      list.push({ cid, ...pass });
+      passesByCode.set(pass.code, list);
+    }
+
+    const friends = (store.inviteCodes || []).map((c) => {
+      const live = passesByCode.get(c.code) || [];
+      const last = live.sort((a, b) => Number(b.lastSeenAt || 0) - Number(a.lastSeenAt || 0))[0] || null;
+      // A fully-redeemed code is still ACTIVE for the friends already on it — it just cannot add
+      // more devices. Only an explicit revoke (or expiry) takes the friend offline.
+      const status = c.revoked
+        ? 'revoked'
+        : c.expiresAt && Number(c.expiresAt) < now
+          ? 'expired'
+          : 'active';
+      return {
+        code: c.code,
+        label: c.label || 'VIP Invite',
+        plan: c.plan || 'friend',
+        tier: c.plan || 'friend',
+        status,
+        revoked: Boolean(c.revoked),
+        days: Number(c.days || 0),
+        uses: Number(c.uses || 0),
+        maxUses: Number(c.maxUses || 1),
+        createdAt: c.createdAt || null,
+        expiresAt: c.expiresAt || null,
+        revokedAt: c.revokedAt || null,
+        activeDevices: live.length,
+        deviceLabel: last?.deviceLabel || c.usedBy?.slice(-1)?.[0]?.deviceLabel || '—',
+        lastActiveAt: last?.lastSeenAt || c.lastUsedAt || c.usedBy?.slice(-1)?.[0]?.at || null,
+        friendName: c.label || c.usedBy?.[0]?.label || '—',
+      };
+    }).sort((a, b) => Number(b.createdAt || 0) - Number(a.createdAt || 0));
+
+    const activeFriends = friends.filter((f) => !f.revoked && f.status !== 'expired').length;
+
+    const currentSid = currentOwnerSessionId(req);
+    const ownerSessions = listOwnerSessions()
+      .filter((sess) => !sess.revoked && Number(sess.expires_at || 0) > now)
+      .map((sess) => ({
+        session_id: sess.session_id,
+        device_label: sess.device_label,
+        ip: sess.ip,
+        unlocked_at: sess.unlocked_at,
+        last_seen: sess.last_seen,
+        expires_at: sess.expires_at,
+        current: sess.session_id === currentSid,
+      }));
+
+    const users = (store.users || []).map((u) => ({
+      id: u.id,
+      email: u.email,
+      name: u.name || String(u.email || '').split('@')[0],
+      plan: u.plan || 'free',
+      provider: u.provider || 'email',
+      joined_at: u.createdAt || u.joinedAt || null,
+      searchesUsed: Number(u.searchesUsed || 0),
+      suspended: Boolean(u.suspended),
+    }));
+
+    const activeVipPasses = Object.values(passes).filter(
+      (p) => p && !p.revoked && (!p.expiresAt || Number(p.expiresAt) > now)
+    ).length;
+
+    return {
+      generatedAt: now,
+      activeFriends,
+      totalFriends: friends.length,
+      activeVipPasses,
+      friends,
+      activeOwnerSessions: ownerSessions.length,
+      currentSessionId: currentSid,
+      ownerSessions,
+      users,
+      registeredUsers: users.length,
+      suspendedUsers: users.filter((u) => u.suspended).length,
+      storage: {
+        backend: persistStatus?.backend || 'json',
+        persistent: persistStatus?.permanent !== false,
+        problem: persistStatus?.problem || null,
+      },
+    };
+  };
+
+  app.get('/api/admin/console/overview', (req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    if (!isAdminRequest(req)) return res.status(403).json({ error: 'Owner access required.' });
+    try {
+      res.json(buildConsoleOverview(req));
+    } catch (err) {
+      res.status(500).json({ error: err.message || 'Could not build the console overview.' });
+    }
+  });
+
+  // 1-click friend revocation: kill the code AND every live pass on the friend's devices.
+  app.post('/api/admin/friends/revoke', (req, res) => {
+    if (!isAdminRequest(req)) return res.status(403).json({ error: 'Owner access required.' });
+    const target = String(req.body?.code || '').trim().toUpperCase();
+    if (!target) return res.status(400).json({ error: 'Missing invite code.' });
+    const store = readStore();
+    const entry = (store.inviteCodes || []).find((c) => c.code === target);
+    if (!entry) return res.status(404).json({ error: 'Invite code not found.' });
+    entry.revoked = true;
+    entry.revokedAt = Date.now();
+    store.vipPasses = store.vipPasses || {};
+    let killed = 0;
+    for (const [cid, pass] of Object.entries(store.vipPasses)) {
+      if (pass && pass.code === target && !pass.revoked) {
+        store.vipPasses[cid] = { ...pass, revoked: true, revokedAt: Date.now() };
+        killed += 1;
+      }
+    }
+    writeStore(store);
+    console.log(`[owner-console] friend revoked ${target} (${killed} device pass(es) killed)`);
+    res.json({ revoked: true, code: target, devicesKilled: killed, overview: buildConsoleOverview(req) });
+  });
+
+  // Revoke exactly one owner device (this device keeps working)
+  app.post('/api/admin/owner-sessions/revoke', (req, res) => {
+    if (!isAdminRequest(req)) return res.status(403).json({ error: 'Owner access required.' });
+    const sid = String(req.body?.sessionId || '').trim();
+    if (!sid) return res.status(400).json({ error: 'Missing session id.' });
+    if (sid === currentOwnerSessionId(req)) {
+      return res.status(400).json({ error: 'That is this device — use Lock Owner Mode instead.' });
+    }
+    const revoked = revokeOwnerSession(sid);
+    if (!revoked) return res.status(404).json({ error: 'Owner session not found.' });
+    console.log(`[owner-console] revoked owner session ${sid} (${revoked.device_label})`);
+    res.json({ revoked: true, sessionId: sid, overview: buildConsoleOverview(req) });
+  });
+
+  // "Log out all other owner devices" — keeps the device that pressed the button.
+  app.post('/api/admin/owner-sessions/logout-others', (req, res) => {
+    if (!isAdminRequest(req)) return res.status(403).json({ error: 'Owner access required.' });
+    const keep = currentOwnerSessionId(req);
+    const revokedIds = revokeAllOwnerSessions(keep);
+    console.log(`[owner-console] logged out ${revokedIds.length} other owner device(s)`);
+    res.json({ revoked: revokedIds.length, sessionIds: revokedIds, overview: buildConsoleOverview(req) });
+  });
+
+  // Suspend / restore a registered account (paid users included)
+  app.post('/api/admin/users/suspend', (req, res) => {
+    if (!isAdminRequest(req)) return res.status(403).json({ error: 'Owner access required.' });
+    const identifier = String(req.body?.identifier || req.body?.email || req.body?.id || '').trim();
+    const suspended = req.body?.suspended !== false;
+    if (!identifier) return res.status(400).json({ error: 'Missing user email or id.' });
+    const updated = setUserSuspended(identifier, suspended);
+    if (!updated) return res.status(404).json({ error: 'User not found.' });
+    console.log(`[owner-console] user ${updated.email} suspended=${suspended}`);
+    res.json({
+      updated: { id: updated.id, email: updated.email, suspended: Boolean(updated.suspended), plan: updated.plan },
+      overview: buildConsoleOverview(req),
+    });
+  });
+
   // ==================== REDEEM A VIP INVITE CODE (friend / trial) ====================
   app.post('/api/vip/redeem', (req, res) => {
     const raw = String(req.body?.code || '').trim().toUpperCase();
@@ -967,6 +1248,8 @@ export function createApp() {
     );
 
     store.vipPasses = store.vipPasses || {};
+    const redeemDevice = deviceLabelFromUserAgent(req.headers['user-agent']);
+    const redeemIp = getRequestIp(req) || '';
     store.vipPasses[cid] = {
       code: entry.code,
       label: entry.label || 'VIP Invite',
@@ -974,10 +1257,16 @@ export function createApp() {
       createdAt: Date.now(),
       expiresAt,
       revoked: false,
+      deviceLabel: redeemDevice,
+      lastSeenAt: Date.now(),
+      ip: redeemIp,
     };
 
     entry.uses = Number(entry.uses || 0) + 1;
-    entry.usedBy = [...(entry.usedBy || []), { cid, at: Date.now(), expiresAt }].slice(-50);
+    entry.usedBy = [
+      ...(entry.usedBy || []),
+      { cid, at: Date.now(), expiresAt, deviceLabel: redeemDevice, lastSeen: Date.now(), ip: redeemIp },
+    ].slice(-50);
     entry.lastUsedAt = Date.now();
     writeStore(store);
 
@@ -1130,6 +1419,31 @@ export function createApp() {
     });
   });
 
+  /**
+   * Registers this device as a namesake Owner Mode session and mirrors it into the legacy
+   * ownerSessions map (which the request guard reads). Returns the registry record.
+   */
+  const registerOwnerDevice = (req, ttlMs = 30 * 24 * 60 * 60 * 1000) => {
+    const store = readStore();
+    store.settings = store.settings || {};
+    store.settings.ownerBootstrapDone = true;
+    const cid = String(req.headers['x-client-id'] || req.query?.cid || '').trim();
+    const ip = getRequestIp(req);
+    const useIp = allowIpOwnerSessions() && !isLoopbackIp(ip);
+    const key = cid ? `cid:${cid}` : useIp ? `ip:${ip}` : `cid:anon-${crypto.randomUUID().slice(0, 8)}`;
+    // Re-use the existing record for this exact device so a re-unlock does not stack duplicates.
+    const existing = listOwnerSessions().find((sess) => sess.key === key && !sess.revoked);
+    return upsertOwnerSession({
+      session_id: existing?.session_id || `os-${crypto.randomUUID().slice(0, 12)}`,
+      key,
+      kind: cid ? 'client' : 'ip',
+      device_label: deviceLabelFromUserAgent(req.headers['user-agent']),
+      user_agent: req.headers['user-agent'],
+      ip,
+      expires_at: Date.now() + ttlMs,
+    });
+  };
+
   // Shared Owner unlock logic (used by POST /api/admin/verify-pin and the GET no-preflight fallback)
   const unlockOwner = (req, res, rawPin) => {
     const pin = String(rawPin || '').trim();
@@ -1143,17 +1457,10 @@ export function createApp() {
       setUserPlanByEmailOrId(authUser.id, 'pro');
     }
 
-    // Persist owner device session (clientId + public IP) for 30 days so iframe reloads NEVER lose Owner Mode
-    const store = readStore();
-    store.ownerSessions = store.ownerSessions || {};
-    const expiresAt = Date.now() + 30 * 24 * 60 * 60 * 1000;
-    const cid = String(req.headers['x-client-id'] || req.query?.cid || '').trim();
-    if (cid) store.ownerSessions[`cid:${cid}`] = expiresAt;
-    const ip = getRequestIp(req);
-    if (allowIpOwnerSessions() && !isLoopbackIp(ip)) store.ownerSessions[`ip:${ip}`] = expiresAt;
-    writeStore(store);
-
-    const ownerToken = signOwnerCookieToken();
+    // Persist owner device session (clientId + public IP) for 30 days so iframe reloads NEVER lose Owner Mode.
+    // Every unlock also registers a NAMED session (device label, ip, unlocked_at) the owner can revoke.
+    const session = registerOwnerDevice(req, 30 * 24 * 60 * 60 * 1000);
+    const ownerToken = signOwnerCookieToken(session.session_id);
     const host = String(req.headers.host || '');
     const isLocalhost = /^(127\.0\.0\.1|localhost)(:\d+)?$/i.test(host);
     const isHttps = !isLocalhost || req.secure || req.headers['x-forwarded-proto'] === 'https';
@@ -1161,30 +1468,25 @@ export function createApp() {
       ? 'Path=/; Max-Age=2592000; HttpOnly; SameSite=None; Secure; Partitioned'
       : 'Path=/; Max-Age=2592000; HttpOnly; SameSite=Lax';
     res.setHeader('Set-Cookie', `ecom_owner=${encodeURIComponent(ownerToken)}; ${cookieAttrs}`);
-    res.json({ verified: true, ownerUnlimited: true, serverSessionSaved: Boolean(cid || !isLoopbackIp(ip)) });
+    res.json({
+      verified: true,
+      ownerUnlimited: true,
+      sessionId: session.session_id,
+      serverSessionSaved: Boolean(session.key),
+    });
   };
 
   // ==================== OWNER / VIP ACCESS (server-side OWNER_PASSWORD) ====================
   const grantVipSession = (req, res) => {
-    const store = readStore();
-    store.ownerSessions = store.ownerSessions || {};
-    store.settings = store.settings || {};
-    store.settings.ownerBootstrapDone = true;
-    const expiresAt = Date.now() + 30 * 24 * 60 * 60 * 1000;
-    const cid = String(req.headers['x-client-id'] || req.query?.cid || '').trim();
-    if (cid) store.ownerSessions[`cid:${cid}`] = expiresAt;
-    const ip = getRequestIp(req);
-    if (allowIpOwnerSessions() && !isLoopbackIp(ip)) store.ownerSessions[`ip:${ip}`] = expiresAt;
-    writeStore(store);
-
+    const session = registerOwnerDevice(req, 30 * 24 * 60 * 60 * 1000);
     const host = String(req.headers.host || '');
     const isLocalhost = /^(127\.0\.0\.1|localhost)(:\d+)?$/i.test(host);
     const isHttps = !isLocalhost || req.secure || req.headers['x-forwarded-proto'] === 'https';
     const cookieAttrs = isHttps
       ? 'Path=/; Max-Age=2592000; HttpOnly; SameSite=None; Secure; Partitioned'
       : 'Path=/; Max-Age=2592000; HttpOnly; SameSite=Lax';
-    res.setHeader('Set-Cookie', `ecom_owner=${encodeURIComponent(signOwnerCookieToken())}; ${cookieAttrs}`);
-    return { cid, ip };
+    res.setHeader('Set-Cookie', `ecom_owner=${encodeURIComponent(signOwnerCookieToken(session.session_id))}; ${cookieAttrs}`);
+    return { cid: session.key, ip: session.ip, session };
   };
 
   const checkVipPassword = (req) => {
@@ -1238,16 +1540,9 @@ export function createApp() {
     const pin = req.query?.pin || req.query?.owner;
     if (verifyAdminPin(String(pin || '').trim()) || verifyOwnerPassword(String(pin || '').trim(), readStore().settings?.adminPin)) {
       // register device session + cookie, then send the browser back to the app
-      const store = readStore();
-      store.ownerSessions = store.ownerSessions || {};
-      store.settings = store.settings || {};
-      store.settings.ownerBootstrapDone = true;
-      const expiresAt = Date.now() + 365 * 24 * 60 * 60 * 1000;
-      const cid = String(req.headers['x-client-id'] || req.query?.cid || '').trim();
-      if (cid) store.ownerSessions[`cid:${cid}`] = expiresAt;
-      const ip = getRequestIp(req);
-      if (allowIpOwnerSessions() && !isLoopbackIp(ip)) store.ownerSessions[`ip:${ip}`] = expiresAt;
-      writeStore(store);
+      const session = registerOwnerDevice(req, 365 * 24 * 60 * 60 * 1000);
+      const cid = session.key;
+      const ip = session.ip;
 
       const host = String(req.headers.host || '');
       const isLocalhost = /^(127\.0\.0\.1|localhost)(:\d+)?$/i.test(host);
@@ -1255,8 +1550,8 @@ export function createApp() {
       const cookieAttrs = isHttps
         ? 'Path=/; Max-Age=31536000; HttpOnly; SameSite=None; Secure; Partitioned'
         : 'Path=/; Max-Age=31536000; HttpOnly; SameSite=Lax';
-      res.setHeader('Set-Cookie', `ecom_owner=${encodeURIComponent(signOwnerCookieToken())}; ${cookieAttrs}`);
-      console.log(`[owner-unlock] navigation unlock OK cid=${cid || '-'} ip=${ip}`);
+      res.setHeader('Set-Cookie', `ecom_owner=${encodeURIComponent(signOwnerCookieToken(session.session_id))}; ${cookieAttrs}`);
+      console.log(`[owner-unlock] navigation unlock OK cid=${cid || '-'} ip=${ip} sid=${session.session_id}`);
       if (wantsRedirect) return res.redirect(302, '/?unlock=ok');
       return res.json({ verified: true, ownerUnlimited: true });
     }
@@ -1275,6 +1570,15 @@ export function createApp() {
       const ip = getRequestIp(req);
       if (!isLoopbackIp(ip)) delete store.ownerSessions[`ip:${ip}`];
       writeStore(store);
+    }
+    // ...and mark this device's registry session revoked so the console list stays truthful.
+    const lockSid = currentOwnerSessionId(req);
+    if (lockSid) {
+      try {
+        revokeOwnerSession(lockSid);
+      } catch {
+        /* ignore */
+      }
     }
     const host = String(req.headers.host || '');
     const isLocalhost = /^(127\.0\.0\.1|localhost)(:\d+)?$/i.test(host);
@@ -1841,6 +2145,14 @@ export function createApp() {
         if (!byokScraperApiKey && !unlimited) {
           if (ent.tier === 'pro') monthly = bumpMonthlySearchUsage(req);
           else incrementDailyQuotaUsage(getClientIdentity(req));
+        }
+        // Lifetime counter shown in the owner console "Registered Users" table.
+        if (authUser?.id) {
+          try {
+            bumpUserSearchCount(authUser.id);
+          } catch {
+            /* counters must never break a search */
+          }
         }
       }
 

@@ -28,6 +28,7 @@ import {
 } from 'lucide-react';
 import { AuthUser, MetaResponse } from '../types';
 import { ProvenanceBadge } from './ProvenanceBadge';
+import { OwnerAccessConsole } from './OwnerAccessConsole';
 import {
   getOwnerPin,
   setOwnerPin as persistOwnerPin,
@@ -145,6 +146,8 @@ export const SettingsView: React.FC<Props> = ({
   const [inviteBusy, setInviteBusy] = useState(false);
   const [inviteMsg, setInviteMsg] = useState<string | null>(null);
   const [copiedCode, setCopiedCode] = useState<string | null>(null);
+  /** Bumped after any invite create/revoke so the live access console refreshes instantly. */
+  const [consoleRefresh, setConsoleRefresh] = useState(0);
 
   const isAdminUnlocked = Boolean(verifiedAdminPin) || Boolean(ownerSessionUnlocked);
 
@@ -198,6 +201,7 @@ export const SettingsView: React.FC<Props> = ({
         );
         setInviteLabel('');
         await loadInviteCodes();
+        setConsoleRefresh((n) => n + 1);
       } else {
         setInviteMsg(d?.error || 'Could not create the code. Is the Owner console unlocked?');
       }
@@ -218,6 +222,7 @@ export const SettingsView: React.FC<Props> = ({
       if (res.ok) {
         setInviteMsg(`${code} revoked — any friend using it is locked out immediately.`);
         await loadInviteCodes();
+        setConsoleRefresh((n) => n + 1);
       }
     } catch {
       // ignore
@@ -1612,6 +1617,9 @@ export const SettingsView: React.FC<Props> = ({
           </p>
         </div>
       )}
+
+      {/* 5b. TASK 33 — Live Users / Friends / Owner Sessions manager (Supabase-backed store) */}
+      {isAdminUnlocked && <OwnerAccessConsole onNotify={(m) => setInviteMsg(m)} refreshSignal={consoleRefresh} />}
 
       {/* 6. OWNER CONTROLS: Free Cards Limit + One-Click CSV Export */}
       {isAdminUnlocked && (
