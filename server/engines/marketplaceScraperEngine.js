@@ -15,7 +15,10 @@ import { getOrderedScraperKeys, inferCategoryFromText, extractAsin } from './sup
  *     silent empty result.
  */
 
-const SCRAPE_TIMEOUT_MS = 35000;
+// Per-attempt ceiling. eBay and TikTok both answer well inside this when ScraperAPI's
+// proxy pool is healthy; when it is not, we fail fast and report the reason instead of
+// letting the whole serverless request run into its 60s limit.
+const SCRAPE_TIMEOUT_MS = 18000;
 
 /* ------------------------------------------------------------------ helpers */
 
@@ -75,9 +78,9 @@ function absolutizeEbayImage(src = '') {
   return '';
 }
 
-async function fetchViaScraperApi(targetUrl, key, { render = false, country = 'us' } = {}) {
+async function fetchViaScraperApi(targetUrl, key, { render = false, country = 'us', timeoutMs = SCRAPE_TIMEOUT_MS } = {}) {
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), SCRAPE_TIMEOUT_MS);
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
     const params = new URLSearchParams({
       api_key: key,
@@ -187,9 +190,13 @@ export async function searchLiveEbayProducts(rawQuery, apiKeys = {}, options = {
   if (!query) throw new Error('Type a keyword to search eBay.');
   const limit = Math.max(1, Math.min(48, Number(options.limit) || 24));
 
-  const target = `https://www.ebay.com/sch/i.html?_nkw=${encodeURIComponent(
-    query
-  )}&_sacat=0&LH_BIN=1&_sop=12&_ipg=60`;
+  // Two light-weight URL shapes: the standard desktop search grid and the mobile grid
+  // (m.ebay.com returns a much smaller document, which ScraperAPI serves far faster when
+  // the desktop page is being rate-limited).
+  const targets = [
+    `https://www.ebay.com/sch/i.html?_nkw=${encodeURIComponent(query)}&_sacat=0&LH_BIN=1&_ipg=48`,
+    `https://m.ebay.com/sch/i.html?_nkw=${encodeURIComponent(query)}&_sacat=0&LH_BIN=1`,
+  ];
 
   const keys = getOrderedScraperKeys(apiKeys);
   if (keys.length === 0) {
@@ -203,6 +210,7 @@ export async function searchLiveEbayProducts(rawQuery, apiKeys = {}, options = {
 
   const notes = [];
   for (const { key, label } of keys) {
+    for (const target of targets) {
     try {
       const { ok, status, text } = await fetchViaScraperApi(target, key);
       if (!ok) {
@@ -257,6 +265,7 @@ export async function searchLiveEbayProducts(rawQuery, apiKeys = {}, options = {
       };
     } catch (err) {
       notes.push(`${label} ${String(err.message || err).slice(0, 90)}`);
+    }
     }
   }
 
