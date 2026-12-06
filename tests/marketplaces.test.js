@@ -337,3 +337,32 @@ test('T32 DEMAND: TikTok/eBay sold counts become a labelled monthly-units estima
   assert.match(server, /÷ 12 months/, 'the conversion is documented in the label');
   assert.match(server, /DERIVED_UNITS_CAP/, 'derived units are capped so no single listing inflates totals');
 });
+
+test('T32 API: a marketplace-scoped /api/search/live runs end-to-end (no 500s, honest empty state)', async () => {
+  await withServer(async (base) => {
+    for (const platform of ['ebay', 'tiktok']) {
+      const res = await fetch(`${base}/api/search/live`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'x-admin-unlock': '1' },
+        body: JSON.stringify({ query: 'led light', forceLive: true, platform }),
+      });
+      assert.equal(res.status, 200, `${platform} scoped live search must not throw`);
+      const body = await res.json();
+      assert.equal(typeof body.triggeredLive, 'boolean');
+      assert.ok(Array.isArray(body.items), 'items is always an array');
+      assert.ok(body.items.every((p) => p.platform === platform), `${platform} results stay on-platform`);
+      // with no key configured the reason must be explicit, never a silent empty payload
+      if (body.liveCount === 0) assert.ok(body.liveError || body.note, 'an empty live pull explains itself');
+    }
+
+    // the unscoped search still works and never mixes marketplace-only pulls into "All"
+    const all = await fetch(`${base}/api/search/live`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'x-admin-unlock': '1' },
+      body: JSON.stringify({ query: 'kitchen', forceLive: false }),
+    });
+    assert.equal(all.status, 200);
+    const allBody = await all.json();
+    assert.ok(Array.isArray(allBody.items));
+  });
+});

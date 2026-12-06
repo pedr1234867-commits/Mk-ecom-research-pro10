@@ -1733,6 +1733,10 @@ export function createApp() {
       // Amazon + Shopify always; eBay/TikTok only when the user actually scoped the search to that
       // marketplace (that is where a live scrape earns its credits).
       const liveJobs = [];
+      const liveErrors = [];
+      let liveProvider = null;
+      let liveDiagnostics = null;
+      let liveWarning = null;
 
       // 1) Amazon live keyword search — ONE page is ~24 products; when a page comes back thin
       //    and this account isn't burning a metered free/pro credit, top up with page 2 so a
