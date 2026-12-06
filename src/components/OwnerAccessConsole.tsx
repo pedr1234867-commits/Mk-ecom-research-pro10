@@ -15,6 +15,8 @@ import {
   UserX,
   UserCheck,
   AlertTriangle,
+  Copy,
+  Check,
 } from 'lucide-react';
 import { getOwnerPin, getOrCreateClientId } from '../utils/storage';
 
@@ -122,6 +124,7 @@ export const OwnerAccessConsole: React.FC<{ onNotify?: (msg: string) => void; re
   const [loading, setLoading] = useState(false);
   const [busy, setBusy] = useState<string | null>(null);
   const [msg, setMsg] = useState<string | null>(null);
+  const [copied, setCopied] = useState<string | null>(null);
   const [err, setErr] = useState<string | null>(null);
 
   const headers = useCallback((): Record<string, string> => {
@@ -173,6 +176,26 @@ export const OwnerAccessConsole: React.FC<{ onNotify?: (msg: string) => void; re
       window.removeEventListener('focus', onVisible);
     };
   }, [loadOwnerConsole]);
+
+  const copyCode = async (code: string) => {
+    try {
+      await navigator.clipboard.writeText(code);
+    } catch {
+      // clipboard blocked (sandboxed iframe) — select-and-copy fallback
+      const el = document.createElement('textarea');
+      el.value = code;
+      document.body.appendChild(el);
+      el.select();
+      try {
+        document.execCommand('copy');
+      } catch {
+        /* ignore */
+      }
+      document.body.removeChild(el);
+    }
+    setCopied(code);
+    window.setTimeout(() => setCopied((c) => (c === code ? null : c)), 1800);
+  };
 
   const call = async (key: string, url: string, body: Record<string, unknown>, successMsg: string) => {
     setBusy(key);
@@ -330,6 +353,17 @@ export const OwnerAccessConsole: React.FC<{ onNotify?: (msg: string) => void; re
                       <div className="text-[9px] text-slate-500">{timeAgo(f.lastActiveAt)}</div>
                     </td>
                     <td className="px-2 py-1.5 rounded-r-lg text-right">
+                      <div className="inline-flex items-center gap-1">
+                      <button
+                        type="button"
+                        onClick={() => void copyCode(f.code)}
+                        title={`Copy ${f.code}`}
+                        aria-label={`Copy invite code ${f.code}`}
+                        className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-slate-900 border border-slate-700 text-[10px] font-bold text-slate-200 hover:text-white"
+                      >
+                        {copied === f.code ? <Check className="w-3 h-3 text-emerald-400" /> : <Copy className="w-3 h-3" />}
+                        {copied === f.code ? 'Copied' : 'Copy'}
+                      </button>
                       {f.status !== 'revoked' ? (
                         <button
                           type="button"
@@ -346,6 +380,7 @@ export const OwnerAccessConsole: React.FC<{ onNotify?: (msg: string) => void; re
                       ) : (
                         <span className="text-[9.5px] text-slate-500">locked out {timeAgo(f.revokedAt)}</span>
                       )}
+                      </div>
                     </td>
                   </tr>
                 ))}

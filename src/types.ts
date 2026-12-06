@@ -236,6 +236,11 @@ export interface EnrichedProduct {
   freshDropReason?: string | null;
   url?: string;
   imageUrl?: string;
+  /** Provenance of the photo shown on the card (e.g. "Amazon CDN product photo (matched retail listing)"). */
+  imageSource?: string | null;
+  /** ASIN of the retail listing the photo was matched from, when applicable. */
+  imageAsin?: string | null;
+  imageMatchedTitle?: string | null;
   title: string;
   brand?: string;
   category: string;

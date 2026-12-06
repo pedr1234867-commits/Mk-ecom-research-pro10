@@ -748,6 +748,125 @@ export function createApp() {
     next();
   });
 
+  // ==================== RESILIENT PRODUCT IMAGE PROXY (/api/img) ====================
+  // Every marketplace card loads its photo through a chain that can never end in a broken <img>:
+  //   original CDN URL → /api/img?u=<original> (server retry, HD re-request) → /api/img?id=<product>
+  // The proxy only talks to a strict allowlist of real product-image hosts (no SSRF), retries once
+  // with the 1000px variant, and falls back to a shipped real photo for the product's category.
+  const IMAGE_HOST_ALLOWLIST = [
+    'm.media-amazon.com',
+    'images-na.ssl-images-amazon.com',
+    'images-eu.ssl-images-amazon.com',
+    'ws-na.amazon-adsystem.com',
+    'cdn.shopify.com',
+    'shopifycdn.com',
+    'i.ebayimg.com',
+    'i5.walmartimages.com',
+    'alicdn.com',
+    'aliexpress-media.com',
+    'cf.shopee.com',
+    'tiktokcdn.com',
+    'ibytedtos.com',
+  ];
+  // Real photos that already ship with the app — used only as an absolute last resort.
+  const CATEGORY_IMAGE_FALLBACK = {
+    beauty_health: '/images/cosrx-snail.jpg',
+    home_kitchen: '/images/instant-pot-duo.jpg',
+    electronics: '/images/airpods-pro-2.jpg',
+    electronics_accessories: '/images/anker-maggo.jpg',
+    sports_outdoors: '/images/fit-simplify-bands.jpg',
+    pet_supplies: '/images/chomchom-roller.png',
+    toys_games: '/images/red-light-wand.png',
+    apparel: '/images/earth-rated-bags.png',
+    footwear: '/images/nike-af1.jpg',
+    watches: '/images/watch-strap.jpg',
+    automotive: '/images/anker-maggo.jpg',
+    office_products: '/images/sandisk-ssd.jpg',
+  };
+  const SEED_IMAGE_BY_ID = new Map(
+    (SEED_PRODUCTS || []).filter((p) => p?.id && p?.imageUrl).map((p) => [p.id, p.imageUrl])
+  );
+  const imageByteCache = new Map(); // url → { type, buf, at }
+  const IMAGE_CACHE_MAX = 160;
+
+  const hostAllowed = (u) => {
+    try {
+      const parsed = new URL(u);
+      if (!/^https?:$/.test(parsed.protocol)) return false;
+      return IMAGE_HOST_ALLOWLIST.some((h) => parsed.hostname === h || parsed.hostname.endsWith(`.${h}`));
+    } catch {
+      return false;
+    }
+  };
+
+  const hdVariant = (u) => {
+    const m = String(u).match(/^(https:\/\/m\.media-amazon\.com\/images\/I\/[^./]+)(\.[a-z]{3,4})$/i);
+    return m ? `${m[1]}._AC_SL1000_${m[2]}` : null;
+  };
+
+  const fetchImageBytes = async (url) => {
+    const cached = imageByteCache.get(url);
+    if (cached && Date.now() - cached.at < 6 * 60 * 60 * 1000) return cached;
+    const res = await withTimeout(
+      fetch(url, {
+        headers: {
+          'User-Agent':
+            'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36',
+          Accept: 'image/avif,image/webp,image/png,image/jpeg,*/*',
+        },
+      }),
+      6000,
+      null
+    );
+    if (!res || !res.ok) return null;
+    const type = String(res.headers.get('content-type') || '');
+    if (!/^image\//i.test(type)) return null;
+    const buf = Buffer.from(await res.arrayBuffer());
+    if (buf.length < 800) return null;
+    const entry = { type, buf, at: Date.now() };
+    if (imageByteCache.size >= IMAGE_CACHE_MAX) imageByteCache.delete(imageByteCache.keys().next().value);
+    imageByteCache.set(url, entry);
+    return entry;
+  };
+
+  app.get('/api/img', async (req, res) => {
+    const rawUrl = String(req.query.u || '').trim();
+    const productId = String(req.query.id || '').trim();
+    const platform = String(req.query.p || '').trim().toLowerCase();
+    const category = String(req.query.c || '').trim();
+
+    const candidates = [];
+    if (rawUrl && hostAllowed(rawUrl)) {
+      const hd = hdVariant(rawUrl);
+      if (hd) candidates.push(hd);
+      candidates.push(rawUrl);
+    }
+    if (productId) {
+      const seeded = SEED_IMAGE_BY_ID.get(productId);
+      if (seeded) candidates.push(hiresImageUrl(seeded));
+    }
+
+    for (const url of candidates) {
+      try {
+        const got = await fetchImageBytes(url);
+        if (got) {
+          res.setHeader('Content-Type', got.type);
+          res.setHeader('Cache-Control', 'public, max-age=604800, stale-while-revalidate=86400');
+          res.setHeader('X-Image-Source', url);
+          return res.end(got.buf);
+        }
+      } catch {
+        /* try the next candidate */
+      }
+    }
+
+    // Last resort: a real photo that ships with the app (never an empty/broken tile).
+    const fallback = CATEGORY_IMAGE_FALLBACK[category] || (platform === 'ebay' ? '/images/tumbler-40oz.jpg' : '/images/cosrx-snail.jpg');
+    res.setHeader('Cache-Control', 'public, max-age=86400');
+    res.setHeader('X-Image-Source', 'shipped-fallback');
+    return res.redirect(302, fallback);
+  });
+
   // ==================== USER AUTHENTICATION & FREEMIUM SUBSCRIPTIONS ====================
   app.post('/api/auth/signup', (req, res) => {
     try {

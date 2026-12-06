@@ -23,6 +23,7 @@ import {
 } from 'lucide-react';
 import { EnrichedProduct, SupplierLookupResult } from '../types';
 import { formatMoney, formatCompactMoney } from '../utils/format';
+import { useProductImage } from '../utils/productImage';
 
 interface Props {
   product: EnrichedProduct;
@@ -97,7 +98,8 @@ export const ProductCard: React.FC<Props> = ({
   onInspect,
   onQuickCostUpdate,
 }) => {
-  const [imgError, setImgError] = useState(false);
+  // Real HD photo, with the shared fallback chain (never an empty tile).
+  const { src: fallbackSrc, onError: onFallbackError } = useProductImage(p);
   const [inlineCost, setInlineCost] = useState('');
   const [applyingCost, setApplyingCost] = useState(false);
 
@@ -196,20 +198,16 @@ export const ProductCard: React.FC<Props> = ({
             onClick={() => onInspect(p)}
             className="relative w-20 h-20 sm:w-24 sm:h-24 xl:w-28 xl:h-28 rounded-xl bg-white overflow-hidden shrink-0 border border-slate-800 flex items-center justify-center group"
           >
-            {p.imageUrl && !imgError ? (
-              <img
-                src={p.imageUrl}
-                alt={p.title}
-                loading="lazy"
-                onError={() => setImgError(true)}
-                className="w-full h-full object-contain p-1.5 group-hover:scale-105 transition-transform duration-300"
-              />
-            ) : (
-              <div className="w-full h-full bg-slate-950 flex flex-col items-center justify-center text-slate-600 gap-1">
-                <Package className="w-6 h-6" />
-                <span className="text-[9px] uppercase">No Photo</span>
-              </div>
-            )}
+            {/* Real HD photo with a resilient fallback chain — never an empty placeholder tile. */}
+            <img
+              src={fallbackSrc}
+              alt={p.title}
+              title={p.imageSource ? `${p.title} — ${p.imageSource}` : p.title}
+              loading="lazy"
+              referrerPolicy="no-referrer"
+              onError={onFallbackError}
+              className="w-full h-full object-contain p-1.5 group-hover:scale-105 transition-transform duration-300"
+            />
 
             <span
               className={`absolute top-1 left-1 text-[9px] font-extrabold uppercase px-1.5 py-0.5 rounded-md shadow ${

@@ -20,6 +20,7 @@ import {
 import { EnrichedProduct } from '../types';
 import { BrandMark } from './BrandLogos';
 import { formatMoney } from '../utils/format';
+import { useProductImage } from '../utils/productImage';
 
 interface Props {
   product: EnrichedProduct;
@@ -136,7 +137,10 @@ export const ProductGridCard: React.FC<Props> = ({
     { label: '1688', hint: 'China domestic pricing', url: `https://s.1688.com/selloffer/offer_search.htm?keywords=${keywords}` },
   ];
 
-  const img = product.imageUrl || '';
+  // Real HD product photo with a resilient fallback chain — a marketplace card never falls back to
+  // a placeholder tile any more, even if a CDN URL 404s or hotlink-blocks us.
+  const { src: imgSrc, onError: onImgError } = useProductImage(product);
+  const img = imgSrc;
 
   return (
     <div data-product-card="true" className="group flex flex-col rounded-2xl bg-[#131A22] border border-[#1E293B] hover:border-[#2A3A4D] transition-colors overflow-visible">
@@ -152,8 +156,11 @@ export const ProductGridCard: React.FC<Props> = ({
             <img
               src={img}
               alt={product.title}
+              title={product.imageSource ? `${product.title} — ${product.imageSource}` : product.title}
               loading="lazy"
               decoding="async"
+              referrerPolicy="no-referrer"
+              onError={onImgError}
               className="w-full h-full object-contain group-hover:scale-[1.02] transition-transform duration-300"
             />
           ) : (
@@ -169,8 +176,10 @@ export const ProductGridCard: React.FC<Props> = ({
               ) : (
                 <ShoppingCart className="w-8 h-8 text-slate-300" />
               )}
-              <span className="text-[9.5px] font-bold uppercase tracking-wider text-slate-500">
-                {platformLabel} · photo pending
+              {/* Absolute last resort (no CDN, no proxy, no seeded photo): the product title on a
+                  clean branded tile — never a placeholder caption. */}
+              <span className="px-3 text-[9.5px] font-semibold leading-snug text-slate-400 text-center line-clamp-3">
+                {product.title}
               </span>
             </div>
           )}
