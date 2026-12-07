@@ -40,7 +40,9 @@ export const InstallToast: React.FC<{
       role="status"
       data-install-toast={kind}
       className={`fixed z-[60] left-3 right-3 sm:left-auto sm:right-6 sm:max-w-sm bottom-[5.5rem] lg:bottom-6 rounded-xl border px-3 py-2.5 shadow-2xl shadow-black/60 backdrop-blur-md flex items-start gap-2 ${
-        good ? 'border-emerald-500/45 bg-emerald-500/12' : 'border-amber-500/45 bg-amber-500/12'
+        good
+          ? 'border-emerald-500/45 bg-[#08150f] ring-1 ring-emerald-500/15'
+          : 'border-amber-500/45 bg-[#171004] ring-1 ring-amber-500/15'
       }`}
     >
       {kind === 'apk' ? (
