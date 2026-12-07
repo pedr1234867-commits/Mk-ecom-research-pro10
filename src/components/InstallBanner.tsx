@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import { Download, X, Share } from 'lucide-react';
+import { Download, X, Share, PackageOpen } from 'lucide-react';
+import { APK_SIZE_LABEL } from '../utils/apk';
 import { InstallToast } from './InstallToast';
 import type { InstallToastKind } from './InstallToast';
 import {
@@ -55,12 +56,14 @@ export const InstallBanner: React.FC = () => {
       setToast('installed');
       return;
     }
-    if (result === 'shared') setToast('shared');
+    if (result === 'apk') setToast('apk');
+    else if (result === 'shared') setToast('shared');
     else if (result === 'fallback') setToast('fallback');
   }, []);
 
   const platform = detectInstallPlatform();
   const isApple = platform === 'ios-safari' || platform === 'mac-safari';
+  const isAndroid = platform === 'android-apk';
 
   return (
     <>
@@ -71,7 +74,9 @@ export const InstallBanner: React.FC = () => {
             <div className="min-w-0 flex-1">
               <div className="text-[12.5px] font-extrabold text-white leading-tight">Install Mk EcomResearch Pro</div>
               <div className="text-[11px] text-slate-400 leading-snug mt-0.5">
-                {isApple
+                {isAndroid
+                  ? `Direct .apk download (${APK_SIZE_LABEL}) — tap Open to install, no browser menu.`
+                  : isApple
                   ? 'Full-screen, offline-friendly, MK icon on your home screen.'
                   : 'Runs in its own window like a native app — no browser tabs.'}
               </div>
@@ -81,8 +86,14 @@ export const InstallBanner: React.FC = () => {
                   onClick={handleInstall}
                   className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-slate-950 text-[11.5px] font-extrabold transition-colors"
                 >
-                  {isApple ? <Share className="w-3.5 h-3.5" /> : <Download className="w-3.5 h-3.5" />}
-                  Install App
+                  {isAndroid ? (
+                    <PackageOpen className="w-3.5 h-3.5" />
+                  ) : isApple ? (
+                    <Share className="w-3.5 h-3.5" />
+                  ) : (
+                    <Download className="w-3.5 h-3.5" />
+                  )}
+                  {isAndroid ? 'Download APK' : 'Install App'}
                 </button>
                 <button type="button" onClick={handleClose} className="text-[11px] font-semibold text-slate-400 hover:text-slate-200 px-1">
                   Not now
@@ -95,7 +106,12 @@ export const InstallBanner: React.FC = () => {
           </div>
         </div>
       )}
-      <InstallToast kind={toast} isApple={isApple} onClose={() => setToast(null)} />
+      <InstallToast
+        kind={toast}
+        isApple={isApple}
+        onClose={() => setToast(null)}
+
+      />
     </>
   );
 };

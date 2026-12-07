@@ -8,7 +8,9 @@
  * - Detects when the app is already running inside the installed standalone app.
  */
 
-export type InstallPlatform = 'chromium' | 'ios-safari' | 'mac-safari' | 'other';
+import { isAndroidDevice, isApkAvailable, startApkDownload } from './apk';
+
+export type InstallPlatform = 'chromium' | 'ios-safari' | 'mac-safari' | 'android-apk' | 'other';
 
 interface BeforeInstallPromptEvent extends Event {
   prompt: () => Promise<void>;
@@ -94,6 +96,8 @@ export function canInstall(): boolean {
 
 export function detectInstallPlatform(): InstallPlatform {
   if (typeof navigator === 'undefined') return 'other';
+  // Android gets the signed .apk — one tap, no browser menu, on every Android browser.
+  if (isAndroidDevice()) return 'android-apk';
   const ua = navigator.userAgent || '';
   const isIOS =
     /iPad|iPhone|iPod/.test(ua) ||
@@ -140,7 +144,7 @@ export async function waitForPrompt(maxMs = 1500): Promise<boolean> {
   return hasNativePrompt();
 }
 
-export type InstallFlowResult = 'installed' | 'dismissed' | 'shared' | 'fallback';
+export type InstallFlowResult = 'installed' | 'dismissed' | 'shared' | 'apk' | 'fallback';
 
 /**
  * One tap, zero instructions:
@@ -152,6 +156,14 @@ export type InstallFlowResult = 'installed' | 'dismissed' | 'shared' | 'fallback
 export async function runInstallFlow(): Promise<InstallFlowResult> {
   if (!canInstall()) return 'dismissed';
   const platform = detectInstallPlatform();
+
+  // --- Android: straight to the official signed APK (no browser menu, no confusion) ---
+  // If the APK has not been deployed yet we quietly continue into the normal PWA prompt below,
+  // so the button is never broken.
+  if (platform === 'android-apk') {
+    const ready = await isApkAvailable();
+    if (ready && startApkDownload()) return 'apk';
+  }
 
   if (platform === 'ios-safari' || platform === 'mac-safari') {
     const nav = navigator as Navigator & { share?: (data?: ShareData) => Promise<void> };

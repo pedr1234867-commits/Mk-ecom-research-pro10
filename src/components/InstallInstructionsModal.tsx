@@ -1,7 +1,15 @@
-import React from 'react';
+import React, { useState } from 'react';
 import { createPortal } from 'react-dom';
-import { X, Share, Plus, MonitorDown, Download, MoreVertical, Smartphone, CheckCircle2, ArrowRight } from 'lucide-react';
+import { X, Share, Plus, MonitorDown, Download, MoreVertical, Smartphone, CheckCircle2, ArrowRight, PackageOpen } from 'lucide-react';
 import { detectInstallPlatform } from '../utils/pwa';
+import {
+  APK_DOWNLOAD_MESSAGE,
+  APK_FILE_NAME,
+  APK_SIZE_LABEL,
+  isAndroidDevice,
+  isApkAvailable,
+  startApkDownload,
+} from '../utils/apk';
 
 interface Props {
   open: boolean;
@@ -13,18 +21,39 @@ interface Props {
  * (iPhone / iPad Safari, macOS Safari) plus a graceful fallback for other browsers.
  */
 export const InstallInstructionsModal: React.FC<Props> = ({ open, onClose }) => {
+  const [apkState, setApkState] = useState<'idle' | 'checking' | 'missing'>('idle');
+
+  const handleApkDownload = async () => {
+    setApkState('checking');
+    const ready = await isApkAvailable();
+    if (ready && startApkDownload()) {
+      setApkState('idle');
+      return;
+    }
+    setApkState('missing');
+  };
+
   if (!open) return null;
 
   const platform = detectInstallPlatform();
   const isIOS = platform === 'ios-safari';
   const isMacSafari = platform === 'mac-safari';
 
-  const title = isIOS ? 'Add to Home Screen' : isMacSafari ? 'Add to Dock' : 'Install Mk EcomResearch Pro';
-  const subtitle = isIOS
-    ? 'Mk EcomResearch Pro · MK icon on your home screen'
-    : isMacSafari
-      ? 'Mk EcomResearch Pro · opens in its own window'
-      : 'Mk EcomResearch Pro · add it to your desktop in one click';
+  const isAndroid = isAndroidDevice();
+  const title = isAndroid
+    ? 'Download MkEcomPro.apk'
+    : isIOS
+      ? 'Add to Home Screen'
+      : isMacSafari
+        ? 'Add to Dock'
+        : 'Install Mk EcomResearch Pro';
+  const subtitle = isAndroid
+    ? `Official signed Android app · ${APK_SIZE_LABEL} · one tap`
+    : isIOS
+      ? 'Mk EcomResearch Pro · MK icon on your home screen'
+      : isMacSafari
+        ? 'Mk EcomResearch Pro · opens in its own window'
+        : 'Mk EcomResearch Pro · add it to your desktop in one click';
   const step2Label = isIOS ? 'Add to Home Screen' : isMacSafari ? 'Add to Dock' : 'Install app';
 
   // Portaled to <body> so the overlay is always viewport-centred, even when triggered
@@ -46,6 +75,35 @@ export const InstallInstructionsModal: React.FC<Props> = ({ open, onClose }) => 
         </div>
 
         <div className="p-4 space-y-3">
+          {/* ===== Direct signed APK — works on Mi Browser, Chrome, WhatsApp, Samsung Internet ===== */}
+          <div className="rounded-xl border border-emerald-500/40 bg-emerald-500/10 p-3">
+            <button
+              type="button"
+              onClick={handleApkDownload}
+              disabled={apkState === 'checking'}
+              data-apk-download="true"
+              className="w-full inline-flex items-center justify-center gap-2 py-3 rounded-xl bg-emerald-500 hover:bg-emerald-400 disabled:opacity-70 text-slate-950 text-[13.5px] font-extrabold transition-colors"
+            >
+              <PackageOpen className="w-4 h-4" />
+              {apkState === 'checking' ? 'Preparing download…' : `Download Android APK (${APK_SIZE_LABEL})`}
+            </button>
+            {apkState === 'missing' && (
+              <div
+                data-apk-missing="true"
+                className="mt-2 rounded-lg border border-amber-500/40 bg-amber-500/10 px-2.5 py-2 text-[10.5px] leading-snug text-amber-100"
+              >
+                The APK file is not published yet. Use your browser’s “Install app” / “Add to Home screen”
+                option below — it installs the exact same app, instantly.
+              </div>
+            )}
+            <div className="mt-2 text-[10.5px] leading-snug text-emerald-100/90">
+              {APK_DOWNLOAD_MESSAGE} If the browser asks, allow “Install unknown apps” for this browser.
+            </div>
+            <div className="mt-1 text-[10px] text-emerald-200/60">
+              File: {APK_FILE_NAME} · works on Mi Browser, Chrome, WhatsApp, Samsung Internet.
+            </div>
+          </div>
+
           {(isIOS || isMacSafari) ? (
             <>
               <Step
