@@ -580,6 +580,8 @@ export function enrichProduct(product, settings = {}, options = {}) {
     category: merged.category,
     sellingPrice: financials.inputs.sellingPrice,
     netProfit: financials.active.netProfit,
+    // Amazon's own "3K+ bought in past month" badge (real published data) outranks every curve.
+    soldBadge: merged.soldBadge || null,
   });
 
   // Shopify stores have NO Amazon BSR — never leave a Shopify card empty or asking for one.
@@ -2463,6 +2465,10 @@ export function createApp() {
           ...(df.seller ? ['seller'] : []),
           ...(df.rating != null ? ['rating'] : []),
           ...(df.reviews != null ? ['reviews'] : []),
+          ...(df.imageUrl ? ['image'] : []),
+          ...(df.soldUnits != null ? ['soldBadge'] : []),
+          ...(df.sellersCount != null ? ['sellers'] : []),
+          ...(df.amazonIsSeller != null ? ['amazonSeller'] : []),
         ]),
       ];
 
@@ -2477,6 +2483,19 @@ export function createApp() {
         sellerName: df.seller || (freshUsable ? fresh.sellerName : null) || cachedCard.sellerName || null,
         rating: df.rating ?? (freshUsable ? fresh.rating : null) ?? cachedCard.rating ?? null,
         ratingsTotal: df.reviews ?? (freshUsable ? fresh.ratingsTotal : null) ?? cachedCard.ratingsTotal ?? null,
+        // Main product photo straight off the live /dp page — fills the empty card image in the
+        // SAME call that refreshes BSR, reviews, rating and price (one ScraperAPI credit).
+        ...(df.imageUrl
+          ? {
+              imageUrl: df.imageUrl,
+              imageSource: 'Live Amazon /dp main product photo (matched to this ASIN)',
+            }
+          : {}),
+        // Amazon's own real sales badge + the competition signals (sellers / Amazon-as-seller).
+        soldBadge: df.soldBadge ?? cachedCard.soldBadge ?? null,
+        soldUnits: df.soldUnits ?? cachedCard.soldUnits ?? null,
+        sellersCount: df.sellersCount ?? cachedCard.sellersCount ?? null,
+        amazonIsSeller: df.amazonIsSeller ?? cachedCard.amazonIsSeller ?? null,
         sellingPrice:
           df.price != null
             ? { value: df.price, status: 'verified', source: `Amazon /dp buy box (live · ${direct.label})` }
@@ -2571,6 +2590,11 @@ export function createApp() {
         ratingsTotal: merged.ratingsTotal ?? null,
         sellingPrice: enriched.financials?.inputs?.sellingPrice?.value ?? null,
         monthlyUnits: enriched.bsrDemand?.monthlyUnits?.value ?? null,
+        imageUrl: merged.imageUrl || null,
+        soldBadge: merged.soldBadge || null,
+        soldUnits: merged.soldUnits ?? null,
+        sellersCount: merged.sellersCount ?? null,
+        amazonIsSeller: merged.amazonIsSeller ?? null,
         fields: merged.verifiedFields || [],
       };
 
@@ -2583,6 +2607,10 @@ export function createApp() {
         asin: extracted,
         bsr: verified.bsr,
         monthlySales: verified.monthlyUnits,
+        soldBadge: verified.soldBadge,
+        sellersCount: verified.sellersCount,
+        amazonIsSeller: verified.amazonIsSeller,
+        imageUrl: verified.imageUrl,
         category: verified.category,
         product: enriched,
         verified,
@@ -2701,6 +2729,13 @@ export function createApp() {
         sellerName: df.seller || (freshUsable ? fresh.sellerName : null) || cachedCard.sellerName || null,
         rating: df.rating ?? (freshUsable ? fresh.rating : null) ?? cachedCard.rating ?? null,
         ratingsTotal: df.reviews ?? (freshUsable ? fresh.ratingsTotal : null) ?? cachedCard.ratingsTotal ?? null,
+        ...(df.imageUrl
+          ? { imageUrl: df.imageUrl, imageSource: 'Live Amazon /dp main product photo (matched to this ASIN)' }
+          : {}),
+        soldBadge: df.soldBadge ?? cachedCard.soldBadge ?? null,
+        soldUnits: df.soldUnits ?? cachedCard.soldUnits ?? null,
+        sellersCount: df.sellersCount ?? cachedCard.sellersCount ?? null,
+        amazonIsSeller: df.amazonIsSeller ?? cachedCard.amazonIsSeller ?? null,
         sellingPrice:
           df.price != null
             ? { value: df.price, status: 'verified', source: `Amazon /dp buy box (live · ${direct.label})` }
@@ -2730,6 +2765,10 @@ export function createApp() {
         asin,
         bsr,
         monthlySales,
+        soldBadge: merged.soldBadge || null,
+        sellersCount: merged.sellersCount ?? null,
+        amazonIsSeller: merged.amazonIsSeller ?? null,
+        imageUrl: merged.imageUrl || null,
         category: enriched.bsrDemand?.bsr?.source || merged.bsrCategory || null,
         categoryLabel: merged.bsrCategory || null,
         seller: merged.sellerName || null,

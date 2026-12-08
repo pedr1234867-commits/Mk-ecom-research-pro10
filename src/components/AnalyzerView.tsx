@@ -19,6 +19,9 @@ import {
   Download,
   Check,
   Info,
+  Factory,
+  ShieldAlert,
+  Users,
 } from 'lucide-react';
 import {
   EnrichedProduct,
@@ -37,6 +40,7 @@ import { AskAIHunter } from './AskAIHunter';
 import { buildTrends, buildOpportunity } from '../utils/opportunity';
 import { applyBrandGuard } from '../utils/brandGuard';
 import { formatMoney, formatCompactMoney } from '../utils/format';
+import { alibabaSearchUrl } from '../utils/supplierLinks';
 import { getAuthToken, getByokKey, getOrCreateClientId, getOwnerPin } from '../utils/storage';
 
 const LockIcon = () => (
@@ -137,12 +141,20 @@ export const AnalyzerView: React.FC<Props> = ({
           onProductUpdated(out.product);
         }
         const v = out?.verified || {};
+        // One click refreshes the whole card: BSR, reviews, rating, price, main image, sales badge,
+        // seller count — spell out exactly what came back so nothing looks silently stale.
+        const synced = [
+          v.bsr ? `BSR #${Number(v.bsr).toLocaleString()}` : null,
+          v.monthlyUnits ? `${Number(v.monthlyUnits).toLocaleString()}/mo` : null,
+          v.soldBadge ? `“${v.soldBadge}”` : null,
+          v.ratingsTotal ? `★ ${v.rating ?? '—'} · ${Number(v.ratingsTotal).toLocaleString()} reviews` : null,
+          v.sellersCount != null ? `${v.sellersCount} sellers` : null,
+          v.imageUrl ? 'main image' : null,
+        ].filter(Boolean);
         setDpNotice(
           out?.ok
-            ? v.bsr
-              ? `Verified from the live Amazon page and saved · BSR #${Number(v.bsr).toLocaleString()}${
-                  v.monthlyUnits ? ` · ${Number(v.monthlyUnits).toLocaleString()}/mo` : ''
-                }`
+            ? v.bsr || synced.length
+              ? `Live sync complete — ${synced.join(' · ')} (saved)`
               : out.note || 'Live page saved — Amazon publishes no BSR for this ASIN, so sales stay blank (no fake numbers).'
             : out?.errorMessage || 'Real /dp fetch failed — nothing was invented.'
         );
@@ -444,6 +456,16 @@ export const AnalyzerView: React.FC<Props> = ({
                 >
                   Google Trends <ExternalLink className="w-2.5 h-2.5" />
                 </a>
+                <a
+                  href={alibabaSearchUrl(draft.title || draft.asin || 'product')}
+                  target="_blank"
+                  rel="noreferrer"
+                  data-alibaba-link="true"
+                  title={`Live Alibaba supplier quotes for “${(draft.title || '').slice(0, 60)}”`}
+                  className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-[#131A22] border border-[#1E293B] text-orange-300 hover:text-orange-200 font-semibold"
+                >
+                  <Factory className="w-2.5 h-2.5" /> Find on Alibaba
+                </a>
               </div>
 
               {/* ============ REAL /dp/{asin} DATA — zero fake numbers ============ */}
@@ -474,6 +496,42 @@ export const AnalyzerView: React.FC<Props> = ({
                     <span className="rounded-md border border-amber-500/25 bg-amber-500/10 px-1.5 py-0.5 text-[10px] font-bold text-amber-300">
                       ★ {draft.rating}
                       {draft.ratingsTotal ? ` · ${Number(draft.ratingsTotal).toLocaleString()} reviews` : ''}
+                    </span>
+                  )}
+                  {draft.soldBadge && (
+                    <span
+                      data-sold-badge="true"
+                      className="inline-flex items-center gap-1 rounded-md border border-emerald-500/35 bg-emerald-500/15 px-1.5 py-0.5 text-[10px] font-bold text-emerald-200"
+                      title="Amazon publishes this number on the live listing — real sales, not a curve"
+                    >
+                      <Flame className="w-2.5 h-2.5" /> {draft.soldBadge}
+                    </span>
+                  )}
+                  {draft.sellersCount != null && (
+                    <span
+                      data-sellers-count={draft.sellersCount}
+                      className={`inline-flex items-center gap-1 rounded-md border px-1.5 py-0.5 text-[10px] font-bold ${
+                        draft.sellersCount >= 10
+                          ? 'border-amber-500/35 bg-amber-500/10 text-amber-300'
+                          : 'border-[#1E293B] bg-[#131A22] text-slate-300'
+                      }`}
+                      title={
+                        draft.sellersCount >= 10
+                          ? '10+ sellers on this ASIN ⇒ wholesale / arbitrage play, not a private label'
+                          : 'How many sellers share this ASIN on Amazon'
+                      }
+                    >
+                      <Users className="w-2.5 h-2.5" /> {draft.sellersCount} sellers
+                      {draft.sellersCount >= 10 ? ' · wholesale' : ''}
+                    </span>
+                  )}
+                  {draft.amazonIsSeller === true && (
+                    <span
+                      data-amazon-seller="true"
+                      className="inline-flex items-center gap-1 rounded-md border border-rose-500/40 bg-rose-500/15 px-1.5 py-0.5 text-[10px] font-bold text-rose-200"
+                      title="Amazon itself is the seller — a new private-label seller cannot win the buy box here"
+                    >
+                      <ShieldAlert className="w-2.5 h-2.5" /> Amazon sells this
                     </span>
                   )}
                   {draft.asin ? (
@@ -1414,6 +1472,28 @@ export const AnalyzerView: React.FC<Props> = ({
               )}
 
               <div>
+                <div className="flex items-center justify-between mb-1">
+                  <label className="block text-[11px] text-slate-400">Returns / Damage Buffer (%)</label>
+                  {f.active.returnBuffer && <ProvenanceBadge status={f.active.returnBuffer.status} compact />}
+                </div>
+                <input
+                  type="number"
+                  step="0.5"
+                  min="0"
+                  max="50"
+                  data-return-buffer="true"
+                  defaultValue={Number(((draft.returnBufferPct || 0) * 100).toFixed(1))}
+                  key={`buffer-${draft.id}`}
+                  onBlur={(e) => recalc({ returnBufferPct: Math.min(50, Math.max(0, Number(e.target.value) || 0)) / 100 })}
+                  placeholder="e.g. 6 — refunds, returns & damaged units"
+                  className="w-full rounded-lg bg-slate-950 border border-slate-800 px-2.5 py-1.5 text-xs text-white focus:outline-none focus:border-sky-500"
+                />
+                <div className="text-[10px] text-slate-500 mt-0.5">
+                  Real Net Profit = price − landed cost − fees − PPC − this buffer.
+                </div>
+              </div>
+
+              <div>
                 <label className="block text-[11px] text-slate-400 mb-1">MOQ (Initial Order Units)</label>
                 <input
                   type="number"
@@ -1496,6 +1576,9 @@ export const AnalyzerView: React.FC<Props> = ({
                           { label: 'Outbound Fulfillment Shipping', metric: f.shopify.outboundShipping!, negative: true },
                           { label: 'Marketing / Ad CPA', metric: f.shopify.adCpa!, negative: true },
                         ]),
+                ...(active.returnBuffer && active.returnBuffer.value !== null && active.returnBuffer.value > 0
+                  ? [{ label: 'Returns / Damage Buffer', metric: active.returnBuffer, negative: true }]
+                  : []),
                 { label: '= Total Platform & Fulfillment Fees', metric: active.totalFees, highlight: 'bg-slate-900/90 font-semibold' },
               ].map((row, idx) => (
                 <div key={idx} className={`px-3 py-2.5 flex items-center justify-between gap-2 ${row.highlight || ''}`}>

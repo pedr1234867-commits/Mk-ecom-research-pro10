@@ -668,13 +668,28 @@ export async function searchLiveAmazonProducts(rawQuery, apiKeys = {}, page = 1)
  * Anything Amazon does not publish stays null — this function never guesses.
  */
 export function parseAmazonHtmlFields(rawHtml) {
-  const out = { title: null, price: null, bsr: null, bsrCategory: null, seller: null, shipsFrom: null, rating: null, reviews: null };
+  const out = {
+    title: null,
+    price: null,
+    bsr: null,
+    bsrCategory: null,
+    seller: null,
+    shipsFrom: null,
+    rating: null,
+    reviews: null,
+    // ---- live-sync extras (all read straight off the /dp page, never guessed) ----
+    imageUrl: null,        // main product photo (hi-res when Amazon publishes it)
+    soldBadge: null,       // Amazon's own "3K+ bought in past month" text
+    soldUnits: null,       // that badge converted to a number (3000)
+    sellersCount: null,    // how many sellers hold this ASIN ("12 new offers")
+    amazonIsSeller: null,  // true when Amazon itself is the seller (red flag for new sellers)
+  };
   if (!rawHtml || typeof rawHtml !== 'string') return out;
   // decode the entities Amazon uses inside rank/seller lines so we never store "Home &amp;"
   const html = rawHtml.replace(/&amp;/g, '&').replace(/&#39;/g, "'").replace(/&quot;/g, '"');
 
   const titleMatch =
-    html.match(/<span[^>]*id="productTitle"[^>]*>([\s\S]*?)<\/span>/i) || html.match(/<title>([^<]+)<\/title>/i);
+    html.match(/<span[^>]*id=["']productTitle["'][^>]*>([\s\S]*?)<\/span>/i) || html.match(/<title>([^<]+)<\/title>/i);
   if (titleMatch) {
     const cleaned = titleMatch[1].replace(/<[^>]+>/g, '').replace(/^Amazon\.com\s*:\s*/i, '').trim();
     if (cleaned && cleaned.length > 4 && !/^amazon\.com$/i.test(cleaned)) out.title = cleaned;
@@ -716,18 +731,28 @@ export function parseAmazonHtmlFields(rawHtml) {
     const n = Number(String(m[1]).replace(/,/g, ''));
     if (Number.isFinite(n) && n > 0) {
       out.bsr = n;
-      out.bsrCategory = String(m[2]).replace(/\s+/g, ' ').replace(/[\s,(.-]+$/, '').trim().slice(0, 60);
+      out.bsrCategory = String(m[2])
+        .replace(/\s+/g, ' ')
+        .split(/\s+(?:Ships from|Sold by|See Top|Date First|Customer reviews|Return policy|Best Sellers Rank)\b/i)[0]
+        .replace(/[\s,(.-]+$/, '')
+        .trim()
+        .slice(0, 60);
       break;
     }
   }
 
   const sellerMatch =
-    html.match(/id="sellerProfileTriggerId"[^>]*>([^<]{2,60})</i) ||
-    html.match(/Sold by[\s\S]{0,80}?>([A-Za-z0-9][^<>]{1,60})</i) ||
+    html.match(/id=["']sellerProfileTriggerId["'][^>]*>([^<]{2,60})</i) ||
+    html.match(/id=["']merchant-info["'][^>]*>[\s\S]{0,200}?Sold by\s+(?:<[^>]{0,120}>\s*)?([A-Za-z0-9][^<>.\n]{1,58})/i) ||
+    html.match(/Sold by\s+(?:<[^>]{0,120}>\s*)?([A-Za-z0-9][^<>.\n]{1,58})/i) ||
+    html.match(/Sold by\s*:?\s*<[^>]*>\s*([A-Za-z0-9][^<>]{1,60})</i) ||
+    html.match(/Sold by[\s\S]{0,40}?>\s*([A-Za-z0-9][^<>]{1,60})</i) ||
     html.match(/"merchantName"\s*:\s*"([^"]{2,60})"/i);
   if (sellerMatch) {
     const v = sellerMatch[1].replace(/\s+/g, ' ').trim();
-    if (v && !/^(see|details|amazon)$/i.test(v)) out.seller = v;
+    // A real seller name never looks like "1,235 ratings" / "4.6 out of 5 stars".
+    const looksLikeMetric = /\d[\d,.]*\s*(ratings?|reviews?|stars?|out of)/i.test(v) || /^[\d.,]+$/.test(v);
+    if (v && !looksLikeMetric && !/^(see|details|amazon)$/i.test(v)) out.seller = v;
   }
 
   const shipsFromMatch = html.match(/Ships from[\s\S]{0,120}?>\s*([A-Za-z0-9][^<>]{1,40})</i);
@@ -739,10 +764,66 @@ export function parseAmazonHtmlFields(rawHtml) {
     if (r > 0 && r <= 5) out.rating = r;
   }
 
-  const reviewsMatch = html.match(/id="acrCustomerReviewText"[^>]*>\s*([\d,]+)/i) || html.match(/"reviewCount"\s*:\s*"?([\d,]+)/i);
+  const reviewsMatch = html.match(/id=["']acrCustomerReviewText["'][^>]*>\s*([\d,]+)/i) || html.match(/"reviewCount"\s*:\s*"?([\d,]+)/i);
   if (reviewsMatch) {
     const rv = Number(String(reviewsMatch[1]).replace(/,/g, ''));
     if (Number.isFinite(rv) && rv > 0) out.reviews = rv;
+  }
+
+  // ---- MAIN PRODUCT IMAGE ----------------------------------------------------------------
+  // hiRes / large come from Amazon's own dynamic-image JSON (highest quality), then the
+  // #landingImage tag, then the OpenGraph image. Real URL only — never a placeholder.
+  const imageMatch =
+    html.match(/"hiRes"\s*:\s*"(https?:\/\/[^"]+?)"/i) ||
+    html.match(/"large"\s*:\s*"(https?:\/\/[^"]+?)"/i) ||
+    html.match(/id=["']landingImage["'][^>]*?src=["'](https?:\/\/[^"']+?)["']/i) ||
+    html.match(/id=["']landingImage["'][^>]*?data-old-hires=["'](https?:\/\/[^"']+?)["']/i) ||
+    html.match(/<meta[^>]+property="og:image"[^>]+content="(https?:\/\/[^"]+?)"/i);
+  if (imageMatch) out.imageUrl = imageMatch[1].replace(/&amp;/g, '&');
+
+  // ---- "X+ bought in past month" — Amazon's own REAL sales badge ---------------------------
+  // This is the single most accurate monthly-velocity signal on the page, so it is captured
+  // verbatim (text + numeric) and used ahead of any curve.
+  const badgeMatch =
+    text.match(/([\d][\d.,]*\s*[KkMm]?\s*\+?)\s*(?:bought|purchased) in (?:the )?past month/i) ||
+    html.match(/([\d][\d.,]*\s*[KkMm]?\s*\+?)\s*(?:bought|purchased) in (?:the )?past month/i);
+  if (badgeMatch) {
+    const raw = `${badgeMatch[1].replace(/\s+/g, '').replace(/\+$/, '')}+ bought in past month`;
+    const m = badgeMatch[1].replace(/\s+/g, '').match(/([\d.,]+)([KkMm])?/);
+    if (m) {
+      const base = Number(String(m[1]).replace(/,/g, ''));
+      const mult = m[2] ? (m[2].toLowerCase() === 'k' ? 1000 : 1000000) : 1;
+      if (Number.isFinite(base) && base > 0) {
+        out.soldBadge = raw;
+        out.soldUnits = Math.round(base * mult);
+      }
+    }
+  }
+
+  // ---- NUMBER OF SELLERS on this ASIN -----------------------------------------------------
+  // Amazon prints it next to the offer box: "New (12) from $x", "12 new offers", "X offers from".
+  const sellerCountMatch =
+    html.match(/New\s*\(\s*(\d{1,4})\s*\)\s*from/i) ||
+    html.match(/\(\s*(\d{1,4})\s*new offers?\s*\)/i) ||
+    html.match(/(\d{1,4})\s+new offers?\s*(?:from|on Amazon)/i) ||
+    html.match(/(\d{1,4})\s+offers?\s+from/i) ||
+    text.match(/Other Sellers on Amazon[\s\S]{0,200}?(\d{1,4})\s+(?:new )?offers?/i);
+  if (sellerCountMatch) {
+    const c = Number(String(sellerCountMatch[1]).replace(/,/g, ''));
+    if (Number.isFinite(c) && c > 0) out.sellersCount = Math.min(9999, c);
+  }
+
+  // ---- IS AMAZON ITSELF THE SELLER? -------------------------------------------------------
+  // The merchant-info block states the real seller; only trust it when it names Amazon.
+  const amazonSeller =
+    /^\s*amazon(\.com)?(\s+services)?(\s+resale)?(\s+llc)?\s*$/i.test(String(out.seller || '').trim()) ||
+    /Sold by\s*(?:<[^>]{0,200}>\s*)*Amazon(\.com)?(\s+Services)?\b/i.test(html) ||
+    /id=["']sellerProfileTriggerId["'][^>]*>\s*Amazon(\.com)?\s*</i.test(html);
+  if (out.seller || amazonSeller) {
+    out.amazonIsSeller = Boolean(amazonSeller || /amazon/i.test(String(out.seller || '')));
+  }
+  if (out.amazonIsSeller) {
+    out.seller = out.seller && /amazon/i.test(out.seller) ? out.seller : 'Amazon.com';
   }
 
   return out;

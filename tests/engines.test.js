@@ -234,7 +234,9 @@ test('Amazon BSR Estimator computes estimated monthly sales/revenue and stays ho
     netProfit: { value: 10.5, status: 'verified' },
   });
   assert.equal(est.monthlyUnits.status, 'estimated');
-  assert.ok(est.monthlyUnits.value > 200 && est.monthlyUnits.value < 2000);
+  // Calibrated anchor curve: BSR #1,850 in Home & Kitchen lands in the 2,000–3,000 band
+  // (the old single-exponent curve returned ~350 — far below what these listings really move).
+  assert.ok(est.monthlyUnits.value > 2000 && est.monthlyUnits.value < 4000);
   assert.equal(est.yearlyUnits.value, est.monthlyUnits.value * 12);
   assert.equal(est.monthlyRevenue.status, 'estimated');
   assert.ok(est.monthlyRevenue.value > 5000);

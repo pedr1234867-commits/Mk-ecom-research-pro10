@@ -21,6 +21,7 @@ import { EnrichedProduct } from '../types';
 import { BrandMark } from './BrandLogos';
 import { formatMoney } from '../utils/format';
 import { useProductImage } from '../utils/productImage';
+import { alibabaSearchUrl } from '../utils/supplierLinks';
 
 interface Props {
   product: EnrichedProduct;
@@ -503,6 +504,17 @@ export const ProductGridCard: React.FC<Props> = ({
               title="Check real search demand on Google Trends"
             >
               Google Trends <ExternalLink className="w-2.5 h-2.5" />
+            </a>
+            <span className="text-slate-700">·</span>
+            <a
+              href={alibabaSearchUrl(product.title || product.asin || 'product')}
+              target="_blank"
+              rel="noopener noreferrer"
+              data-alibaba-link="true"
+              className="inline-flex items-center gap-0.5 text-slate-400 hover:text-orange-300 font-semibold"
+              title="Search live Alibaba supplier quotes for this exact title"
+            >
+              Alibaba <ExternalLink className="w-2.5 h-2.5" />
             </a>
           </div>
         </div>

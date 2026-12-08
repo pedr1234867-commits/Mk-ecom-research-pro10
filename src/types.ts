@@ -16,6 +16,8 @@ export interface TrackedMetric {
 
 export interface ChannelSummary {
   referralFee?: TrackedMetric;
+  /** Returns / refunds / damaged-goods buffer (user-set % of the selling price). */
+  returnBuffer?: TrackedMetric;
   /** TikTok / eBay marketplace commission line. */
   marketplaceFee?: TrackedMetric;
   /** TikTok creator / affiliate commission line. */
@@ -63,6 +65,9 @@ export interface FinancialsResult {
   /** eBay: 13.25% final value fee + $0.30 order fee. */
   ebay?: ChannelSummary;
   active: ChannelSummary;
+  /** Returns / damage buffer % applied to every channel. */
+  returnBufferPct?: number;
+  returnBuffer?: TrackedMetric;
   sensitivity: SensitivityRow[];
   dataIntegrity: {
     counts: { verified: number; estimated: number; missing: number };
@@ -224,6 +229,14 @@ export interface EnrichedProduct {
   isFba?: boolean | null;
   /** Real category from the Amazon Best Sellers Rank line. */
   bsrCategory?: string | null;
+  /** Amazon's own social proof, verbatim: “3K+ bought in past month”. */
+  soldBadge?: string | null;
+  /** That badge as a number (3000) — real published volume, preferred over the BSR curve. */
+  soldUnits?: number | null;
+  /** How many sellers share this ASIN (10+ ⇒ wholesale/arbitrage, not private label). */
+  sellersCount?: number | null;
+  /** True when Amazon itself is the seller — a red flag for a new private-label seller. */
+  amazonIsSeller?: boolean | null;
   bsrSource?: string | null;
   /** Which fields this product's real /dp page actually returned. */
   verifiedFields?: string[];
@@ -256,6 +269,8 @@ export interface EnrichedProduct {
   shippingMode?: string;
   customsDutyRate?: number;
   adTacosRate?: number;
+  /** Returns / refunds / damage buffer as a fraction (0.06 = 6% of the selling price). */
+  returnBufferPct?: number;
   shopifyPlan?: string;
   useThirdPartyGateway?: boolean;
   isQ4Peak?: boolean;

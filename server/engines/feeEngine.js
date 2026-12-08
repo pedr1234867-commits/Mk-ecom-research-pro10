@@ -420,6 +420,9 @@ export function calculateFinancials(input = {}) {
   const weightLb = normalizeField(input.weightLb, 'Product weight not provided');
   const customsDutyRate = Number(input.customsDutyRate ?? 0); // e.g., 0.05 = 5%
   const adTacosRate = Number(input.adTacosRate ?? 0); // Amazon PPC TACoS e.g., 0.10 = 10%
+  // Returns / damaged-goods / refund buffer (e.g. 0.05 = 5% of the selling price). Real sellers
+  // always leak money here, so it belongs in Net Profit instead of being silently ignored.
+  const returnBufferPct = Math.min(0.5, Math.max(0, Number(input.returnBufferPct ?? 0)));
   const shopifyCpa = normalizeField(
     input.shopifyCpa !== undefined && input.shopifyCpa !== null
       ? input.shopifyCpa
@@ -512,6 +515,17 @@ export function calculateFinancials(input = {}) {
           source: `Estimated PPC spend (${round2(adTacosRate * 100)}% TACoS)`,
         };
 
+  const returnBuffer =
+    returnBufferPct <= 0
+      ? { value: 0, status: 'verified', source: 'Returns / damage buffer set to 0%' }
+      : sellingPrice.status === 'missing'
+      ? { value: null, status: 'missing', source: 'Selling price required for the returns buffer %' }
+      : {
+          value: round2(sellingPrice.value * returnBufferPct),
+          status: 'estimated',
+          source: `Returns / refunds / damage buffer (${round2(returnBufferPct * 100)}% of selling price)`,
+        };
+
   const amazonMissing = [];
   if (sellingPrice.status === 'missing') amazonMissing.push('Selling Price');
   if (landedUnitCost.status === 'missing') amazonMissing.push(...(landedUnitCost.missingDependencies || ['Landed Cost']));
@@ -522,7 +536,8 @@ export function calculateFinancials(input = {}) {
     amazonReferralFee.status === 'missing' ||
     amazonFbaFulfillment.status === 'missing' ||
     amazonStorageFee.status === 'missing' ||
-    amazonAdSpend.status === 'missing'
+    amazonAdSpend.status === 'missing' ||
+    returnBuffer.status === 'missing'
       ? {
           value: null,
           status: 'missing',
@@ -533,15 +548,17 @@ export function calculateFinancials(input = {}) {
             amazonReferralFee.value +
               amazonFbaFulfillment.value +
               amazonStorageFee.value +
-              amazonAdSpend.value
+              amazonAdSpend.value +
+              (returnBuffer.value || 0)
           ),
           status: combineStatus(
             amazonReferralFee.status,
             amazonFbaFulfillment.status,
             amazonStorageFee.status,
-            amazonAdSpend.status
+            amazonAdSpend.status,
+            returnBuffer.status
           ),
-          source: 'Referral + FBA Fulfillment + Monthly Storage + PPC',
+          source: 'Referral + FBA Fulfillment + Monthly Storage + PPC + Returns buffer',
         };
 
   let amazonNetProfit, amazonMarginPct, amazonRoiPct, amazonBreakEvenPrice, amazonBreakEvenUnits;
@@ -554,10 +571,11 @@ export function calculateFinancials(input = {}) {
   ) {
     const fixedPerUnit = landedUnitCost.value + amazonFbaFulfillment.value + amazonStorageFee.value;
     const refRate = category.effectiveRate(sellingPrice.value || 25);
-    const denom = 1 - refRate - adTacosRate;
+    const denom = 1 - refRate - adTacosRate - returnBufferPct;
     const rawBe = denom > 0 ? fixedPerUnit / denom : null;
     // Account for $0.30 minimum referral fee
-    const beWithMinFee = rawBe !== null && rawBe * refRate < 0.30 ? (fixedPerUnit + 0.30) / (1 - adTacosRate) : rawBe;
+    const beWithMinFee =
+      rawBe !== null && rawBe * refRate < 0.30 ? (fixedPerUnit + 0.30) / (1 - adTacosRate - returnBufferPct) : rawBe;
     amazonBreakEvenPrice = {
       value: round2(beWithMinFee),
       status: combineStatus(landedUnitCost.status, amazonFbaFulfillment.status, amazonStorageFee.status),
@@ -577,7 +595,7 @@ export function calculateFinancials(input = {}) {
     const roi = landedUnitCost.value > 0 ? round2((net / landedUnitCost.value) * 100) : null;
     const overallStatus = combineStatus(sellingPrice.status, landedUnitCost.status, amazonTotalFees.status);
 
-    amazonNetProfit = { value: net, status: overallStatus, source: 'Selling Price − Landed Cost − Total Amazon Fees' };
+    amazonNetProfit = { value: net, status: overallStatus, source: 'Selling Price − Landed Cost − Total Amazon Fees (incl. PPC + returns buffer)' };
     amazonMarginPct = { value: margin, status: overallStatus, source: 'Net Profit ÷ Selling Price × 100' };
     amazonRoiPct = { value: roi, status: overallStatus, source: 'Net Profit ÷ Landed Unit Cost × 100' };
 
@@ -642,14 +660,15 @@ export function calculateFinancials(input = {}) {
       ? { value: null, status: 'missing', source: 'Requires selling price and outbound shipping/weight' }
       : {
           value: round2(
-            shopifyPaymentFee.value + shopifyOutboundShipping.value + (shopifyCpa.value || 0)
+            shopifyPaymentFee.value + shopifyOutboundShipping.value + (shopifyCpa.value || 0) + (returnBuffer.value || 0)
           ),
           status: combineStatus(
             shopifyPaymentFee.status,
             shopifyOutboundShipping.status,
-            shopifyCpa.value > 0 ? shopifyCpa.status : 'verified'
+            shopifyCpa.value > 0 ? shopifyCpa.status : 'verified',
+            returnBuffer.status
           ),
-          source: 'Shopify Payment Fee + Outbound Fulfillment Shipping + Ad CPA',
+          source: 'Shopify Payment Fee + Outbound Fulfillment Shipping + Ad CPA + Returns buffer',
         };
 
   let shopifyNetProfit, shopifyMarginPct, shopifyRoiPct, shopifyBreakEvenPrice, shopifyBreakEvenUnits;
@@ -660,7 +679,7 @@ export function calculateFinancials(input = {}) {
       shopifyOutboundShipping.value +
       shopifyPlan.fixed +
       (shopifyCpa.value || 0);
-    const bePrice = fixedPerUnit / (1 - effectivePaymentRate);
+    const bePrice = fixedPerUnit / (1 - effectivePaymentRate - returnBufferPct);
     shopifyBreakEvenPrice = {
       value: round2(bePrice),
       status: combineStatus(landedUnitCost.status, shopifyOutboundShipping.status),
@@ -755,8 +774,8 @@ export function calculateFinancials(input = {}) {
       : { value: 0, status: 'verified', source: 'No creator/affiliate commission applied' };
     const ship = shopifyOutboundShipping;
     const fees = {
-      value: round2(marketFee.value + paymentFee.value + creatorFee.value + ship.value),
-      status: combineStatus(marketFee.status, ship.status),
+      value: round2(marketFee.value + paymentFee.value + creatorFee.value + ship.value + (returnBuffer.value || 0)),
+      status: combineStatus(marketFee.status, ship.status, returnBuffer.status),
       source: 'Marketplace commission + payment processing + creator commission + outbound fulfilment',
     };
     const totalRate = rate + paymentRate + creatorRate;
@@ -768,13 +787,14 @@ export function calculateFinancials(input = {}) {
     const margin = sellingPrice.value > 0 ? round2((net / sellingPrice.value) * 100) : null;
     const roi = landedUnitCost.value > 0 ? round2((net / landedUnitCost.value) * 100) : null;
     const status = combineStatus(sellingPrice.status, landedUnitCost.status, fees.status);
-    const bePrice = round2((landedUnitCost.value + ship.value + fixed) / (1 - totalRate));
+    const bePrice = round2((landedUnitCost.value + ship.value + fixed) / (1 - totalRate - returnBufferPct));
     return {
       summary: {
         marketplaceFee: marketFee,
         paymentFee,
         ...(creatorRate > 0 ? { creatorCommission: creatorFee } : {}),
         outboundShipping: ship,
+        returnBuffer,
         totalFees: fees,
         netProfit: { value: net, status, source: `Selling Price − Landed Cost − ${label} fees` },
         marginPct: { value: margin, status, source: 'Net Profit ÷ Selling Price × 100' },
@@ -814,6 +834,7 @@ export function calculateFinancials(input = {}) {
 
   const amazonSummary = {
     referralFee: amazonReferralFee,
+    returnBuffer,
     fbaFulfillmentFee: amazonFbaFulfillment,
     storageFee: amazonStorageFee,
     adSpend: amazonAdSpend,
@@ -827,6 +848,7 @@ export function calculateFinancials(input = {}) {
 
   const shopifySummary = {
     paymentFee: shopifyPaymentFee,
+    returnBuffer,
     outboundShipping: shopifyOutboundShipping,
     adCpa: shopifyCpa,
     totalFees: shopifyTotalFees,
@@ -919,6 +941,9 @@ export function calculateFinancials(input = {}) {
     categoryLabel: category.label,
     shopifyPlan: shopifyPlanKey,
     shippingMode,
+    /** Returns / refunds / damage buffer applied to every channel (0 when the user leaves it off). */
+    returnBufferPct,
+    returnBuffer,
     inputs: {
       sellingPrice,
       supplierCost,
