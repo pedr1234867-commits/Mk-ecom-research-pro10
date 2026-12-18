@@ -3174,8 +3174,13 @@ export function createApp() {
 
     const queries = keyword ? [keyword] : feed.queries.slice(0, isMixedFeed ? 6 : 4);
     const perQuery = Math.max(10, Math.ceil(limit / Math.max(1, queries.length)) + 6);
+    // Stagger the niche queries slightly: hammering one public index with six simultaneous searches
+    // is what triggers its throttle, and a 500 ms gap keeps the whole page real and fast.
     const settled = await Promise.allSettled(
-      queries.map((q) => fetchEtsyKeywordListings(q, { keys, limit: perQuery, fastIndex: queries.length > 1 }))
+      queries.map(async (q, index) => {
+        if (index > 0) await new Promise((resolve) => setTimeout(resolve, index * 500));
+        return fetchEtsyKeywordListings(q, { keys, limit: perQuery, fastIndex: queries.length > 1 });
+      })
     );
     const buckets = [];
     const sources = new Set();

@@ -1055,6 +1055,18 @@ export async function fetchEtsyListingsFromSearchIndex(
       url: `https://search.brave.com/search?q=${scoped}&source=web&offset=1`,
       parse: parseBraveSearchListings,
     },
+    // Brave's other verticals answer on separate budgets — a real safety net when the web SERP
+    // throttles us, and they return the same real listing URLs.
+    {
+      provider: 'brave-shopping',
+      url: `https://search.brave.com/search?q=${encodeURIComponent(kw)}&source=shopping`,
+      parse: parseBraveSearchListings,
+    },
+    {
+      provider: 'brave-images',
+      url: `https://search.brave.com/search?q=${scoped}&source=images`,
+      parse: parseBraveSearchListings,
+    },
     {
       provider: 'bing-rss',
       url: `https://www.bing.com/search?q=${scoped}&format=rss&count=50&mkt=en-US&setlang=en-US`,
@@ -1152,7 +1164,13 @@ export async function fetchEtsyListingsFromSearchIndex(
   if (fast && primaryEmpty) {
     // The one fast surface refused or throttled us — try the whole free list once.
     widened = true;
-    settled = await runJobs(jobs.filter((job) => job.provider !== 'brave-search'));
+    settled = await runJobs(
+      jobs.filter((job) => ['brave-shopping', 'brave-images', 'bing-rss', 'duckduckgo-html', 'qwant-lite'].includes(job.provider))
+    );
+    // Still nothing? Try the full free list once.
+    if (settled.every((r) => r.status === 'fulfilled' && (r.value.items || []).length === 0)) {
+      settled = await runJobs(jobs.filter((job) => !['brave-search', 'brave-search-p2'].includes(job.provider)));
+    }
   }
 
   const merged = new Map();
