@@ -79,7 +79,19 @@ async function excerptAround(src, name) {
         around: text.slice(Math.max(0, idm.index - 500), idm.index + 700).replace(/\s+/g, ' '),
       });
     }
+    const ratingContexts = [];
+    const rRe = /(?:reviews?\s*[:\"]|reviewCount|ratingValue|"rating")/gi;
+    let rm;
+    const seenR = new Set();
+    while ((rm = rRe.exec(text)) && ratingContexts.length < 5) {
+      const snippet = text.slice(Math.max(0, rm.index - 160), rm.index + 220).replace(/\s+/g, ' ');
+      const key = snippet.slice(0, 40);
+      if (seenR.has(key)) continue;
+      seenR.add(key);
+      ratingContexts.push(snippet);
+    }
     return {
+      ratingContexts,
       anchorHrefsWithEtsy: (text.match(/<a\s[^>]*href="[^"]*etsy[^"]*"/gi) || []).length,
       etsyMentions: (text.match(/etsy\.com/g) || []).length,
       anchorExcerpt: anchorMatch ? text.slice(Math.max(0, anchorMatch.index - 300), anchorMatch.index + 900).replace(/\s+/g, ' ') : null,
