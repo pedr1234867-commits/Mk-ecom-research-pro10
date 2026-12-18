@@ -11,7 +11,6 @@ import {
   ChartNoAxesColumn,
 } from 'lucide-react';
 import type { EtsyListing } from './EtsyResearchView';
-import { useProductImage } from '../utils/productImage';
 
 /**
  * Etsy listing card — same Dark Mode + Emerald design language as the Amazon / Shopify / TikTok
