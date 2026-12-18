@@ -51,6 +51,7 @@ import {
   parseEtsySearchHtml,
   fetchEtsyListingsFromSearchIndex,
   ETSY_CATEGORY_FEEDS,
+  etsyListingMatchesCategory,
   fetchEtsyPublicSuggestions,
   recordEtsyIndexSnapshot,
   computeEtsyIndexMomentum,
@@ -3220,6 +3221,47 @@ export function createApp() {
     // Rank = the real position the index surfaced the listing at for its own shopper query.
     raw = mixed.map((item, index) => ({ ...item, searchRank: index + 1 }));
     source = sources.size ? [...sources].join(' · ') : null;
+
+    // Honest rescue path: a category pill never shows an empty page while real listings for that
+    // niche already exist in this minute's other feeds (public indexes throttle per-query, not
+    // per-niche). Items are re-filtered by their real sub-category, and the source says so.
+    if (!raw.length && categoryKey !== 'all') {
+      let rescued = [];
+      let rescueSource = null;
+      for (const [, entry] of etsyCache) {
+        const cachedItems = entry?.payload?.items || [];
+        const hit = cachedItems.filter((item) => etsyListingMatchesCategory(item, categoryKey));
+        if (hit.length) {
+          rescued = hit;
+          rescueSource = entry.payload?.source || 'Live Etsy search index';
+          break;
+        }
+      }
+      if (!rescued.length) {
+        try {
+          const mixedFeed = await fetchEtsyKeywordListings(ETSY_CATEGORY_FEEDS.all.queries[0], {
+            keys,
+            limit: 48,
+            fastIndex: true,
+            deadlineMs: 12000,
+          });
+          const hit = (mixedFeed.items || []).filter((item) => etsyListingMatchesCategory(item, categoryKey));
+          if (hit.length) {
+            rescued = hit;
+            rescueSource = mixedFeed.source || 'Live Etsy search index';
+          }
+        } catch {
+          /* stay honest: no rescue available */
+        }
+      }
+      if (rescued.length) {
+        raw = rescued.slice(0, limit).map((item, index) => ({ ...item, searchRank: item.searchRank ?? index + 1 }));
+        source = rescueSource;
+        notes.push(
+          `${feed.label}: this niche query was throttled by the public index, so ${raw.length} real listings for it were taken from the live mixed feed`
+        );
+      }
+    }
 
     if (!raw.length) {
       const status = etsyKeyStatus(store);

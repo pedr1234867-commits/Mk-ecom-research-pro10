@@ -50,6 +50,31 @@ export const ETSY_CATEGORY_FEEDS = {
   digital: { label: 'Digital Downloads', queries: ['digital planner', 'printable wall art', 'svg bundle'] },
 };
 
+/**
+ * Which sub-categories belong to which category pill. Used only as an honest rescue path: when a
+ * public index throttles one niche query, real listings already fetched for another feed can still
+ * fill that pill instead of showing an empty page.
+ */
+export const ETSY_CATEGORY_SUBCATEGORIES = {
+  apparel: ['tshirt', 'hoodie'],
+  bags: ['tote', 'crossbody', 'pouch'],
+  pod: ['mug', 'phonecase', 'poster', 'tshirt'],
+  jewelry: ['necklace', 'ring', 'earrings'],
+  home: ['candle', 'pillow', 'poster'],
+  digital: ['planner', 'svg', 'poster'],
+};
+
+/** True when a (already enriched or raw) listing genuinely belongs to a category pill. */
+export function etsyListingMatchesCategory(listing, categoryKey) {
+  const keys = ETSY_CATEGORY_SUBCATEGORIES[categoryKey];
+  if (!keys) return true;
+  const isDigital = listing?.productType === 'digital_downloads' || listing?.isDigital === true;
+  if (isDigital) return categoryKey === 'digital';
+  if (categoryKey === 'digital') return false;
+  const sub = listing?.subcategory?.key || classifyEtsySubcategory(listing?.title || '').key;
+  return keys.includes(sub);
+}
+
 /** Sub-category badge shown on every card (T-Shirts, Tote Bags, Mugs, …). */
 const SUBCATEGORY_RULES = [
   // Hoodies/sweatshirts first: "sweatshirt" contains "tshirt", so the tee rule must come after.

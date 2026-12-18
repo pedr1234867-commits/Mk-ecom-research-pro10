@@ -30,6 +30,8 @@ import {
   DEMAND_SIGNAL_WEIGHTS,
   ETSY_SOURCING_PARTNERS,
   isEtsyListingImage,
+  etsyListingMatchesCategory,
+  ETSY_CATEGORY_SUBCATEGORIES,
   ETSY_IMAGE_HOSTS,
   extractEtsyImageFromPayload,
   ETSY_CATEGORY_FEEDS,
@@ -742,4 +744,18 @@ test('UI: the suppliers drawer renders landed cost, coverage and every partner r
   assert.match(view, /landed \$/);
   assert.match(view, /opt\.covers/);
   assert.match(view, /opt\.altUrl/);
+});
+
+test('CATEGORY RESCUE: a throttled niche only reuses listings that truly belong to it', () => {
+  assert.deepEqual(ETSY_CATEGORY_SUBCATEGORIES.jewelry, ['necklace', 'ring', 'earrings']);
+  const necklace = { title: 'Personalized Name Necklace 18k Gold' };
+  const tote = { title: 'Canvas Tote Bag Reusable Shopper' };
+  const planner = { title: 'Digital Planner Printable PDF', isDigital: true };
+  assert.equal(etsyListingMatchesCategory(necklace, 'jewelry'), true);
+  assert.equal(etsyListingMatchesCategory(tote, 'jewelry'), false);
+  assert.equal(etsyListingMatchesCategory(tote, 'bags'), true);
+  assert.equal(etsyListingMatchesCategory(tote, 'apparel'), false);
+  assert.equal(etsyListingMatchesCategory(planner, 'digital'), true);
+  assert.equal(etsyListingMatchesCategory(planner, 'home'), false);
+  assert.equal(etsyListingMatchesCategory(necklace, 'all'), true, 'the mixed feed keeps everything');
 });
