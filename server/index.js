@@ -3172,13 +3172,15 @@ export function createApp() {
     // Etsy's public autocomplete runs alongside the listing fetch — real shopper search terms.
     const relatedPromise = fetchEtsyPublicSuggestions(keyword || feed.queries[0], { timeoutMs: 5000 }).catch(() => []);
 
-    const queries = keyword ? [keyword] : feed.queries.slice(0, isMixedFeed ? 6 : 4);
+    // Keep the number of live index calls modest — two queries per category and four for the mixed
+    // feed — so a public index never throttles us into an empty page.
+    const queries = keyword ? [keyword] : feed.queries.slice(0, isMixedFeed ? 4 : 2);
     const perQuery = Math.max(10, Math.ceil(limit / Math.max(1, queries.length)) + 6);
     // Stagger the niche queries slightly: hammering one public index with six simultaneous searches
     // is what triggers its throttle, and a 500 ms gap keeps the whole page real and fast.
     const settled = await Promise.allSettled(
       queries.map(async (q, index) => {
-        if (index > 0) await new Promise((resolve) => setTimeout(resolve, index * 500));
+        if (index > 0) await new Promise((resolve) => setTimeout(resolve, index * 800));
         return fetchEtsyKeywordListings(q, { keys, limit: perQuery, fastIndex: queries.length > 1 });
       })
     );

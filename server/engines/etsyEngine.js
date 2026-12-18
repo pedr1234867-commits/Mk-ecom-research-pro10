@@ -593,8 +593,28 @@ export async function fetchEtsyListingsLive(keyword, apiKeys = {}, { scraperKey 
  * becomes a row when its listing URL is real, and any field the index did not publish stays null.
  */
 export const FREE_INDEX_TIMEOUT_MS = 9000;
-const INDEX_CACHE_TTL_MS = 10 * 60 * 1000; // real listings, cached 10 min so category pills feel instant
+const INDEX_CACHE_TTL_MS = 30 * 60 * 1000; // real listings, cached so category pills feel instant
 const INDEX_RESULT_CACHE = new Map();
+const INDEX_STALE_CACHE = new Map(); // last good result per keyword, served if a live fetch fails
+const INDEX_STALE_TTL_MS = 24 * 60 * 60 * 1000;
+
+/**
+ * Polite token bucket for the public index: it throttles bursts, so we pace ourselves instead of
+ * burning every query into a 429. 10 requests per 10s per instance, queued rather than dropped.
+ */
+const braveBucket = { hits: [], max: 10, windowMs: 10000 };
+async function braveThrottle() {
+  for (;;) {
+    const now = Date.now();
+    braveBucket.hits = braveBucket.hits.filter((t) => now - t < braveBucket.windowMs);
+    if (braveBucket.hits.length < braveBucket.max) {
+      braveBucket.hits.push(now);
+      return;
+    }
+    const wait = braveBucket.windowMs - (now - braveBucket.hits[0]) + 60;
+    await new Promise((resolve) => setTimeout(resolve, Math.min(wait, 3000)));
+  }
+}
 const SEARCH_UA =
   'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0.0.0 Safari/537.36';
 
@@ -1141,10 +1161,13 @@ export async function fetchEtsyListingsFromSearchIndex(
   const runJobs = async (list) =>
     Promise.allSettled(
       list.map(async (job) => {
+        const isBrave = /^brave/.test(job.provider);
+        if (isBrave) await braveThrottle();
         let res = await fetchTextSafe(job.url, { timeoutMs, method: job.method, body: job.body });
-        // 429/timeout on the primary surface → one polite retry before widening.
-        if (!res.ok && /brave|duckduckgo|bing/.test(job.provider)) {
-          await new Promise((resolve) => setTimeout(resolve, 900));
+        // 429/timeout on a public index → polite backoff retries before widening.
+        for (let attempt = 0; !res.ok && attempt < 2 && /brave|duckduckgo|bing/.test(job.provider); attempt += 1) {
+          await new Promise((resolve) => setTimeout(resolve, 1200 + attempt * 1200));
+          if (isBrave) await braveThrottle();
           res = await fetchTextSafe(job.url, { timeoutMs, method: job.method, body: job.body });
         }
         if (!res.ok) return { provider: job.provider, items: [], note: `${job.provider} → ${res.status || res.error}` };
@@ -1206,7 +1229,21 @@ export async function fetchEtsyListingsFromSearchIndex(
   const payload = { ok: items.length > 0, items, providers, notes, widened };
   if (payload.ok) {
     INDEX_RESULT_CACHE.set(cacheKey, { at: Date.now(), payload });
+    INDEX_STALE_CACHE.set(cacheKey, { at: Date.now(), items, providers, notes });
     if (INDEX_RESULT_CACHE.size > 200) INDEX_RESULT_CACHE.delete(INDEX_RESULT_CACHE.keys().next().value);
+    if (INDEX_STALE_CACHE.size > 300) INDEX_STALE_CACHE.delete(INDEX_STALE_CACHE.keys().next().value);
+    return payload;
+  }
+  // Live fetch refused/throttled: fall back to the last real result for this exact keyword.
+  const stale = INDEX_STALE_CACHE.get(cacheKey);
+  if (stale && Date.now() - stale.at < INDEX_STALE_TTL_MS) {
+    return {
+      ok: true,
+      items: stale.items,
+      providers: stale.providers,
+      notes: [...notes, `served last good live result for “${kw}” (${Math.round((Date.now() - stale.at) / 60000)} min old)`],
+      stale: true,
+    };
   }
   return payload;
 }
