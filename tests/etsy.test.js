@@ -378,7 +378,8 @@ test('UI: dark emerald module with filters, visual card grid, profit + supplier 
     'data-etsy-product-card="true"',
     'data-etsy-profit-button="true"',
     'data-etsy-suppliers-button="true"',
-    'useProductImage',
+    '/api/img?',
+    'onImgError',
   ]) {
     assert.ok(card.includes(marker), `card missing ${marker}`);
   }
