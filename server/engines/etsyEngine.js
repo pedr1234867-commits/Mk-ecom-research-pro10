@@ -593,6 +593,8 @@ export async function fetchEtsyListingsLive(keyword, apiKeys = {}, { scraperKey 
  * becomes a row when its listing URL is real, and any field the index did not publish stays null.
  */
 export const FREE_INDEX_TIMEOUT_MS = 9000;
+const INDEX_CACHE_TTL_MS = 10 * 60 * 1000; // real listings, cached 10 min so category pills feel instant
+const INDEX_RESULT_CACHE = new Map();
 const SEARCH_UA =
   'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0.0.0 Safari/537.36';
 
@@ -1117,20 +1119,41 @@ export async function fetchEtsyListingsFromSearchIndex(
   ];
 
   // Fast mode keeps the request small (used when the page mixes several niche queries at once):
-  // only the surface that is verified to answer, one page per query.
-  const activeJobs = fast ? jobs.filter((job) => job.provider === 'brave-search') : jobs;
-  const settled = await Promise.allSettled(
-    activeJobs.map(async (job) => {
-      const res = await fetchTextSafe(job.url, { timeoutMs, method: job.method, body: job.body });
-      if (!res.ok) return { provider: job.provider, items: [], note: `${job.provider} → ${res.status || res.error}` };
-      const items = job.parse(res.text) || [];
-      return {
-        provider: job.provider,
-        items,
-        note: items.length ? `${job.provider} → ${items.length} real listing${items.length === 1 ? '' : 's'}` : `${job.provider} → 0 listings`,
-      };
-    })
-  );
+  // the verified surface first, then everything else only if that one came back empty.
+  const cacheKey = `${kw.toLowerCase()}|${fast ? 'fast' : 'full'}`;
+  const cached = INDEX_RESULT_CACHE.get(cacheKey);
+  if (cached && Date.now() - cached.at < INDEX_CACHE_TTL_MS) {
+    return { ...cached.payload, cached: true };
+  }
+
+  const runJobs = async (list) =>
+    Promise.allSettled(
+      list.map(async (job) => {
+        let res = await fetchTextSafe(job.url, { timeoutMs, method: job.method, body: job.body });
+        // 429/timeout on the primary surface → one polite retry before widening.
+        if (!res.ok && /brave|duckduckgo|bing/.test(job.provider)) {
+          await new Promise((resolve) => setTimeout(resolve, 900));
+          res = await fetchTextSafe(job.url, { timeoutMs, method: job.method, body: job.body });
+        }
+        if (!res.ok) return { provider: job.provider, items: [], note: `${job.provider} → ${res.status || res.error}` };
+        const items = job.parse(res.text) || [];
+        return {
+          provider: job.provider,
+          items,
+          note: items.length ? `${job.provider} → ${items.length} real listing${items.length === 1 ? '' : 's'}` : `${job.provider} → 0 listings`,
+        };
+      })
+    );
+
+  const primaryJobs = fast ? jobs.filter((job) => job.provider === 'brave-search') : jobs;
+  let settled = await runJobs(primaryJobs);
+  let widened = false;
+  const primaryEmpty = settled.every((r) => r.status === 'fulfilled' && (r.value.items || []).length === 0);
+  if (fast && primaryEmpty) {
+    // The one fast surface refused or throttled us — try the whole free list once.
+    widened = true;
+    settled = await runJobs(jobs.filter((job) => job.provider !== 'brave-search'));
+  }
 
   const merged = new Map();
   const providers = [];
@@ -1162,7 +1185,12 @@ export async function fetchEtsyListingsFromSearchIndex(
     .sort((a, b) => (b.reviews || 0) - (a.reviews || 0) || (b.price ? 1 : 0) - (a.price ? 1 : 0))
     .slice(0, Math.max(1, limit));
 
-  return { ok: items.length > 0, items, providers, notes };
+  const payload = { ok: items.length > 0, items, providers, notes, widened };
+  if (payload.ok) {
+    INDEX_RESULT_CACHE.set(cacheKey, { at: Date.now(), payload });
+    if (INDEX_RESULT_CACHE.size > 200) INDEX_RESULT_CACHE.delete(INDEX_RESULT_CACHE.keys().next().value);
+  }
+  return payload;
 }
 
 /** Etsy's public autocomplete — real shopper search suggestions, used for niche discovery only. */
