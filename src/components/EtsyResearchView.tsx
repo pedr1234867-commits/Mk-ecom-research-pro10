@@ -769,6 +769,15 @@ export const EtsyResearchView: React.FC<{
             {state.source && (
               <span className="text-[10px] text-slate-500 hidden sm:inline">· {state.source}</span>
             )}
+            {state.items.length > 0 && state.items.every((i) => i.reviews == null) && (
+              <span
+                data-etsy-note="reviews-missing"
+                className="hidden lg:inline text-[10px] text-slate-500"
+                title="Public search indexes publish titles and prices but not Etsy review counts. A free Etsy Open API v3 key unlocks review-velocity sales and monthly revenue."
+              >
+                · titles + prices are live; reviews are not published by public indexes
+              </span>
+            )}
             {state.relatedSearches?.length > 0 && (
               <span className="hidden xl:inline-flex items-center gap-1 text-[10px] text-slate-500">
                 · related:
