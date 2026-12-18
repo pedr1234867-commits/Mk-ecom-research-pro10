@@ -1055,8 +1055,10 @@ async function fetchTextSafe(url, { timeoutMs = FREE_INDEX_TIMEOUT_MS, method = 
  */
 export async function fetchEtsyListingsFromSearchIndex(
   keyword,
-  { limit = 48, timeoutMs = FREE_INDEX_TIMEOUT_MS, fast = false } = {}
+  { limit = 48, timeoutMs = FREE_INDEX_TIMEOUT_MS, fast = false, deadlineMs = 20000 } = {}
 ) {
+  const startedAt = Date.now();
+  const outOfTime = () => Date.now() - startedAt > deadlineMs;
   const kw = String(keyword || '').trim();
   if (!kw) return { ok: false, items: [], providers: [], notes: ['Empty keyword'] };
   const scoped = encodeURIComponent(`site:etsy.com/listing ${kw}`);
@@ -1165,7 +1167,7 @@ export async function fetchEtsyListingsFromSearchIndex(
         if (isBrave) await braveThrottle();
         let res = await fetchTextSafe(job.url, { timeoutMs, method: job.method, body: job.body });
         // 429/timeout on a public index → polite backoff retries before widening.
-        for (let attempt = 0; !res.ok && attempt < 3 && /brave|duckduckgo|bing/.test(job.provider); attempt += 1) {
+        for (let attempt = 0; !res.ok && attempt < 2 && !outOfTime() && /brave|duckduckgo|bing/.test(job.provider); attempt += 1) {
           await new Promise((resolve) => setTimeout(resolve, 900 + attempt * 1100));
           if (isBrave) await braveThrottle();
           res = await fetchTextSafe(job.url, { timeoutMs, method: job.method, body: job.body });
@@ -1184,14 +1186,14 @@ export async function fetchEtsyListingsFromSearchIndex(
   let settled = await runJobs(primaryJobs);
   let widened = false;
   const primaryEmpty = settled.every((r) => r.status === 'fulfilled' && (r.value.items || []).length === 0);
-  if (fast && primaryEmpty) {
+  if (fast && primaryEmpty && !outOfTime()) {
     // The one fast surface refused or throttled us — try the whole free list once.
     widened = true;
     settled = await runJobs(
       jobs.filter((job) => ['brave-shopping', 'brave-images', 'bing-rss', 'duckduckgo-html', 'qwant-lite'].includes(job.provider))
     );
     // Still nothing? Try the full free list once.
-    if (settled.every((r) => r.status === 'fulfilled' && (r.value.items || []).length === 0)) {
+    if (!outOfTime() && settled.every((r) => r.status === 'fulfilled' && (r.value.items || []).length === 0)) {
       settled = await runJobs(jobs.filter((job) => !['brave-search', 'brave-search-p2'].includes(job.provider)));
     }
   }

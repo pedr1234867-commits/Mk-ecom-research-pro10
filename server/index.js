@@ -3114,7 +3114,7 @@ export function createApp() {
   };
 
   /** One keyword → real listings from the fastest working chain (API key → scraper → free index). */
-  async function fetchEtsyKeywordListings(keyword, { keys, limit = 24, fastIndex = true }) {
+  async function fetchEtsyKeywordListings(keyword, { keys, limit = 24, fastIndex = true, deadlineMs = 20000 }) {
     const apiRes = await fetchEtsyListingsViaApi(keyword, keys, { limit });
     if (apiRes.ok && apiRes.items.length) {
       return { source: 'Etsy Open API v3', items: apiRes.items, notes: [] };
@@ -3123,7 +3123,7 @@ export function createApp() {
     const live = await fetchEtsyListingsLive(keyword, keys, { scraperKey: keys.scraperApiKey || '' });
     if (live.ok && live.items.length) return { source: 'Live Etsy marketplace page', items: live.items, notes: live.notes || [] };
     notes.push(...(live.notes || []));
-    const indexRes = await fetchEtsyListingsFromSearchIndex(keyword, { limit, fast: fastIndex });
+    const indexRes = await fetchEtsyListingsFromSearchIndex(keyword, { limit, fast: fastIndex, deadlineMs });
     notes.push(...(indexRes.notes || []));
     if (indexRes.ok && indexRes.items.length) {
       return {
@@ -3178,10 +3178,17 @@ export function createApp() {
     const perQuery = Math.max(10, Math.ceil(limit / Math.max(1, queries.length)) + 6);
     // Stagger the niche queries slightly: hammering one public index with six simultaneous searches
     // is what triggers its throttle, and a 500 ms gap keeps the whole page real and fast.
+    const routeStart = Date.now();
     const settled = await Promise.allSettled(
       queries.map(async (q, index) => {
-        if (index > 0) await new Promise((resolve) => setTimeout(resolve, index * 800));
-        return fetchEtsyKeywordListings(q, { keys, limit: perQuery, fastIndex: queries.length > 1 });
+        if (index > 0) await new Promise((resolve) => setTimeout(resolve, index * 700));
+        return fetchEtsyKeywordListings(q, {
+          keys,
+          limit: perQuery,
+          fastIndex: queries.length > 1,
+          // Strict per-keyword budget so the serverless function always answers in time.
+          deadlineMs: Math.max(8000, 26000 - (Date.now() - routeStart)),
+        });
       })
     );
     const buckets = [];
