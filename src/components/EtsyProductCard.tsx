@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useMemo, useState } from 'react';
 import {
   Calculator,
   Truck,
@@ -85,14 +85,21 @@ export const EtsyProductCard: React.FC<Props> = ({ listing: l, onCalculateProfit
   const competitionScore = l.estimate?.competition?.score;
   const modelled = (l.estimate?.monthlyUnits?.status as string) === 'modelled';
 
-  // Real listing photo → /api/img retry → category photo → shipped Etsy tile. Never a broken card.
+  // Real listing photo, served through our own image proxy first: the proxy re-resolves the CDN
+  // URL, retries, and falls back to a clean Etsy category tile server-side — so a removed listing
+  // never shows a broken image (and never logs a browser 404).
   const categoryKey = l.productType === 'digital_downloads' ? 'digital' : l.subcategory?.key || 'etsy';
-  const { src: imgSrc, onError: onImgError } = useProductImage({
-    id: l.id,
-    platform: 'etsy',
-    category: categoryKey,
-    imageUrl: l.imageUrl,
-  });
+  const imageChain = useMemo(() => {
+    const qs = `p=etsy&c=${encodeURIComponent(categoryKey)}${l.id ? `&id=${encodeURIComponent(l.id)}` : ''}`;
+    const chain: string[] = [];
+    if (l.imageUrl && /^https?:/i.test(l.imageUrl)) chain.push(`/api/img?u=${encodeURIComponent(l.imageUrl)}&${qs}`);
+    chain.push(`/api/img?${qs}`);
+    chain.push('/images/etsy-default.svg');
+    return Array.from(new Set(chain));
+  }, [l.imageUrl, l.id, categoryKey]);
+  const [imgStep, setImgStep] = useState(0);
+  const imgSrc = imageChain[Math.min(imgStep, imageChain.length - 1)];
+  const onImgError = () => setImgStep((s) => Math.min(s + 1, imageChain.length - 1));
 
   return (
     <div
