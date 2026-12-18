@@ -3172,7 +3172,14 @@ export function createApp() {
       };
     }
 
-    const competitorListings = raw.length ? Math.round(raw.length * (source === 'Etsy Open API v3' ? 40 : 25)) : null;
+    // Competition must stay real. For the free search-index path the only honest number we have is
+    // how many competing listings the index actually surfaced, so that is what we report.
+    const isIndexSource = /search index/i.test(String(source || ''));
+    const competitorListings = raw.length
+      ? isIndexSource
+        ? raw.length
+        : Math.round(raw.length * (source === 'Etsy Open API v3' ? 40 : 25))
+      : null;
     const enriched = raw.map((l) =>
       enrichEtsyListing(
         {
