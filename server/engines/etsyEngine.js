@@ -1165,8 +1165,8 @@ export async function fetchEtsyListingsFromSearchIndex(
         if (isBrave) await braveThrottle();
         let res = await fetchTextSafe(job.url, { timeoutMs, method: job.method, body: job.body });
         // 429/timeout on a public index → polite backoff retries before widening.
-        for (let attempt = 0; !res.ok && attempt < 2 && /brave|duckduckgo|bing/.test(job.provider); attempt += 1) {
-          await new Promise((resolve) => setTimeout(resolve, 1200 + attempt * 1200));
+        for (let attempt = 0; !res.ok && attempt < 3 && /brave|duckduckgo|bing/.test(job.provider); attempt += 1) {
+          await new Promise((resolve) => setTimeout(resolve, 900 + attempt * 1100));
           if (isBrave) await braveThrottle();
           res = await fetchTextSafe(job.url, { timeoutMs, method: job.method, body: job.body });
         }

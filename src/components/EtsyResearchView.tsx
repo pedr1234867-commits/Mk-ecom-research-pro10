@@ -561,6 +561,33 @@ export const EtsyResearchView: React.FC<{
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
+  // Quietly warm the other category feeds in the background (one at a time, spaced out) so every
+  // pill opens instantly from the real result cache instead of racing a public index on click.
+  useEffect(() => {
+    let cancelled = false;
+    const warm = async () => {
+      const pending = ETSY_CATEGORIES.filter((c) => c.key !== 'all');
+      for (const cat of pending) {
+        if (cancelled) return;
+        await new Promise((r) => setTimeout(r, 2500));
+        if (cancelled) return;
+        try {
+          await fetch('/api/etsy/research', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ query: '', category: cat.key, warm: true, filters: { productType: 'all' } }),
+          });
+        } catch {
+          /* warming is best-effort — never blocks or breaks the page */
+        }
+      }
+    };
+    void warm();
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
   const sorted = useMemo(() => {
     const items = [...state.items];
     const val = (l: EtsyListing) => ({
