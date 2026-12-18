@@ -239,12 +239,12 @@ export async function fetchEtsyListingsViaApi(keyword, apiKeys = {}, { limit = 4
 
 const SCRAPE_TIMEOUT_MS = 20000;
 
-async function fetchViaScraper(url, key, timeoutMs = SCRAPE_TIMEOUT_MS) {
+async function fetchViaScraper(url, key, timeoutMs = SCRAPE_TIMEOUT_MS, render = false) {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
     const res = await fetch(
-      `https://api.scraperapi.com/?api_key=${encodeURIComponent(key)}&url=${encodeURIComponent(url)}&country_code=us&autoparse=false`,
+      `https://api.scraperapi.com/?api_key=${encodeURIComponent(key)}&url=${encodeURIComponent(url)}&country_code=us&autoparse=false${render ? '&render=true' : ''}`,
       { signal: controller.signal, headers: { Accept: 'text/html' } }
     );
     clearTimeout(timer);
@@ -286,13 +286,33 @@ function parseCount(text = '') {
 }
 
 /**
- * Parse a real Etsy search-results page. Etsy's markup changes often, so every field is
- * independently optional and unparsed results are dropped instead of guessed.
+ * Parse a real Etsy search-results page.
+ * Etsy ships three different shapes depending on the render path, so every strategy runs and
+ * the richest record per listing wins:
+ *   1. classic anchor cards  <a href="/listing/<id>/…"> + currency-value / reviews / favorites
+ *   2. data-listing-id attributes (the React grid)
+ *   3. embedded JSON blobs  "listing_id":123… with "title" / "price" / "num_favorers"
+ *   4. schema.org ld+json ItemList (server-rendered fallback)
+ * Anything that cannot be read is dropped — never guessed.
  */
+function pushUnique(map, card) {
+  if (!card || !card.title) return;
+  const prev = map.get(card.id);
+  if (!prev) {
+    map.set(card.id, card);
+    return;
+  }
+  map.set(card.id, {
+    ...prev,
+    ...Object.fromEntries(Object.entries(card).filter(([, v]) => v !== null && v !== undefined && v !== '')),
+  });
+}
+
 export function parseEtsySearchHtml(html = '') {
   if (!html || typeof html !== 'string') return [];
-  const cards = [];
-  // Listing cards always carry a /listing/<id>/ link; split on those anchors.
+  const found = new Map();
+
+  // ---------- strategy 1: classic anchor cards ----------
   const chunks = html.split(/<a[^>]+href="[^"]*\/listing\/(\d{5,20})/i);
   for (let i = 1; i < chunks.length; i += 2) {
     const listingId = chunks[i];
@@ -312,7 +332,7 @@ export function parseEtsySearchHtml(html = '') {
     const shopMatch = chunk.match(/href="[^"]*\/shop\/([A-Za-z0-9_-]{2,60})/i);
     const imgMatch = chunk.match(/<img[^>]+src="(https:\/\/i\.etsystatic\.com\/[^"]+)"/i);
     const digitalBadge = /digital download/i.test(stripTags(chunk));
-    cards.push({
+    pushUnique(found, {
       id: `etsy-${listingId}`,
       listingId: Number(listingId),
       title,
@@ -326,32 +346,145 @@ export function parseEtsySearchHtml(html = '') {
       rawSource: 'Live Etsy search page',
     });
   }
-  // de-duplicate by listing id, keep the richest record
-  const seen = new Map();
-  for (const card of cards) {
-    const prev = seen.get(card.id);
-    if (!prev || (!prev.price && card.price) || (!prev.imageUrl && card.imageUrl)) seen.set(card.id, card);
+
+  // ---------- strategy 2: data-listing-id grid (React render) ----------
+  const gridRe = /data-listing-id="?(\d{5,20})"?([\s\S]{0,4000}?)(?=data-listing-id=|$)/gi;
+  let grid;
+  while ((grid = gridRe.exec(html))) {
+    const id = grid[1];
+    const block = grid[2] || '';
+    const text = stripTags(block);
+    const title =
+      firstText(block, [/aria-label="([^"]{8,160})"/i, /alt="([^"]{8,160})"/i, /title="([^"]{8,160})"/i]) ||
+      (/^[A-Za-z0-9]/.test(text) ? text.slice(0, 120).trim() : '');
+    if (!title || title.length < 6) continue;
+    pushUnique(found, {
+      id: `etsy-${id}`,
+      listingId: Number(id),
+      title,
+      price: parseMoney(text) ?? null,
+      reviews: (text.match(/([\d,]+)\s*(?:reviews?|ratings?)/i) || [])[1]
+        ? parseCount(text.match(/([\d,]+)\s*(?:reviews?|ratings?)/i)[1])
+        : null,
+      favorites: (text.match(/([\d,.]+[KkMm]?)\s*favorites?/i) || [])[1]
+        ? parseCount(text.match(/([\d,.]+[KkMm]?)\s*favorites?/i)[1])
+        : null,
+      shopName: (block.match(/\/shop\/([A-Za-z0-9_-]{2,60})/) || [])[1] || null,
+      imageUrl: (block.match(/<img[^>]+src="([^"]*etsystatic[^"]+)"/i) || [])[1] || null,
+      url: `https://www.etsy.com/listing/${id}`,
+      isDigital: /digital download/i.test(text),
+      rawSource: 'Live Etsy search page',
+    });
   }
-  return Array.from(seen.values());
+
+  // ---------- strategy 3: embedded JSON (listing_id + title/price/favorites) ----------
+  const jsonRe = /"listing_id"\s*:\s*(\d{5,20})[\s\S]{0,1200}?"title"\s*:\s*"((?:[^"\\]|\\.){6,180})"/gi;
+  let jm;
+  while ((jm = jsonRe.exec(html))) {
+    const id = jm[1];
+    const title = jm[2].replace(/\\u([0-9a-f]{4})/gi, (_, h) => String.fromCharCode(parseInt(h, 16))).replace(/\\"/g, '"').replace(/\\\//g, '/').trim();
+    if (!title || title.length < 6) continue;
+    const window = html.slice(jm.index, jm.index + 2600);
+    const priceNum = window.match(/"price"\s*:\s*(\d{2,8})/) || window.match(/"amount"\s*:\s*(\d{2,8})/);
+    const divisor = (window.match(/"divisor"\s*:\s*(\d{1,4})/) || [])[1];
+    const price = priceNum ? Number(priceNum[1]) / (divisor ? Number(divisor) : 100) : null;
+    const fav = window.match(/"num_favorers"\s*:\s*(\d{1,9})/);
+    const shop = window.match(/"shop_name"\s*:\s*"((?:[^"\\]|\\.){2,60})"/);
+    pushUnique(found, {
+      id: `etsy-${id}`,
+      listingId: Number(id),
+      title: title.replace(/&amp;/g, '&'),
+      price: price && price > 0 ? Math.round(price * 100) / 100 : null,
+      reviews: null,
+      favorites: fav ? Number(fav[1]) : null,
+      shopName: shop ? shop[1] : null,
+      imageUrl: (window.match(/"url_570xN"\s*:\s*"([^"]+)"/) || [])[1] || null,
+      url: `https://www.etsy.com/listing/${id}`,
+      isDigital: /"is_digital"\s*:\s*true/i.test(window),
+      rawSource: 'Live Etsy search page',
+    });
+  }
+
+  // ---------- strategy 4: schema.org ld+json ----------
+  const ldBlocks = html.match(/<script[^>]+application\/ld\+json[^>]*>([\s\S]*?)<\/script>/gi) || [];
+  for (const block of ldBlocks) {
+    const raw = block.replace(/<script[^>]*>|<\/script>/gi, '');
+    let data = null;
+    try {
+      data = JSON.parse(raw);
+    } catch {
+      continue;
+    }
+    const list = Array.isArray(data) ? data : [data];
+    for (const node of list) {
+      const items = node?.itemListElement || node?.mainEntity?.itemListElement || (node?.['@type'] === 'ItemList' ? node.itemListElement : null);
+      if (!Array.isArray(items)) continue;
+      for (const entry of items) {
+        const product = entry?.item || entry;
+        const url = product?.url || entry?.url;
+        const idMatch = String(url || '').match(/\/listing\/(\d{5,20})/);
+        if (!idMatch) continue;
+        const offers = Array.isArray(product?.offers) ? product.offers[0] : product?.offers;
+        pushUnique(found, {
+          id: `etsy-${idMatch[1]}`,
+          listingId: Number(idMatch[1]),
+          title: String(product?.name || '').trim(),
+          price: offers?.price ? Number(offers.price) : null,
+          reviews: null,
+          favorites: null,
+          shopName: null,
+          imageUrl: product?.image ? String(product.image) : null,
+          url: `https://www.etsy.com/listing/${idMatch[1]}`,
+          isDigital: false,
+          rawSource: 'Live Etsy search page',
+        });
+      }
+    }
+  }
+
+  return Array.from(found.values()).filter((c) => c.title && c.title.length >= 6);
+}
+
+function firstText(block, patterns = []) {
+  for (const re of patterns) {
+    const m = String(block).match(re);
+    if (m && m[1]) return stripTags(m[1]).trim();
+  }
+  return '';
 }
 
 /** Real Etsy marketplace fallback — used automatically when no ETSY_API_KEY is configured. */
 export async function fetchEtsyListingsLive(keyword, apiKeys = {}, { scraperKey = '' } = {}) {
   const keys = [scraperKey, apiKeys.scraperApiKey, apiKeys.scraperApiKey2, apiKeys.scraperApiKey3].filter(Boolean);
-  if (!keys.length) return { ok: false, reason: 'no-scraper-key', items: [] };
-  const url = `https://www.etsy.com/search?q=${encodeURIComponent(keyword)}`;
+  if (!keys.length) {
+    return { ok: false, reason: 'no-scraper-key', items: [], notes: ['No ScraperAPI key configured for the live Etsy fallback'] };
+  }
+  const targets = [
+    `https://www.etsy.com/search?q=${encodeURIComponent(keyword)}`,
+    // Etsy's mobile/AMP-ish surface renders listing cards server-side more often.
+    `https://www.etsy.com/market/${encodeURIComponent(String(keyword).toLowerCase().replace(/[^a-z0-9]+/g, '_'))}`,
+  ];
   const notes = [];
   for (const key of keys) {
-    const res = await fetchViaScraper(url, key);
-    if (!res.ok) {
-      notes.push(`ScraperAPI HTTP ${res.status || res.error}`);
-      continue;
+    for (const url of targets) {
+      // 1) plain fetch (cheap), 2) JS render (expensive, but Etsy's grid needs it sometimes)
+      for (const render of [false, true]) {
+        const res = await fetchViaScraper(url, key, render ? 45000 : SCRAPE_TIMEOUT_MS, render);
+        if (!res.ok) {
+          notes.push(`${new URL(url).pathname}${render ? ' (render)' : ''} → HTTP ${res.status || res.error}`);
+          continue;
+        }
+        const items = parseEtsySearchHtml(res.html);
+        if (items.length) return { ok: true, provider: 'Live Etsy marketplace page', items, notes };
+        notes.push(
+          `${new URL(url).pathname}${render ? ' (render)' : ''} → ${Math.round(
+            (res.html || '').length / 1024
+          )} KB HTML, 0 parsable listing cards${/Robot|captcha|unusual traffic/i.test(res.html || '') ? ' (bot challenge page)' : ''}`
+        );
+      }
     }
-    const items = parseEtsySearchHtml(res.html);
-    if (items.length) return { ok: true, provider: 'Live Etsy marketplace page', items, notes };
-    notes.push('Etsy returned no parsable listing cards');
   }
-  return { ok: false, reason: notes.join(' · ') || 'Live Etsy fetch failed', items: [] };
+  return { ok: false, reason: notes.join(' · ') || 'Live Etsy fetch failed', items: [], notes };
 }
 
 /* ---------------------------------- SUPPLIER SOURCING ---------------------------------- */

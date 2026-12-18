@@ -166,6 +166,37 @@ test('PARSER: real listing cards yield price, reviews, favorites, shop and image
   assert.equal(second.isDigital, false);
 });
 
+test('PARSER: the React grid (data-listing-id) and embedded JSON are both understood', () => {
+  const gridHtml = `
+  <li data-listing-id="7001000001">
+    <a href="/listing/7001000001/"><img alt="Personalized Name Necklace 18k Gold" src="https://i.etsystatic.com/x/7001000001.jpg"></a>
+    <span class="currency-value">$42.00</span> <span>860 reviews</span> <span>5.4K favorites</span>
+    <a href="/shop/LunaLuxe">LunaLuxe</a>
+  </li>`;
+  const gridItems = parseEtsySearchHtml(gridHtml);
+  assert.equal(gridItems.length, 1);
+  assert.equal(gridItems[0].title, 'Personalized Name Necklace 18k Gold');
+  assert.equal(gridItems[0].price, 42);
+  assert.equal(gridItems[0].reviews, 860);
+  assert.equal(gridItems[0].favorites, 5400);
+
+  const jsonHtml = `<script>window.__STATE__={"listing_id":9001000002,"title":"Digital Planner 2026 Goodnotes","price":850,"divisor":100,"num_favorers":312,"shop_name":"PlanHub"}</script>`;
+  const jsonItems = parseEtsySearchHtml(jsonHtml);
+  assert.equal(jsonItems.length, 1);
+  assert.equal(jsonItems[0].title, 'Digital Planner 2026 Goodnotes');
+  assert.equal(jsonItems[0].price, 8.5);
+  assert.equal(jsonItems[0].favorites, 312);
+  assert.equal(jsonItems[0].shopName, 'PlanHub');
+});
+
+test('PARSER: ld+json ItemList is a fourth real shape', () => {
+  const ld = `<script type="application/ld+json">{"@type":"ItemList","itemListElement":[{"item":{"name":"Hand-poured Soy Candle","url":"https://www.etsy.com/listing/8001000003/candle","offers":{"price":"18.00"},"image":"https://i.etsystatic.com/8001000003.jpg"}}]}</script>`;
+  const items = parseEtsySearchHtml(ld);
+  assert.equal(items.length, 1);
+  assert.equal(items[0].title, 'Hand-poured Soy Candle');
+  assert.equal(items[0].price, 18);
+});
+
 test('PARSER: junk HTML yields an empty list (never invented listings)', () => {
   assert.deepEqual(parseEtsySearchHtml('<html><body>Robot check</body></html>'), []);
   assert.deepEqual(parseEtsySearchHtml(''), []);

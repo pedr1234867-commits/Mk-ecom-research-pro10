@@ -483,7 +483,8 @@ export const EtsyResearchView: React.FC<{
     keyStatus: any;
     total: number;
     fetchedAt: string | null;
-  }>({ loading: false, items: [], error: null, source: null, confidenceLabel: null, trending: null, keyStatus: null, total: 0, fetchedAt: null });
+    notes: string[];
+  }>({ loading: false, items: [], error: null, source: null, confidenceLabel: null, trending: null, keyStatus: null, total: 0, fetchedAt: null, notes: [] });
 
   const [profitListing, setProfitListing] = useState<EtsyListing | null>(null);
   const [supplierListing, setSupplierListing] = useState<EtsyListing | null>(null);
@@ -523,6 +524,7 @@ export const EtsyResearchView: React.FC<{
           keyStatus: data.keyStatus || data.keyStatus === null ? data.keyStatus : null,
           total: data.total || 0,
           fetchedAt: data.fetchedAt || null,
+          notes: Array.isArray(data.notes) ? data.notes : [],
         });
       } catch (err: any) {
         setState((s) => ({ ...s, loading: false, items: [], error: err?.message || 'Network error while researching Etsy' }));
@@ -729,6 +731,15 @@ export const EtsyResearchView: React.FC<{
           <div>
             <div className="font-bold">No fake data — here is the real status:</div>
             <div className="text-amber-200/90">{state.error}</div>
+            {state.notes.length > 0 && (
+              <ul className="mt-1 space-y-0.5">
+                {state.notes.slice(0, 4).map((note, i) => (
+                  <li key={i} className="text-[10px] text-amber-200/70 font-mono">
+                    · {note}
+                  </li>
+                ))}
+              </ul>
+            )}
             <div className="text-[10px] text-amber-200/70 mt-1">
               Add <span className="font-mono">ETSY_API_KEY</span> or a ScraperAPI key in Settings → Integrations, then hit Refresh.
             </div>
