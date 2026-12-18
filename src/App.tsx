@@ -88,6 +88,7 @@ type Tab =
   | 'dashboard'
   | 'amazon'
   | 'shopify'
+  | 'etsy'
   | 'tiktok'
   | 'ebay'
   | 'blackbox'
@@ -132,6 +133,10 @@ const BlackBoxFinderView = lazy(() =>
 );
 const TrendingStoresView = lazy(() =>
   import('./components/TrendingStoresView').then((m) => ({ default: m.TrendingStoresView })),
+);
+// Etsy Research ships as its own chunk — additive module, never blocks first paint.
+const EtsyResearchView = lazy(() =>
+  import('./components/EtsyResearchView').then((m) => ({ default: m.EtsyResearchView })),
 );
 const AnalyzerView = lazy(() => import('./components/AnalyzerView').then((m) => ({ default: m.AnalyzerView })));
 const CompareView = lazy(() => import('./components/CompareView').then((m) => ({ default: m.CompareView })));
@@ -1845,6 +1850,8 @@ export default function App() {
     { id: 'dashboard', label: 'Dashboard', Icon: LayoutDashboard, accent: 'text-emerald-400' },
     { id: 'amazon', label: 'Amazon FBA', Icon: ShoppingBag, badge: amazonCount, accent: 'text-orange-400' },
     { id: 'shopify', label: 'Shopify Live', Icon: Store, badge: shopifyCount, accent: 'text-emerald-400' },
+    // Etsy Research — additive module (never replaces an existing tab).
+    { id: 'etsy', label: 'Etsy Research', Icon: Sparkles, accent: 'text-emerald-400' },
     { id: 'tiktok', label: 'TikTok Shop', Icon: Music2, badge: tiktokCount, accent: 'text-fuchsia-400' },
     { id: 'ebay', label: 'eBay Live', Icon: Tag, badge: ebayCount, accent: 'text-amber-400' },
     { id: 'blackbox', label: 'Black Box Finder', Icon: SlidersHorizontal, badge: allCatalog.length, accent: 'text-cyan-400', proOnly: true },
@@ -1862,7 +1869,12 @@ export default function App() {
   // Phones: Dashboard · Amazon · Shopify · Calculator · Saved (Black Box / Trending Stores / Compare live in the ☰ drawer)
   // Keep the exact same five phone tabs (Dashboard · Amazon · Shopify · Calculator · Saved) — the
   // new TikTok / eBay tabs sit in the ☰ drawer right below Shopify, exactly like desktop.
-  const mobileNav = [desktopNav[0], desktopNav[1], desktopNav[2], desktopNav[7], desktopNav[9]].filter(Boolean);
+  // Phones keep EXACTLY the same five tabs as before, selected by id (so adding a tab such as
+  // Etsy Research can never shift them).
+  const mobileNavIds=['dashboard','amazon','shopify','calculator','saved'];
+  const mobileNav = mobileNavIds
+    .map((id) => desktopNav.find((t) => t.id === id))
+    .filter((t): t is (typeof desktopNav)[number] => Boolean(t));
   const rates = meta?.fx.rates || { USD: 1 };
   const scraperCount = meta?.settings.apiKeys.scraperKeyCount ?? (meta?.settings.apiKeys.hasScraperApi ? 1 : 0);
   const activeAmazonProvider = hasByokKey
@@ -3411,6 +3423,15 @@ export default function App() {
                     onQuickCostUpdate={handleQuickCostUpdate}
                     onStoreImported={refreshAll}
                   />
+                  </LazyView>
+                </ErrorBoundary>
+              )}
+
+              {/* ==================== ETSY RESEARCH MODULE (additive) ==================== */}
+              {tab === 'etsy' && (
+                <ErrorBoundary sectionName="Etsy Research">
+                  <LazyView>
+                    <EtsyResearchView currency={currency} rates={rates} meta={meta} />
                   </LazyView>
                 </ErrorBoundary>
               )}

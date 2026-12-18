@@ -247,13 +247,14 @@ test('T32 UI: sidebar + drawer list TikTok Shop and eBay Live directly below Sho
   assert.match(app, /id: 'tiktok'/, 'tiktok tab id');
   assert.match(app, /id: 'ebay'/, 'ebay tab id');
   // the phone bottom bar keeps its five familiar tabs
-  // Dashboard · Amazon · Shopify · Calculator · Saved — the five familiar phone tabs must not shift
-  assert.match(app, /const mobileNav = \[desktopNav\[0\], desktopNav\[1\], desktopNav\[2\], desktopNav\[7\], desktopNav\[9\]\]/);
+  // Dashboard · Amazon · Shopify · Calculator · Saved — selected BY ID so adding a tab (Etsy
+  // Research) can never shift them the way brittle array indexes would.
+  assert.match(app, /mobileNavIds=\['dashboard','amazon','shopify','calculator','saved'\]/);
   const navBlock = app.slice(app.indexOf('const desktopNav:'), app.indexOf('const mobileNav'));
   const navOrder = [...navBlock.matchAll(/label: '([^']+)'/g)].map((m) => m[1]);
   assert.ok(
-    navOrder.indexOf('Calculator') === 7 && navOrder.indexOf('Saved') === 9,
-    `phone tabs point at Calculator/Saved — got ${navOrder.join(' > ')}`,
+    navOrder.includes('Calculator') && navOrder.includes('Saved') && navOrder.includes('Dashboard'),
+    `phone tabs must still resolve Dashboard/Amazon/Shopify/Calculator/Saved — got ${navOrder.join(' > ')}`,
   );
 });
 

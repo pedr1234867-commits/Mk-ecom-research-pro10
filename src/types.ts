@@ -398,6 +398,9 @@ export interface MetaResponse {
       hasScraperApi: boolean;
       hasScraperApi2?: boolean;
       hasScraperApi3?: boolean;
+      /** Etsy Open API v3 keystring configured (server env or Settings). */
+      hasEtsyApi?: boolean;
+      etsyApiKey?: string;
       scraperKeyCount?: number;
       hasBrightData: boolean;
       hasRainforest: boolean;

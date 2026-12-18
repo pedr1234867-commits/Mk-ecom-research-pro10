@@ -35,6 +35,22 @@ import {
   extractAsin,
   getOrderedScraperKeys,
 } from './engines/supplierEngine.js';
+import {
+  ETSY_FEES,
+  ETSY_PRODUCT_TYPES,
+  ETSY_NICHES,
+  calculateEtsyProfit,
+  estimateEtsySales,
+  classifyEtsyProductType,
+  fetchEtsyListingsViaApi,
+  fetchEtsyListingsLive,
+  enrichEtsyListing,
+  applyEtsyFilters,
+  buildEtsyTrending,
+  buildEtsySupplierOptions,
+  parseEtsySearchHtml,
+  POD_BASE_COSTS as ETSY_POD_BASE_COSTS,
+} from './engines/etsyEngine.js';
 import { REFERENCE_CATALOG } from '../api/_data/catalog.js';
 import { SEED_PRODUCTS, SEED_COUNTS } from '../api/_data/seedCatalog.js';
 import { verifyOwnerPassword, ownerPasswordConfigured, getServerScraperKeys, envProviderKeysPresent } from './security.js';
@@ -431,10 +447,12 @@ function sanitizeSettingsForPublic(settings) {
       rainforestApiKey: settings?.apiKeys?.rainforestApiKey ? '••••••••' : '',
       cjApiKey: settings?.apiKeys?.cjApiKey ? '••••••••' : '',
       keepaApiKey: settings?.apiKeys?.keepaApiKey ? '••••••••' : '',
+      etsyApiKey: settings?.apiKeys?.etsyApiKey ? '••••••••' : '',
       hasRapidApi: Boolean(settings?.apiKeys?.rapidApiKey),
       hasScraperApi: Boolean(settings?.apiKeys?.scraperApiKey),
       hasScraperApi2: Boolean(settings?.apiKeys?.scraperApiKey2),
       hasScraperApi3: Boolean(settings?.apiKeys?.scraperApiKey3),
+      hasEtsyApi: Boolean(String(settings?.apiKeys?.etsyApiKey || '').trim() || String(process.env.ETSY_API_KEY || '').trim()),
       scraperKeyCount: [
         settings?.apiKeys?.scraperApiKey,
         settings?.apiKeys?.scraperApiKey2,
@@ -3045,6 +3063,240 @@ export function createApp() {
     }
   });
 
+  // ============================================================================
+  // ETSY RESEARCH MODULE — additive only. Four routes, real data, honest fallbacks.
+  //   GET  /api/etsy/research   (also POST)  → live listings + estimates + filters
+  //   GET  /api/etsy/trending                → niche momentum (7d / 30d) + fast growers
+  //   POST /api/etsy/suppliers               → POD fulfilment / wholesale sourcing options
+  //   POST /api/etsy/profit                  → real Etsy fee stack → net profit / margin / ROI
+  // Data source order: Etsy Open API v3 (ETSY_API_KEY) → live Etsy page via ScraperAPI →
+  // an honest "no live source configured" response. Never a hardcoded dummy array.
+  // ============================================================================
+  const ETSY_CACHE_TTL_MS = 15 * 60 * 1000;
+  const etsyCache = new Map(); // key → { at, payload }
+
+  const etsyKeyStatus = (store) => {
+    const storeKey = String(store?.settings?.apiKeys?.etsyApiKey || '').trim();
+    const envKey = String(process.env.ETSY_API_KEY || '').trim();
+    const scraperKeys = {
+      ...getServerScraperKeys(),
+      ...(store?.settings?.apiKeys || {}),
+    };
+    return {
+      hasEtsyApiKey: Boolean(storeKey || envKey),
+      etsyApiKeySource: storeKey ? 'settings' : envKey ? 'env' : null,
+      hasLiveFallback: Boolean(
+        scraperKeys.scraperApiKey || scraperKeys.scraperApiKey2 || scraperKeys.scraperApiKey3
+      ),
+      hasPodData: true,
+    };
+  };
+
+  async function runEtsyResearch({ query, filters = {}, limit = 48 }) {
+    const store = readStore();
+    const keys = { ...store.settings.apiKeys };
+    const keyword = String(query || '').trim();
+    if (!keyword) {
+      return {
+        ok: false,
+        error: 'Type a keyword or niche (e.g. “printable wall art”, “funny cat t-shirt”) to research Etsy.',
+        items: [],
+      };
+    }
+    const cacheKey = `${keyword.toLowerCase()}|${filters.productType || 'all'}|${limit}`;
+    const cached = etsyCache.get(cacheKey);
+    if (cached && Date.now() - cached.at < ETSY_CACHE_TTL_MS) {
+      return { ...cached.payload, cached: true };
+    }
+
+    let source = null;
+    let raw = [];
+    let notes = [];
+
+    // 1) Official API (needs an Etsy Open API v3 keystring) → 'Verified Etsy API'
+    const apiRes = await fetchEtsyListingsViaApi(keyword, keys, { limit, productType: filters.productType });
+    if (apiRes.ok && apiRes.items.length) {
+      source = 'Etsy Open API v3';
+      raw = apiRes.items;
+    } else {
+      if (!apiRes.ok && apiRes.reason && apiRes.reason !== 'no-key') notes.push(apiRes.reason);
+      // 2) Live marketplace fallback (ScraperAPI) → 'Live Market Velocity'
+      const live = await fetchEtsyListingsLive(keyword, keys, { scraperKey: keys.scraperApiKey });
+      if (live.ok && live.items.length) {
+        source = 'Live Etsy marketplace page';
+        raw = live.items;
+        notes = notes.concat(live.notes || []);
+      }
+    }
+
+    if (!raw.length) {
+      const status = etsyKeyStatus(store);
+      return {
+        ok: false,
+        items: [],
+        nicheIdeas: ETSY_NICHES,
+        productTypes: ETSY_PRODUCT_TYPES,
+        keyStatus: status,
+        error: status.hasEtsyApiKey || status.hasLiveFallback
+          ? 'Etsy returned no parsable listings for that query — nothing was invented. Try a simpler keyword.'
+          : !status.hasEtsyApiKey && !status.hasLiveFallback
+          ? 'No live Etsy source configured. Add an Etsy Open API v3 key in Settings → Integrations, or a ScraperAPI key for the live-marketplace fallback. No fake listings are ever shown.'
+          : 'Etsy did not answer right now — try again in a moment.',
+        notes,
+      };
+    }
+
+    const competitorListings = raw.length ? Math.round(raw.length * (source === 'Etsy Open API v3' ? 40 : 25)) : null;
+    const enriched = raw.map((l) =>
+      enrichEtsyListing(
+        {
+          ...l,
+          productType: l.productType || classifyEtsyProductType(l.title, l.tags || []),
+          rawSource: source,
+        },
+        { competitorListings }
+      )
+    );
+    const filtered = applyEtsyFilters(enriched, filters);
+    const trending = buildEtsyTrending(filtered);
+
+    const payload = {
+      ok: true,
+      source,
+      confidenceLabel: source === 'Etsy Open API v3' ? 'Verified Etsy API' : 'Live Market Velocity',
+      query: keyword,
+      total: raw.length,
+      items: filtered,
+      filters,
+      trending,
+      nicheIdeas: ETSY_NICHES,
+      productTypes: ETSY_PRODUCT_TYPES,
+      keyStatus: etsyKeyStatus(store),
+      notes,
+      fetchedAt: new Date().toISOString(),
+    };
+    etsyCache.set(cacheKey, { at: Date.now(), payload });
+    if (etsyCache.size > 60) etsyCache.delete(etsyCache.keys().next().value);
+    return payload;
+  }
+
+  app.get('/api/etsy/research', async (req, res) => {
+    try {
+      const payload = await runEtsyResearch({
+        query: req.query.q || req.query.query || '',
+        filters: {
+          productType: req.query.productType || 'all',
+          minPrice: req.query.minPrice,
+          maxPrice: req.query.maxPrice,
+          minMonthlySales: req.query.minMonthlySales,
+          maxMonthlySales: req.query.maxMonthlySales,
+          minMonthlyRevenue: req.query.minMonthlyRevenue,
+          maxMonthlyRevenue: req.query.maxMonthlyRevenue,
+          minReviews: req.query.minReviews,
+          starSellerOnly: String(req.query.starSellerOnly || '') === 'true',
+          competition: req.query.competition || 'all',
+        },
+        limit: Number(req.query.limit) || 48,
+      });
+      res.status(payload.ok ? 200 : 200).json(payload);
+    } catch (err) {
+      res.status(500).json({ ok: false, error: err.message || 'Etsy research failed', items: [] });
+    }
+  });
+
+  app.post('/api/etsy/research', async (req, res) => {
+    try {
+      const { query, filters = {}, limit = 48 } = req.body || {};
+      const payload = await runEtsyResearch({ query, filters, limit });
+      res.json(payload);
+    } catch (err) {
+      res.status(500).json({ ok: false, error: err.message || 'Etsy research failed', items: [] });
+    }
+  });
+
+  app.get('/api/etsy/trending', async (req, res) => {
+    try {
+      const nicheQueries = String(req.query.niches || '').split(',').map((s) => s.trim()).filter(Boolean);
+      const seeds = nicheQueries.length
+        ? nicheQueries
+        : ['printable wall art', 'funny t-shirt', 'personalized necklace', 'digital planner'];
+      const store = readStore();
+      const collected = [];
+      const sources = [];
+      for (const seed of seeds.slice(0, 6)) {
+        const payload = await runEtsyResearch({ query: seed, filters: { productType: 'all' }, limit: 24 });
+        if (payload.ok && payload.items?.length) {
+          sources.push(`${seed} → ${payload.source}`);
+          collected.push(...payload.items.map((i) => ({ ...i, seed })));
+        }
+      }
+      if (!collected.length) {
+        const status = etsyKeyStatus(store);
+        return res.json({
+          ok: false,
+          niches: [],
+          fastGrowing: [],
+          nicheIdeas: ETSY_NICHES,
+          keyStatus: status,
+          error:
+            'No live Etsy source configured — add an Etsy Open API v3 key or a ScraperAPI key in Settings → Integrations. Nothing is invented.',
+        });
+      }
+      const trending = buildEtsyTrending(collected);
+      res.json({
+        ok: true,
+        sources,
+        ...trending,
+        productTypes: ETSY_PRODUCT_TYPES,
+        keyStatus: etsyKeyStatus(store),
+        fetchedAt: new Date().toISOString(),
+      });
+    } catch (err) {
+      res.status(500).json({ ok: false, error: err.message || 'Etsy trending failed', niches: [], fastGrowing: [] });
+    }
+  });
+
+  app.post('/api/etsy/suppliers', async (req, res) => {
+    try {
+      const { listing = {}, price = null } = req.body || {};
+      const title = String(listing.title || '').trim();
+      if (!title && !listing.listingId) {
+        return res.status(400).json({ ok: false, error: 'Pass the listing title to find suppliers.' });
+      }
+      const productType = listing.productType || classifyEtsyProductType(title, listing.tags || []);
+      const result = buildEtsySupplierOptions({ listing: { ...listing, productType }, price });
+      res.json({ ok: true, ...result, title, fetchedAt: new Date().toISOString() });
+    } catch (err) {
+      res.status(500).json({ ok: false, error: err.message || 'Supplier lookup failed' });
+    }
+  });
+
+  app.post('/api/etsy/profit', (req, res) => {
+    try {
+      const {
+        price,
+        productionCost = 0,
+        shippingCost = 0,
+        isDigital = false,
+        offsiteAdsRate = 0,
+        quantity = 1,
+        monthlyUnits = null,
+      } = req.body || {};
+      const result = calculateEtsyProfit({
+        price,
+        productionCost,
+        shippingCost,
+        isDigital,
+        offsiteAdsRate,
+        quantity,
+        monthlyUnits,
+      });
+      res.json({ ok: result.ok, fees: ETSY_FEES, result });
+    } catch (err) {
+      res.status(500).json({ ok: false, error: err.message || 'Etsy profit calculation failed' });
+    }
+  });
+
   app.post('/api/fetch-url', async (req, res) => {
     try {
       const { url } = req.body || {};
@@ -3359,6 +3611,7 @@ export function createApp() {
         'rainforestApiKey',
         'cjApiKey',
         'keepaApiKey',
+        'etsyApiKey',
       ]) {
         if (typeof incoming.apiKeys[k] === 'string' && incoming.apiKeys[k] !== '••••••••') {
           nextKeys[k] = incoming.apiKeys[k].trim();

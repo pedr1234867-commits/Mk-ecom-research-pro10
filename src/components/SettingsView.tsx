@@ -100,6 +100,7 @@ export const SettingsView: React.FC<Props> = ({
   const [scraperApiKey, setScraperApiKey] = useState('');
   const [scraperApiKey2, setScraperApiKey2] = useState('');
   const [scraperApiKey3, setScraperApiKey3] = useState('');
+  const [etsyApiKey, setEtsyApiKey] = useState('');
   const [keyHealth, setKeyHealth] = useState<{
     ok: boolean;
     message: string;
@@ -572,6 +573,7 @@ export const SettingsView: React.FC<Props> = ({
         ...(scraperApiKey ? { scraperApiKey } : {}),
         ...(scraperApiKey2 ? { scraperApiKey2 } : {}),
         ...(scraperApiKey3 ? { scraperApiKey3 } : {}),
+        ...(etsyApiKey ? { etsyApiKey } : {}),
         ...(brightDataApiKey ? { brightDataApiKey } : {}),
         ...(rainforestApiKey ? { rainforestApiKey } : {}),
         ...(cjApiKey ? { cjApiKey } : {}),
@@ -1337,6 +1339,25 @@ export const SettingsView: React.FC<Props> = ({
                   placeholder={meta.settings.apiKeys.hasBrightData ? '••••••••••••' : 'Paste Bright Data token...'}
                   className="w-full rounded-xl bg-slate-950 border border-slate-800 px-3 py-2 text-white placeholder-slate-500"
                 />
+              </div>
+
+              <div>
+                <div className="flex items-center justify-between mb-1">
+                  <label className="text-slate-300 font-medium">Etsy Open API v3 Key</label>
+                  {meta.settings.apiKeys.hasEtsyApi && <span className="text-[10px] font-bold text-emerald-400">Connected</span>}
+                </div>
+                <input
+                  type="password"
+                  value={etsyApiKey}
+                  onChange={(e) => setEtsyApiKey(e.target.value)}
+                  data-etsy-key-input="true"
+                  placeholder={meta.settings.apiKeys.hasEtsyApi ? '••••••••••••' : 'etsy_keystring… (optional — live Etsy fallback works without it)'}
+                  className="w-full rounded-xl bg-slate-950 border border-slate-800 px-3 py-2 text-white placeholder-slate-500"
+                />
+                <p className="text-[10px] text-slate-500 mt-1">
+                  Powers <span className="text-emerald-400 font-semibold">Verified Etsy API</span> data. Without it the
+                  Etsy module uses the live marketplace fallback (ScraperAPI) — never fake listings.
+                </p>
               </div>
 
               <div>

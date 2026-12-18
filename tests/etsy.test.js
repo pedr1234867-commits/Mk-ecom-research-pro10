@@ -1,0 +1,332 @@
+/**
+ * ETSY MODULE GUARDS
+ * ------------------------------------------------------------------------------------------
+ * Additive module: these tests prove (a) the Etsy math is real and transparent, (b) nothing is
+ * ever fabricated when no live source is configured, and (c) no existing tab/route was removed.
+ */
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+
+import { ETSY_FEES, calculateEtsyProfit } from '../src/utils/etsyFees.js';
+import {
+  classifyEtsyProductType,
+  estimateEtsySales,
+  parseEtsySearchHtml,
+  buildEtsySupplierOptions,
+  applyEtsyFilters,
+  buildEtsyTrending,
+  enrichEtsyListing,
+  podItemFromTitle,
+  normalizeEtsyApiListing,
+  POD_BASE_COSTS,
+} from '../server/engines/etsyEngine.js';
+
+const read = (p) => readFileSync(new URL(`../${p}`, import.meta.url), 'utf8');
+
+/* --------------------------------- 1. REAL ETSY FEES --------------------------------- */
+
+test('ETSY FEES: published rates are encoded exactly once and shared with the UI', () => {
+  assert.equal(ETSY_FEES.listingFeeUsd, 0.2);
+  assert.equal(ETSY_FEES.transactionRate, 0.065);
+  assert.equal(ETSY_FEES.paymentRate, 0.03);
+  assert.equal(ETSY_FEES.paymentFixedUsd, 0.25);
+  assert.equal(ETSY_FEES.offsiteAdsLowRate, 0.12);
+  assert.equal(ETSY_FEES.offsiteAdsHighRate, 0.15);
+});
+
+test('ETSY FEES: $29.99 physical item → every fee line adds up to net profit', () => {
+  const r = calculateEtsyProfit({ price: 29.99, productionCost: 9, shippingCost: 4.5 });
+  assert.equal(r.listingFee.value, 0.2);
+  assert.equal(r.transactionFee.value, Math.round((29.99 + 4.5) * 0.065 * 100) / 100);
+  assert.equal(r.paymentFee.value, Math.round(((29.99 + 4.5) * 0.03 + 0.25) * 100) / 100);
+  assert.equal(r.offsiteAdsFee.value, 0);
+  const manualSum =
+    Math.round((29.99 + 4.5 - r.totalFees.value - 9 - 4.5) * 100) / 100;
+  assert.equal(r.netProfit.value, manualSum);
+  assert.equal(r.marginPct.value, Math.round((r.netProfit.value / 34.49) * 100 * 100) / 100);
+});
+
+test('ETSY FEES: offsite ads toggle switches between 12% and 15% and is labelled', () => {
+  const low = calculateEtsyProfit({ price: 20, productionCost: 5, offsiteAdsRate: 0.12 });
+  const high = calculateEtsyProfit({ price: 20, productionCost: 5, offsiteAdsRate: 0.15 });
+  assert.equal(low.offsiteAdsFee.value, 2.4);
+  assert.equal(high.offsiteAdsFee.value, 3);
+  assert.ok(high.netProfit.value < low.netProfit.value);
+  assert.match(low.offsiteAdsFee.source, /12%/);
+});
+
+test('ETSY FEES: digital downloads never carry production or shipping cost', () => {
+  const digital = calculateEtsyProfit({ price: 12, productionCost: 7, shippingCost: 6, isDigital: true });
+  assert.equal(digital.isDigital, true);
+  assert.equal(digital.transactionFee.value, Math.round(12 * 0.065 * 100) / 100);
+  assert.equal(digital.netProfit.value, Math.round((12 - digital.totalFees.value) * 100) / 100);
+  assert.ok(digital.marginPct.value > 80, 'a digital download should keep most of $12');
+});
+
+test('ETSY FEES: no price ⇒ nulls with a helpful source, never 0 or invented', () => {
+  const r = calculateEtsyProfit({ price: null });
+  assert.equal(r.ok, false);
+  assert.equal(r.netProfit.value, null);
+  assert.equal(r.marginPct.status, 'missing');
+  assert.match(r.netProfit.source, /price/i);
+});
+
+test('ETSY FEES: monthly net profit uses the estimate and ROI uses the real cost basis', () => {
+  const r = calculateEtsyProfit({ price: 25, productionCost: 8, shippingCost: 4, monthlyUnits: 150 });
+  assert.equal(r.monthlyNetProfit.value, Math.round(r.netProfit.value * 150 * 100) / 100);
+  assert.ok(Math.abs(r.roiPct.value - Math.round((r.netProfit.value / 12) * 100 * 100) / 100) < 0.01);
+});
+
+/* ------------------------- 2. SALES ESTIMATION (NO FAKE DATA) ------------------------- */
+
+test('ESTIMATE: reviews ÷ review-rate ÷ listing age, with the formula printed', () => {
+  const e = estimateEtsySales({ price: 20, reviews: 120, listingAgeDays: 365, favorites: 900 });
+  // 120 reviews / 12% = 1000 orders over 12 months
+  assert.equal(e.monthlyUnits.value, 83);
+  assert.equal(e.monthlyUnits.status, 'estimated');
+  assert.match(e.monthlyUnits.source, /12%/);
+  assert.equal(e.monthlyRevenue.value, Math.round(83 * 20 * 100) / 100);
+});
+
+test('ESTIMATE: no reviews and no favorites ⇒ missing (never a made-up number)', () => {
+  const e = estimateEtsySales({ price: 20, reviews: null, favorites: null });
+  assert.equal(e.monthlyUnits.value, null);
+  assert.equal(e.monthlyUnits.status, 'missing');
+  assert.equal(e.monthlyRevenue.value, null);
+});
+
+test('ESTIMATE: favorites-only fallback is labelled and conservative', () => {
+  const e = estimateEtsySales({ price: 15, reviews: null, favorites: 600, listingAgeDays: 180 });
+  assert.ok(e.monthlyUnits.value !== null && e.monthlyUnits.value > 0);
+  assert.match(e.monthlyUnits.source, /favorites/i);
+});
+
+test('ESTIMATE: competition score maps demand vs active listings to low/medium/high', () => {
+  const low = estimateEtsySales({ price: 20, reviews: 400, listingAgeDays: 365, competitorListings: 500 });
+  const high = estimateEtsySales({ price: 20, reviews: 5, listingAgeDays: 365, competitorListings: 90000 });
+  assert.equal(low.competition.level, 'low');
+  assert.equal(high.competition.level, 'high');
+  assert.ok(low.competition.score < high.competition.score);
+});
+
+/* ------------------------------ 3. PRODUCT-TYPE TAXONOMY ------------------------------ */
+
+test('PRODUCT TYPES: digital / POD / jewelry / vintage / handmade / home are separated', () => {
+  assert.equal(classifyEtsyProductType('Printable Wall Art Instant Download PDF'), 'digital_downloads');
+  assert.equal(classifyEtsyProductType('Funny Cat T-Shirt Unisex Tee'), 'pod');
+  assert.equal(classifyEtsyProductType('Personalized Name Necklace Gold Filled'), 'jewelry');
+  assert.equal(classifyEtsyProductType('Vintage 1980s Denim Jacket'), 'vintage');
+  assert.equal(classifyEtsyProductType('Hand-poured Soy Candle Vanilla'), 'handmade');
+  assert.equal(classifyEtsyProductType('Linen Throw Pillow Cover'), 'home_living');
+});
+
+test('POD ITEMS: title maps to the right fulfilment product', () => {
+  assert.equal(podItemFromTitle('Cozy Hoodie'), 'hoodie');
+  assert.equal(podItemFromTitle('11oz Coffee Mug'), 'mug');
+  assert.equal(podItemFromTitle('Motivational Poster'), 'poster');
+  assert.equal(podItemFromTitle('Canvas Tote Bag'), 'tote');
+  assert.equal(podItemFromTitle('Graphic T-Shirt'), 'tshirt');
+});
+
+/* --------------------------- 4. LIVE PAGE PARSER (REAL HTML) --------------------------- */
+
+const ETSY_HTML = `
+<div class="wt-grid">
+  <div class="v2-listing-card">
+    <a href="https://www.etsy.com/listing/1234567890/printable-wall-art?ref=shop"><img src="https://i.etsystatic.com/123/r/il/abc/5678/il_570xN.5678.jpg" alt=""></a>
+    <h3 title="Printable Wall Art Set of 3 | Instant Download">Printable Wall Art Set of 3</h3>
+    <span class="currency-value">12.50</span>
+    <span class="wt-text-caption">1,204 reviews</span>
+    <span class="wt-text-caption">2.1K favorites</span>
+    <a href="https://www.etsy.com/shop/PaperAndPine">PaperAndPine</a>
+    <span class="badge">Digital download</span>
+  </div>
+  <div class="v2-listing-card">
+    <a href="https://www.etsy.com/listing/9988776655/funny-cat-tshirt"><img src="https://i.etsystatic.com/999/r/il/def/1111/il_570xN.1111.jpg" alt=""></a>
+    <h3 title="Funny Cat T-Shirt | Unisex Tee">Funny Cat T-Shirt</h3>
+    <span class="currency-value">26.00</span>
+    <span class="wt-text-caption">318 reviews</span>
+    <a href="https://www.etsy.com/shop/CatShirtCo">CatShirtCo</a>
+  </div>
+</div>`;
+
+test('PARSER: real listing cards yield price, reviews, favorites, shop and image', () => {
+  const items = parseEtsySearchHtml(ETSY_HTML);
+  assert.equal(items.length, 2);
+  const [first, second] = items;
+  assert.equal(first.listingId, 1234567890);
+  assert.equal(first.price, 12.5);
+  assert.equal(first.reviews, 1204);
+  assert.equal(first.favorites, 2100);
+  assert.equal(first.shopName, 'PaperAndPine');
+  assert.match(first.imageUrl, /etsystatic\.com/);
+  assert.equal(first.isDigital, true);
+  assert.equal(second.price, 26);
+  assert.equal(second.isDigital, false);
+});
+
+test('PARSER: junk HTML yields an empty list (never invented listings)', () => {
+  assert.deepEqual(parseEtsySearchHtml('<html><body>Robot check</body></html>'), []);
+  assert.deepEqual(parseEtsySearchHtml(''), []);
+  assert.deepEqual(parseEtsySearchHtml(null), []);
+});
+
+test('API NORMALISER: Etsy v3 price/divisor, age and tags are converted honestly', () => {
+  const l = normalizeEtsyApiListing({
+    listing_id: 555,
+    title: 'Digital Planner 2025 Goodnotes',
+    price: { amount: 850, divisor: 100, currency_code: 'USD' },
+    creation_timestamp: Math.floor(Date.now() / 1000) - 86400 * 200,
+    num_favorers: 42,
+    tags: ['planner', 'digital'],
+    is_digital: true,
+  });
+  assert.equal(l.price, 8.5);
+  assert.equal(l.favorites, 42);
+  assert.ok(l.listingAgeDays >= 199 && l.listingAgeDays <= 201);
+  assert.equal(l.productType, 'digital_downloads');
+  assert.equal(l.isDigital, true);
+  assert.equal(l.rawSource, 'Etsy Open API v3');
+});
+
+/* --------------------------------- 5. SUPPLIER SOURCING --------------------------------- */
+
+test('SUPPLIERS: POD compares Printify, Printful and Gelato with real base costs', () => {
+  const res = buildEtsySupplierOptions({ listing: { title: 'Funny Cat T-Shirt', productType: 'pod' }, price: 26 });
+  const providers = res.options.map((o) => o.provider);
+  assert.deepEqual(providers, ['Printify', 'Printful', 'Gelato']);
+  for (const opt of res.options) {
+    assert.ok(opt.unitCostUsd > 0);
+    assert.equal(opt.status, 'estimated');
+    assert.ok(opt.netPerUnit !== null && opt.netPerUnit < 26);
+  }
+  assert.equal(res.options[0].unitCostUsd, POD_BASE_COSTS.printify.items.tshirt);
+});
+
+test('SUPPLIERS: physical goods compare US wholesale, Alibaba, CJdropshipping and 1688', () => {
+  const res = buildEtsySupplierOptions({ listing: { title: 'Ceramic Planter', productType: 'handmade' }, price: 40 });
+  const providers = res.options.map((o) => o.provider);
+  assert.ok(providers.some((p) => /US Wholesale/.test(p)));
+  assert.ok(providers.includes('Alibaba'));
+  assert.ok(providers.includes('CJdropshipping'));
+  assert.ok(providers.some((p) => /1688/.test(p)));
+  for (const opt of res.options) {
+    assert.match(opt.url, /^https:\/\//);
+    assert.ok(opt.unitCostUsd > 0 && opt.unitCostUsd < 40);
+  }
+});
+
+test('SUPPLIERS: digital downloads carry zero sourcing cost', () => {
+  const res = buildEtsySupplierOptions({ listing: { title: 'Printable Wall Art', productType: 'digital_downloads' }, price: 9 });
+  assert.equal(res.options.length, 1);
+  assert.equal(res.options[0].unitCostUsd, 0);
+  assert.equal(res.options[0].kind, 'digital');
+});
+
+/* ---------------------------------- 6. FILTERS / TRENDING ---------------------------------- */
+
+const fixtureItems = () => [
+  enrichEtsyListing({ id: 'a', title: 'Printable Wall Art', price: 9, reviews: 240, listingAgeDays: 365, isDigital: true, rawSource: 'Etsy Open API v3', starSeller: true }, { competitorListings: 800 }),
+  enrichEtsyListing({ id: 'b', title: 'Funny Cat T-Shirt', price: 26, reviews: 60, listingAgeDays: 365, rawSource: 'Live Etsy search page' }, { competitorListings: 40000 }),
+  enrichEtsyListing({ id: 'c', title: 'Vintage Brass Lamp', price: 120, reviews: 8, listingAgeDays: 730, rawSource: 'Live Etsy search page' }, { competitorListings: 5000 }),
+];
+
+test('FILTERS: product type, price, sales, revenue, reviews, star seller and competition', () => {
+  const all = fixtureItems();
+  assert.equal(applyEtsyFilters(all, { productType: 'digital_downloads' }).length, 1);
+  assert.equal(applyEtsyFilters(all, { maxPrice: 30 }).length, 2);
+  assert.equal(applyEtsyFilters(all, { minPrice: 100 }).length, 1);
+  assert.equal(applyEtsyFilters(all, { minReviews: 100 }).length, 1);
+  assert.equal(applyEtsyFilters(all, { starSellerOnly: true }).length, 1);
+  assert.equal(applyEtsyFilters(all, { minMonthlySales: 999999 }).length, 0);
+  assert.equal(applyEtsyFilters(all, { minMonthlyRevenue: 1 }).length >= 1, true);
+  const lowComp = applyEtsyFilters(all, { competition: 'low' });
+  assert.ok(lowComp.every((i) => i.estimate.competition.level === 'low'));
+});
+
+test('ENRICH: confidence labels follow the real source, never the other way round', () => {
+  const [api, live] = fixtureItems();
+  assert.equal(api.confidence, 'verified-api');
+  assert.equal(api.confidenceLabel, 'Verified Etsy API');
+  assert.equal(live.confidence, 'live-velocity');
+  assert.equal(live.confidenceLabel, 'Live Market Velocity');
+  assert.ok(api.profit && api.profit.netProfit.value !== null);
+});
+
+test('TRENDING: niches get 7-day and 30-day momentum plus fast-growing listings', () => {
+  const t = buildEtsyTrending(fixtureItems());
+  assert.ok(t.niches.length >= 2);
+  for (const n of t.niches) {
+    assert.ok(n.momentum7d >= 0 && n.momentum7d <= 100);
+    assert.ok(n.momentum30d >= 0 && n.momentum30d <= 100);
+  }
+  assert.ok(Array.isArray(t.fastGrowing));
+  assert.ok(t.nicheIdeas.digital_downloads.length > 0);
+});
+
+/* ------------------------------- 7. ROUTES + NON-DESTRUCTIVE ------------------------------- */
+
+test('ROUTES: the four Etsy endpoints exist and never fabricate data', () => {
+  const src = read('server/index.js');
+  for (const route of [
+    "app.get('/api/etsy/research'",
+    "app.post('/api/etsy/research'",
+    "app.get('/api/etsy/trending'",
+    "app.post('/api/etsy/suppliers'",
+    "app.post('/api/etsy/profit'",
+  ]) {
+    assert.ok(src.includes(route), `missing route ${route}`);
+  }
+  assert.match(src, /No live Etsy source configured/);
+  assert.match(src, /No fake listings are ever shown/);
+  // the Etsy key is stored like every other provider key
+  assert.match(src, /'etsyApiKey',/);
+  // no hardcoded listing arrays anywhere in the Etsy route block
+  const block = src.slice(src.indexOf("// ETSY RESEARCH MODULE"), src.indexOf("app.post('/api/fetch-url'"));
+  assert.ok(!/const\s+(ETSY_)?(DUMMY|MOCK|SAMPLE|FALLBACK)_?(LISTINGS|ITEMS|DATA)\s*=/i.test(block));
+});
+
+test('NON-DESTRUCTIVE: every pre-existing tab, route and view is still wired', () => {
+  const app = read('src/App.tsx');
+  for (const id of ['dashboard', 'amazon', 'shopify', 'tiktok', 'ebay', 'blackbox', 'stores', 'calculator', 'compare', 'saved', 'settings']) {
+    assert.ok(app.includes(`'${id}'`), `tab ${id} disappeared`);
+  }
+  assert.ok(app.includes("{ id: 'etsy', label: 'Etsy Research'"), 'Etsy tab missing');
+  assert.match(app, /const MARKETPLACE_TABS = \['amazon', 'shopify', 'tiktok', 'ebay'\] as const;/);
+  assert.match(app, /mobileNavIds=\['dashboard','amazon','shopify','calculator','saved'\]/);
+  const server = read('server/index.js');
+  for (const route of ['/api/catalog', '/api/amazon/product-details', '/api/amazon/bsr', '/api/analyze', '/api/supplier-lookup', '/api/fetch-url']) {
+    assert.ok(server.includes(route), `existing route ${route} disappeared`);
+  }
+});
+
+test('UI: dark emerald module with filters, table, profit + supplier actions and no notification pills', () => {
+  const ui = read('src/components/EtsyResearchView.tsx');
+  assert.match(ui, /data-etsy-module="true"/);
+  assert.match(ui, /#0B0F0E/);
+  assert.match(ui, /#10B981|emerald-500/);
+  for (const marker of [
+    'data-etsy-search="true"',
+    'data-etsy-type={t.key}',
+    'data-etsy-filter={f.key}',
+    'data-etsy-filter="starSeller"',
+    'data-etsy-filter="competition"',
+    'data-etsy-sort="true"',
+    'data-etsy-profit-button="true"',
+    'data-etsy-suppliers-button="true"',
+    'data-etsy-profit-modal="true"',
+    'data-etsy-trending="true"',
+  ]) {
+    assert.ok(ui.includes(marker), `missing ${marker}`);
+  }
+  assert.ok(!/NotificationPill|notification-pill|toast-pill/i.test(ui), 'no notification pills allowed');
+});
+
+test('SETTINGS: the Etsy Open API v3 key is configurable and masked', () => {
+  const settings = read('src/components/SettingsView.tsx');
+  assert.match(settings, /data-etsy-key-input="true"/);
+  assert.match(settings, /Etsy Open API v3 Key/);
+  const server = read('server/index.js');
+  assert.match(server, /etsyApiKey: settings\?\.apiKeys\?\.etsyApiKey \? '••••••••'/);
+});
