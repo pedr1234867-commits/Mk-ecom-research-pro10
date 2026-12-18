@@ -66,13 +66,24 @@ async function excerptAround(src, name) {
     });
     const text = await res.text();
     clearTimeout(timer);
-    const m = /etsy\.com(?:%2f|\/)listing/i.exec(text);
-    const anchors = (text.match(/<a\s[^>]*href="[^"]*etsy[^"]*"/gi) || []).length;
-    const iframes = (text.match(/etsy\.com/g) || []).length;
+    const anchorMatch = /<a\s[^>]*href="[^"]*etsy[^"]*"[^>]*>/i.exec(text);
+    const windows = [];
+    const seen = new Set();
+    const idRe = /etsy\.com(?:%2f|\/)listing(?:%2f|\/)(\d{6,20})/gi;
+    let idm;
+    while ((idm = idRe.exec(text)) && windows.length < 3) {
+      if (seen.has(idm[1])) continue;
+      seen.add(idm[1]);
+      windows.push({
+        id: idm[1],
+        around: text.slice(Math.max(0, idm.index - 500), idm.index + 700).replace(/\s+/g, ' '),
+      });
+    }
     return {
-      anchorHrefsWithEtsy: anchors,
-      etsyMentions: iframes,
-      around: m ? text.slice(Math.max(0, m.index - 400), m.index + 700).replace(/\s+/g, ' ') : null,
+      anchorHrefsWithEtsy: (text.match(/<a\s[^>]*href="[^"]*etsy[^"]*"/gi) || []).length,
+      etsyMentions: (text.match(/etsy\.com/g) || []).length,
+      anchorExcerpt: anchorMatch ? text.slice(Math.max(0, anchorMatch.index - 300), anchorMatch.index + 900).replace(/\s+/g, ' ') : null,
+      windows,
     };
   } catch (err) {
     return { error: err?.message || 'excerpt failed' };
