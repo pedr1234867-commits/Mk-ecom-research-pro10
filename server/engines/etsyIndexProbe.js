@@ -109,6 +109,9 @@ export async function probeEtsyFreeSources(keyword = 'printable wall art', { exc
   const etsy = encodeURIComponent(`https://www.etsy.com/search?q=${enc}`);
 
   const sources = [
+    { name: 'brave-shopping', url: `https://search.brave.com/search?q=${encodeURIComponent(kw)}&source=shopping` },
+    { name: 'brave-listing-lookup', url: `https://search.brave.com/search?q=${encodeURIComponent('https://www.etsy.com/listing/668560257')}&source=web` },
+    { name: 'brave-images', url: `https://search.brave.com/search?q=${scoped}&source=images` },
     { name: 'bing-rss', url: `https://www.bing.com/search?q=${scoped}&format=rss&count=50&mkt=en-US&setlang=en-US` },
     { name: 'bing-rss-consent', url: `https://www.bing.com/search?q=${scoped}&format=rss&count=50&cc=us`, headers: { Cookie: 'SRCHHPGUSR=SRCHLANG=en; _EDGE_S=mkt=en-us' } },
     { name: 'bing-html', url: `https://www.bing.com/search?q=${scoped}&count=30&mkt=en-US&setlang=en-US` },
