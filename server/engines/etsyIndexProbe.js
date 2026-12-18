@@ -47,7 +47,39 @@ async function hit(url, { method = 'GET', body = null, headers = {}, timeoutMs =
   }
 }
 
-export async function probeEtsyFreeSources(keyword = 'printable wall art') {
+async function excerptAround(src, name) {
+  try {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 9000);
+    const res = await fetch(src.url, {
+      method: src.method || 'GET',
+      body: src.body || null,
+      redirect: 'follow',
+      signal: controller.signal,
+      headers: {
+        'User-Agent': UA,
+        Accept: src.accept || 'text/html',
+        'Accept-Language': 'en-US,en;q=0.9',
+        ...(src.body ? { 'Content-Type': 'application/x-www-form-urlencoded' } : {}),
+        ...(src.headers || {}),
+      },
+    });
+    const text = await res.text();
+    clearTimeout(timer);
+    const m = /etsy\.com(?:%2f|\/)listing/i.exec(text);
+    const anchors = (text.match(/<a\s[^>]*href="[^"]*etsy[^"]*"/gi) || []).length;
+    const iframes = (text.match(/etsy\.com/g) || []).length;
+    return {
+      anchorHrefsWithEtsy: anchors,
+      etsyMentions: iframes,
+      around: m ? text.slice(Math.max(0, m.index - 400), m.index + 700).replace(/\s+/g, ' ') : null,
+    };
+  } catch (err) {
+    return { error: err?.message || 'excerpt failed' };
+  }
+}
+
+export async function probeEtsyFreeSources(keyword = 'printable wall art', { excerpts = false } = {}) {
   const kw = String(keyword || '').trim() || 'printable wall art';
   const enc = encodeURIComponent(kw);
   const scoped = encodeURIComponent(`site:etsy.com/listing ${kw}`);
@@ -83,7 +115,14 @@ export async function probeEtsyFreeSources(keyword = 'printable wall art') {
   const results = await Promise.all(
     sources.map(async (src) => {
       const out = await hit(src.url, src);
-      return { name: src.name, ...out };
+      const row = { name: src.name, ...out };
+      // Optional: raw context around the first real listing URL, so the parser can be built
+      // against the actual markup instead of a guess. No secrets are involved.
+      if (excerpts && out.listings > 0) {
+        row.excerpt = await excerptAround(src, src.name);
+      }
+      delete row.sampleIds;
+      return row;
     })
   );
   results.sort((a, b) => b.listings - a.listings || a.name.localeCompare(b.name));

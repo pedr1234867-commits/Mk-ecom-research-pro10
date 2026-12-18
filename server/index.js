@@ -3338,7 +3338,9 @@ export function createApp() {
           hint: 'GET /api/etsy/source-probe?run=1&q=<keyword> actually probes every free index from this server.',
         });
       }
-      const payload = await probeEtsyFreeSources(req.query.q || 'printable wall art');
+      const payload = await probeEtsyFreeSources(req.query.q || 'printable wall art', {
+        excerpts: req.query.raw === '1',
+      });
       res.json(payload);
     } catch (err) {
       res.status(500).json({ ok: false, error: err.message || 'probe failed' });
