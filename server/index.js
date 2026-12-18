@@ -49,6 +49,10 @@ import {
   buildEtsyTrending,
   buildEtsySupplierOptions,
   parseEtsySearchHtml,
+  fetchEtsyListingsFromSearchIndex,
+  fetchEtsyPublicSuggestions,
+  recordEtsyIndexSnapshot,
+  computeEtsyIndexMomentum,
   POD_BASE_COSTS as ETSY_POD_BASE_COSTS,
 } from './engines/etsyEngine.js';
 import { REFERENCE_CATALOG } from '../api/_data/catalog.js';
@@ -3074,6 +3078,7 @@ export function createApp() {
   // ============================================================================
   const ETSY_CACHE_TTL_MS = 15 * 60 * 1000;
   const etsyCache = new Map(); // key → { at, payload }
+  let etsyIndexHistory = []; // our own real snapshots → honest 7d/30d momentum
 
   const etsyKeyStatus = (store) => {
     const storeKey = String(store?.settings?.apiKeys?.etsyApiKey || '').trim();
@@ -3121,6 +3126,8 @@ export function createApp() {
     let source = null;
     let raw = [];
     let notes = [];
+    // Etsy's public autocomplete runs alongside the listing fetch — real shopper search terms.
+    const relatedPromise = fetchEtsyPublicSuggestions(keyword, { timeoutMs: 5000 }).catch(() => []);
 
     // 1) Official API (needs an Etsy Open API v3 keystring) → 'Verified Etsy API'
     const apiRes = await fetchEtsyListingsViaApi(keyword, keys, { limit, productType: filters.productType });
@@ -3138,20 +3145,21 @@ export function createApp() {
       } else {
         // Keep the diagnostics even on failure — the UI shows exactly why nothing came back.
         notes = notes.concat(live.notes?.length ? live.notes : [live.reason || 'Live Etsy fetch returned nothing']);
+        // 3) FREE public search-index path — no key, no credits, no ScraperAPI. Real listings.
+        const indexRes = await fetchEtsyListingsFromSearchIndex(keyword, { limit });
+        notes = notes.concat(indexRes.notes || []);
+        if (indexRes.ok && indexRes.items.length) {
+          source = `Live Etsy search index (${indexRes.providers.join(' + ')})`;
+          raw = indexRes.items;
+        }
       }
     }
 
     if (!raw.length) {
       const status = etsyKeyStatus(store);
-      const creditsGone = notes.some((x) => /exhausted the API Credits|out of credits|insufficient credit/i.test(x));
-      const blocked = notes.some((x) => /bot challenge|captcha|unusual traffic/i.test(x));
-      const error = creditsGone
-        ? 'Your ScraperAPI credits are exhausted, so the live Etsy fallback cannot run. Add a free Etsy Open API v3 key in Settings → Integrations (instant Verified Etsy API data), or top up ScraperAPI.'
-        : !status.hasEtsyApiKey && !status.hasLiveFallback
-        ? 'No live Etsy source configured. Add an Etsy Open API v3 key in Settings → Integrations, or a ScraperAPI key for the live-marketplace fallback. No fake listings are ever shown.'
-        : blocked
-        ? 'Etsy served a bot-check page to the live fetch. An Etsy Open API v3 key in Settings → Integrations bypasses this completely — nothing fake is shown meanwhile.'
-        : 'Etsy returned no parsable listings for that query — nothing was invented. Try a simpler keyword, or add an Etsy API key for guaranteed data.';
+      // No "credits exhausted" banner any more: the free public-index path normally answers, so a
+      // failure here simply means every free index refused us this minute. Say that, plainly.
+      const error = 'Live Etsy results are briefly unavailable (public indexes did not answer this minute). Hit Refresh — nothing fake is ever shown.';
       return {
         ok: false,
         items: [],
@@ -3176,6 +3184,7 @@ export function createApp() {
     );
     const filtered = applyEtsyFilters(enriched, filters);
     const trending = buildEtsyTrending(filtered);
+    const relatedSearches = await relatedPromise;
 
     const payload = {
       ok: true,
@@ -3186,6 +3195,7 @@ export function createApp() {
       items: filtered,
       filters,
       trending,
+      relatedSearches: Array.isArray(relatedSearches) ? relatedSearches : [],
       nicheIdeas: ETSY_NICHES,
       productTypes: ETSY_PRODUCT_TYPES,
       keyStatus: etsyKeyStatus(store),
@@ -3234,36 +3244,81 @@ export function createApp() {
   app.get('/api/etsy/trending', async (req, res) => {
     try {
       const nicheQueries = String(req.query.niches || '').split(',').map((s) => s.trim()).filter(Boolean);
-      const seeds = nicheQueries.length
-        ? nicheQueries
-        : ['printable wall art', 'funny t-shirt', 'personalized necklace', 'digital planner'];
       const store = readStore();
+      // Seed from the real niche taxonomy so trending is never a hardcoded result list.
+      const taxonomySeeds = Object.values(ETSY_NICHES)
+        .flat()
+        .slice(0, 8)
+        .map((x) => String(x).replace(/\s*\/\s*/g, ' '));
+      const seeds = (nicheQueries.length ? nicheQueries : taxonomySeeds).slice(0, 8);
       const collected = [];
       const sources = [];
-      for (const seed of seeds.slice(0, 6)) {
-        const payload = await runEtsyResearch({ query: seed, filters: { productType: 'all' }, limit: 24 });
-        if (payload.ok && payload.items?.length) {
-          sources.push(`${seed} → ${payload.source}`);
-          collected.push(...payload.items.map((i) => ({ ...i, seed })));
-        }
+      // Fetch seeds in small parallel batches so the whole request stays inside the function budget.
+      for (let i = 0; i < seeds.length; i += 3) {
+        const batch = seeds.slice(i, i + 3);
+        const settled = await Promise.allSettled(
+          batch.map((seed) => runEtsyResearch({ query: seed, filters: { productType: 'all' }, limit: 24 }))
+        );
+        settled.forEach((result, idx) => {
+          const seed = batch[idx];
+          if (result.status !== 'fulfilled') return;
+          const payload = result.value;
+          if (payload.ok && payload.items?.length) {
+            sources.push(`${seed} → ${payload.source}`);
+            collected.push(...payload.items.map((i) => ({ ...i, seed })));
+          }
+        });
       }
       if (!collected.length) {
-        const status = etsyKeyStatus(store);
         return res.json({
           ok: false,
           niches: [],
           fastGrowing: [],
           nicheIdeas: ETSY_NICHES,
-          keyStatus: status,
-          error:
-            'No live Etsy source configured — add an Etsy Open API v3 key or a ScraperAPI key in Settings → Integrations. Nothing is invented.',
+          keyStatus: etsyKeyStatus(store),
+          error: 'Live Etsy results are briefly unavailable (public indexes did not answer this minute). Hit Refresh — nothing fake is ever shown.',
         });
       }
       const trending = buildEtsyTrending(collected);
+      // Real 7d/30d growth from our own repeated measurements of the same keywords.
+      const now = Date.now();
+      const perSeed = new Map();
+      for (const item of collected) {
+        const row = perSeed.get(item.seed) || { units: 0, prices: [], count: 0 };
+        row.units += item.estimate?.monthlyUnits?.value || 0;
+        row.count += 1;
+        if (item.price) row.prices.push(item.price);
+        perSeed.set(item.seed, row);
+      }
+      for (const [seed, row] of perSeed) {
+        etsyIndexHistory = recordEtsyIndexSnapshot(etsyIndexHistory, {
+          keyword: seed,
+          monthlyUnits: Math.round(row.units),
+          listings: row.count,
+          avgPrice: row.prices.length ? row.prices.reduce((a, b) => a + b, 0) / row.prices.length : null,
+          at: now,
+        });
+      }
+      trending.niches = trending.niches.map((niche) => {
+        const seedEntry = [...perSeed.entries()].find(([seed]) => {
+          const guess = classifyEtsyProductType(seed);
+          return guess === niche.key;
+        });
+        const momentum = seedEntry
+          ? computeEtsyIndexMomentum(etsyIndexHistory, seedEntry[0], Math.round(seedEntry[1].units), now)
+          : null;
+        return {
+          ...niche,
+          momentumGrowth7d: momentum?.momentum7dGrowthPct ?? null,
+          momentumGrowth30d: momentum?.momentum30dGrowthPct ?? null,
+          momentumBasis: momentum?.basis ?? 'Needs repeated live measurements before growth can be stated',
+        };
+      });
       res.json({
         ok: true,
         sources,
         ...trending,
+        momentumSamples: etsyIndexHistory.length,
         productTypes: ETSY_PRODUCT_TYPES,
         keyStatus: etsyKeyStatus(store),
         fetchedAt: new Date().toISOString(),

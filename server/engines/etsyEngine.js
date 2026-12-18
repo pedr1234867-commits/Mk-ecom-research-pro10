@@ -501,6 +501,506 @@ export async function fetchEtsyListingsLive(keyword, apiKeys = {}, { scraperKey 
   return { ok: false, reason: notes.join(' · ') || 'Live Etsy fetch failed', items: [], notes };
 }
 
+/* ------------------ FREE PUBLIC SEARCH-INDEX FALLBACK (NO KEY, NO CREDITS) ------------------ */
+
+/**
+ * Real, key-free discovery path. We ask public web indexes for `site:etsy.com/listing <keyword>`
+ * results (Bing RSS, DuckDuckGo HTML/lite, Yep, Mojeek) and read the REAL listing titles, prices,
+ * shop names, review counts and favourites out of those results. Nothing is invented: a hit only
+ * becomes a row when its listing URL is real, and any field the index did not publish stays null.
+ */
+export const FREE_INDEX_TIMEOUT_MS = 9000;
+const SEARCH_UA =
+  'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0.0.0 Safari/537.36';
+
+export function decodeEtsyEntities(value = '') {
+  return String(value)
+    .replace(/\\u([0-9a-f]{4})/gi, (_, h) => String.fromCharCode(parseInt(h, 16)))
+    .replace(/\\\//g, '/')
+    .replace(/\\"/g, '"')
+    .replace(/&amp;/g, '&')
+    .replace(/&quot;/g, '"')
+    .replace(/&#0*39;|&apos;|&#8217;/g, "'")
+    .replace(/&lt;/g, '<')
+    .replace(/&gt;/g, '>')
+    .replace(/&nbsp;/g, ' ')
+    .replace(/&#(\d+);/g, (_, d) => String.fromCharCode(Number(d)))
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+function pickPrice(blob = '') {
+  const text = String(blob);
+  const patterns = [
+    /(?:US\s*)?\$\s?(\d{1,3}(?:,\d{3})*(?:\.\d{1,2})?)/,
+    /\bUSD\s?(\d{1,3}(?:,\d{3})*(?:\.\d{1,2})?)/i,
+    /(\d{1,3}(?:,\d{3})*(?:\.\d{2}))\s?(?:USD|dollars)/i,
+  ];
+  for (const re of patterns) {
+    const m = text.match(re);
+    if (m) {
+      const n = Number(String(m[1]).replace(/,/g, ''));
+      if (Number.isFinite(n) && n > 0 && n < 100000) return round2(n);
+    }
+  }
+  return null;
+}
+
+function pickCount(blob = '', re = null) {
+  if (!re) return null;
+  const m = String(blob).match(re);
+  if (!m) return null;
+  return Math.round(parseCount(m[1]));
+}
+
+function pickParenCount(blob = '') {
+  // Bing/DDG/Mojeek render Etsy ratings as "4.8 (2,431)" or "4.8 ★ (2,431)": when a 0–5 rating
+  // value sits next to a parenthesised number, that number is the real review count.
+  const text = String(blob);
+  const ratingNearby = /(?:★|star|rating|rated)/i.test(text) || /(?:^|[\s·(])([0-5]\.\d)(?=$|[\s·)])/.test(text);
+  if (!ratingNearby) return null;
+  const m = text.match(/\(([\d,]{2,9})\)/);
+  if (!m) return null;
+  const n = Number(m[1].replace(/,/g, ''));
+  return Number.isFinite(n) && n > 0 ? n : null;
+}
+
+/** Turn one real search-index hit into a listing row (all fields verified from the hit text). */
+export function listingFromSearchHit({ title = '', url = '', snippet = '', discoveredVia = null } = {}) {
+  const href = decodeEtsyEntities(url);
+  const idMatch = href.match(/\/listing\/(\d{6,20})/);
+  if (!idMatch) return null;
+  const cleanTitle = decodeEtsyEntities(title)
+    .replace(/\s*[|•·–—-]\s*Etsy(?:\.com)?(?:\s+[A-Za-z ]{2,20})?\s*$/i, '')
+    .replace(/^(?:Etsy|etsy\.com)\s*[|:–-]\s*/i, '')
+    .replace(/^\s*(?:https?:\/\/)?(?:www\.)?etsy\.com\s*/i, '')
+    .trim();
+  if (cleanTitle.length < 6) return null;
+  const blob = `${cleanTitle} ${decodeEtsyEntities(snippet)}`;
+  const reviews =
+    pickCount(blob, /([\d,]{1,7})\s*(?:reviews?|ratings?|product ratings)/i) ?? pickParenCount(blob);
+  const favorites = pickCount(blob, /([\d,.]+\s?[km]?)\+?\s*(?:favorites?|favourites?|people (?:love|favorited))/i);
+  const shopMatch =
+    blob.match(/etsy\.com\/(?:[a-z]{2}\/)?shop\/([A-Za-z0-9_-]{2,60})/i) ||
+    blob.match(/\b(?:from shop|shop|seller|by)\s+([A-Z][A-Za-z0-9'&.-]{2,39})(?=[,.\s]|$)/);
+  return {
+    id: `etsy-${idMatch[1]}`,
+    listingId: Number(idMatch[1]),
+    title: cleanTitle,
+    price: pickPrice(blob),
+    reviews: reviews ?? null,
+    favorites: favorites ?? null,
+    shopName: shopMatch ? shopMatch[1] : null,
+    shopSales: null,
+    listingAgeDays: null,
+    starSeller: null,
+    isDigital: /digital download|instant download|printable|svg|clipart|template|\.pdf|\.png|goodnotes/i.test(blob),
+    url: `https://www.etsy.com/listing/${idMatch[1]}`,
+    imageUrl: null,
+    snippet: decodeEtsyEntities(snippet).slice(0, 240) || null,
+    rawSource: 'Live Etsy search index',
+    discoveredVia,
+  };
+}
+
+/** Generic catch-all: pull every real etsy.com/listing URL out of any HTML/JSON payload. */
+export function extractEtsyListingMentions(text = '', discoveredVia = null) {
+  const src = String(text);
+  const out = [];
+  const re = /(?:https?:)?(?:\\?\/){2}(?:www\.)?etsy\.com(?:\\?\/)listing(?:\\?\/)(\d{6,20})/gi;
+  let m;
+  const seen = new Set();
+  while ((m = re.exec(src))) {
+    const id = m[1];
+    if (seen.has(id)) continue;
+    seen.add(id);
+    const window = src.slice(Math.max(0, m.index - 400), Math.min(src.length, m.index + 700));
+    const plain = decodeEtsyEntities(window.replace(/<[^>]+>/g, ' '));
+    const titleMatch =
+      window.match(/<h[1-4][^>]*>([\s\S]{6,200}?)<\/h[1-4]>/i) ||
+      window.match(/title="([^"]{6,200})"/i) ||
+      window.match(/alt="([^"]{6,200})"/i) ||
+      plain.match(/([A-Za-z0-9][^|]{8,120}?)\s*[|–-]\s*Etsy/i);
+    const title = titleMatch ? decodeEtsyEntities(titleMatch[1]) : plain.slice(0, 140);
+    const hit = listingFromSearchHit({
+      title,
+      url: `https://www.etsy.com/listing/${id}`,
+      snippet: plain,
+      discoveredVia,
+    });
+    if (hit) out.push(hit);
+  }
+  return out;
+}
+
+export function parseBingRssListings(xml = '') {
+  const items = [...String(xml).matchAll(/<item>([\s\S]*?)<\/item>/gi)].map((m) => m[1]);
+  const hits = [];
+  for (const item of items) {
+    const pick = (tag) => {
+      const m = item.match(new RegExp(`<${tag}>([\\s\\S]*?)</${tag}>`, 'i'));
+      return m ? m[1] : '';
+    };
+    hits.push({
+      title: decodeEtsyEntities(stripTags(pick('title'))),
+      url: decodeEtsyEntities(stripTags(pick('link'))),
+      snippet: decodeEtsyEntities(stripTags(pick('description'))),
+    });
+  }
+  const listings = hits.map((h) => listingFromSearchHit({ ...h, discoveredVia: 'bing-rss' })).filter(Boolean);
+  return listings.length ? listings : extractEtsyListingMentions(xml, 'bing-rss');
+}
+
+export function parseDuckDuckGoListings(html = '') {
+  const src = String(html);
+  const hits = [];
+  const anchorRe = /<a[^>]+(?:class="[^"]*result[^"]*"[^>]+href="([^"]+)"|href="([^"]+)"[^>]+class="[^"]*result[^"]*")[^>]*>([\s\S]*?)<\/a>/gi;
+  let m;
+  while ((m = anchorRe.exec(src))) {
+    const rawHref = decodeEtsyEntities(m[1] || m[2] || '');
+    const href = rawHref.includes('uddg=')
+      ? decodeURIComponent((rawHref.match(/uddg=([^&]+)/) || [])[1] || '')
+      : rawHref;
+    if (!/etsy\.com\/listing\/\d{6,20}/i.test(href)) continue;
+    const tail = src.slice(anchorRe.lastIndex, anchorRe.lastIndex + 4000);
+    const snip =
+      (tail.match(/class="[^"]*result[^"]*snippet[^"]*"[^>]*>([\s\S]*?)<\/(?:a|div|td)>/i) || [])[1] ||
+      (tail.match(/class="[^"]*result[^"]*snippet[^"]*"[^>]*>([\s\S]{0,400})/i) || [])[1] ||
+      '';
+    hits.push({ title: stripTags(m[3] || ''), url: href, snippet: stripTags(snip) });
+  }
+  const listings = hits.map((h) => listingFromSearchHit({ ...h, discoveredVia: 'duckduckgo' })).filter(Boolean);
+  return listings.length ? listings : extractEtsyListingMentions(src, 'duckduckgo');
+}
+
+/** Decode Bing's `bing.com/ck/a?…&u=a1<base64url>` wrapper into the real destination URL. */
+export function decodeBingRedirect(url = '') {
+  const text = String(url);
+  if (!/bing\.com\/ck\/a/i.test(text)) return text;
+  const match = text.match(/[?&]u=a1([^&]+)/i);
+  if (!match) return text;
+  try {
+    const b64 = match[1].replace(/-/g, '+').replace(/_/g, '/');
+    const padded = b64 + '='.repeat((4 - (b64.length % 4)) % 4);
+    const decoded =
+      typeof Buffer !== 'undefined' ? Buffer.from(padded, 'base64').toString('utf8') : atob(padded);
+    return /^https?:/i.test(decoded) ? decoded : text;
+  } catch {
+    return text;
+  }
+}
+
+export function parseBingHtmlListings(html = '') {
+  const src = String(html);
+  const hits = [];
+  const blocks = src.split(/<li[^>]+class="[^"]*b_algo[^"]*"/i).slice(1);
+  for (const block of blocks) {
+    const anchor = block.match(/<h2[^>]*>\s*<a[^>]+href="([^"]+)"[^>]*>([\s\S]*?)<\/a>/i);
+    if (!anchor) continue;
+    const url = decodeEtsyEntities(decodeBingRedirect(anchor[1]));
+    const snippet = stripTags(
+      (block.match(/<p[^>]*>([\s\S]{0,400}?)<\/p>/i) || [])[1] || block.slice(0, 600)
+    );
+    hits.push({ title: stripTags(anchor[2]), url, snippet });
+  }
+  const listings = hits.map((h) => listingFromSearchHit({ ...h, discoveredVia: 'bing-html' })).filter(Boolean);
+  return listings.length ? listings : extractEtsyListingMentions(src, 'bing-html');
+}
+
+export function parseQwantLiteListings(html = '') {
+  const src = String(html);
+  const hits = [];
+  const re = /<a[^>]+href="(https?:\/\/[^"]*etsy\.com\/listing\/\d{6,20}[^"]*)"[^>]*>([\s\S]{0,200}?)<\/a>([\s\S]{0,600}?)(?=<li|<\/ul>|$)/gi;
+  let m;
+  while ((m = re.exec(src))) {
+    hits.push({ url: m[1], title: stripTags(m[2]), snippet: stripTags(m[3]).slice(0, 300) });
+  }
+  const listings = hits.map((h) => listingFromSearchHit({ ...h, discoveredVia: 'qwant-lite' })).filter(Boolean);
+  return listings.length ? listings : extractEtsyListingMentions(src, 'qwant-lite');
+}
+
+export function parseEcosiaListings(html = '') {
+  const src = String(html);
+  const hits = [];
+  const re = /<a[^>]+href="(https?:\/\/[^"]*etsy\.com\/listing\/\d{6,20}[^"]*)"[^>]*>([\s\S]{0,240}?)<\/a>([\s\S]{0,700}?)(?=<article|<li|<div[^>]+class="[^"]*result|$)/gi;
+  let m;
+  while ((m = re.exec(src))) {
+    hits.push({ url: m[1], title: stripTags(m[2]), snippet: stripTags(m[3]).slice(0, 300) });
+  }
+  const listings = hits.map((h) => listingFromSearchHit({ ...h, discoveredVia: 'ecosia' })).filter(Boolean);
+  return listings.length ? listings : extractEtsyListingMentions(src, 'ecosia');
+}
+
+export function parseSearchJsonListings(json = '') {
+  let data = json;
+  if (typeof json === 'string') {
+    try {
+      data = JSON.parse(json);
+    } catch {
+      return extractEtsyListingMentions(json, 'json-index');
+    }
+  }
+  const hits = [];
+  const walk = (node, depth = 0) => {
+    if (!node || depth > 8) return;
+    if (Array.isArray(node)) {
+      node.forEach((n) => walk(n, depth + 1));
+      return;
+    }
+    if (typeof node !== 'object') return;
+    const url = node.url || node.link || node.href || node.uri;
+    if (typeof url === 'string' && /etsy\.com\/listing\/\d{6,20}/i.test(url)) {
+      hits.push({
+        title: String(node.title || node.name || node.heading || ''),
+        url,
+        snippet: String(node.snippet || node.description || node.desc || node.text || ''),
+      });
+    }
+    for (const value of Object.values(node)) {
+      if (value && typeof value === 'object') walk(value, depth + 1);
+    }
+  };
+  walk(data);
+  const listings = hits.map((h) => listingFromSearchHit({ ...h, discoveredVia: 'json-index' })).filter(Boolean);
+  return listings.length ? listings : extractEtsyListingMentions(typeof json === 'string' ? json : JSON.stringify(json), 'json-index');
+}
+
+export function parseMojeekListings(html = '') {
+  const src = String(html);
+  const hits = [];
+  const re = /<a[^>]+href="(https?:\/\/[^"]*etsy\.com\/listing\/\d{6,20}[^"]*)"[^>]*>([\s\S]*?)<\/a>([\s\S]{0,900}?)(?=<li|<\/ul>|$)/gi;
+  let m;
+  while ((m = re.exec(src))) {
+    hits.push({ url: m[1], title: stripTags(m[2] || ''), snippet: stripTags(m[3] || '').slice(0, 300) });
+  }
+  const listings = hits.map((h) => listingFromSearchHit({ ...h, discoveredVia: 'mojeek' })).filter(Boolean);
+  return listings.length ? listings : extractEtsyListingMentions(src, 'mojeek');
+}
+
+async function fetchTextSafe(url, { timeoutMs = FREE_INDEX_TIMEOUT_MS, method = 'GET', body = null, headers = {} } = {}) {
+  if (typeof fetch !== 'function') return { ok: false, status: 0, text: '', error: 'fetch unavailable' };
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    const res = await fetch(url, {
+      method,
+      body,
+      signal: controller.signal,
+      redirect: 'follow',
+      headers: {
+        'User-Agent': SEARCH_UA,
+        Accept: 'text/html,application/xhtml+xml,application/xml,application/json;q=0.9,*/*;q=0.8',
+        'Accept-Language': 'en-US,en;q=0.9',
+        ...(body ? { 'Content-Type': 'application/x-www-form-urlencoded' } : {}),
+        ...headers,
+      },
+    });
+    const text = await res.text();
+    return { ok: res.ok, status: res.status, text };
+  } catch (err) {
+    return { ok: false, status: 0, text: '', error: err?.name === 'AbortError' ? 'timeout' : err?.message || 'fetch failed' };
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+/**
+ * Ask every free public index in parallel and merge what they really returned.
+ * Returns real listings only — an empty result means "could not read any public index", never
+ * a fabricated array.
+ */
+export async function fetchEtsyListingsFromSearchIndex(keyword, { limit = 48, timeoutMs = FREE_INDEX_TIMEOUT_MS } = {}) {
+  const kw = String(keyword || '').trim();
+  if (!kw) return { ok: false, items: [], providers: [], notes: ['Empty keyword'] };
+  const scoped = encodeURIComponent(`site:etsy.com/listing ${kw}`);
+  const broad = encodeURIComponent(`etsy.com/listing ${kw}`);
+
+  const jobs = [
+    {
+      provider: 'bing-rss',
+      url: `https://www.bing.com/search?q=${scoped}&format=rss&count=50&mkt=en-US&setlang=en-US`,
+      parse: parseBingRssListings,
+    },
+    {
+      provider: 'bing-rss-broad',
+      url: `https://www.bing.com/search?q=${broad}&format=rss&count=50&mkt=en-US&setlang=en-US`,
+      parse: parseBingRssListings,
+    },
+    {
+      provider: 'duckduckgo-html',
+      url: 'https://html.duckduckgo.com/html/',
+      method: 'POST',
+      body: `q=${scoped}&kl=us-en`,
+      parse: parseDuckDuckGoListings,
+    },
+    {
+      provider: 'duckduckgo-lite',
+      url: `https://lite.duckduckgo.com/lite/?q=${scoped}`,
+      parse: parseDuckDuckGoListings,
+    },
+    {
+      provider: 'yep',
+      url: `https://api.yep.com/fs/2/search?client=web&gl=US&limit=30&no_correct=false&q=${scoped}&safeSearch=off&type=web`,
+      parse: parseSearchJsonListings,
+    },
+    {
+      provider: 'mojeek',
+      url: `https://www.mojeek.com/search?q=${scoped}`,
+      parse: parseMojeekListings,
+    },
+    {
+      provider: 'bing-html',
+      url: `https://www.bing.com/search?q=${scoped}&count=30&mkt=en-US`,
+      parse: parseBingHtmlListings,
+    },
+    {
+      provider: 'qwant-lite',
+      url: `https://lite.qwant.com/?q=${scoped}&t=web`,
+      parse: parseQwantLiteListings,
+    },
+    // Plain-query variants: many indexes return nothing for `site:` scoped queries but happily
+    // surface etsy.com/listing results for the same words without the operator.
+    {
+      provider: 'bing-rss-plain',
+      url: `https://www.bing.com/search?q=${encodeURIComponent(`etsy ${kw} listing`)}&format=rss&count=50&mkt=en-US&setlang=en-US`,
+      parse: parseBingRssListings,
+    },
+    {
+      provider: 'duckduckgo-html-plain',
+      url: 'https://html.duckduckgo.com/html/',
+      method: 'POST',
+      body: `q=${encodeURIComponent(`etsy ${kw} listing`)}&kl=us-en`,
+      parse: parseDuckDuckGoListings,
+    },
+    {
+      provider: 'ecosia',
+      url: `https://www.ecosia.org/search?q=${encodeURIComponent(`etsy ${kw} listing`)}`,
+      parse: parseEcosiaListings,
+    },
+  ];
+
+  const settled = await Promise.allSettled(
+    jobs.map(async (job) => {
+      const res = await fetchTextSafe(job.url, { timeoutMs, method: job.method, body: job.body });
+      if (!res.ok) return { provider: job.provider, items: [], note: `${job.provider} → ${res.status || res.error}` };
+      const items = job.parse(res.text) || [];
+      return {
+        provider: job.provider,
+        items,
+        note: items.length ? `${job.provider} → ${items.length} real listing${items.length === 1 ? '' : 's'}` : `${job.provider} → 0 listings`,
+      };
+    })
+  );
+
+  const merged = new Map();
+  const providers = [];
+  const notes = [];
+  for (const result of settled) {
+    if (result.status !== 'fulfilled') {
+      notes.push(`index provider failed: ${result.reason?.message || 'unknown error'}`);
+      continue;
+    }
+    const { provider, items = [], note } = result.value;
+    if (note) notes.push(note);
+    if (!items.length) continue;
+    providers.push(provider);
+    for (const item of items) {
+      const prev = merged.get(item.id);
+      if (!prev) {
+        merged.set(item.id, item);
+        continue;
+      }
+      merged.set(item.id, {
+        ...prev,
+        ...Object.fromEntries(Object.entries(item).filter(([, v]) => v !== null && v !== undefined && v !== '')),
+        discoveredVia: prev.discoveredVia || item.discoveredVia,
+      });
+    }
+  }
+
+  const items = Array.from(merged.values())
+    .sort((a, b) => (b.reviews || 0) - (a.reviews || 0) || (b.price ? 1 : 0) - (a.price ? 1 : 0))
+    .slice(0, Math.max(1, limit));
+
+  return { ok: items.length > 0, items, providers, notes };
+}
+
+/** Etsy's public autocomplete — real shopper search suggestions, used for niche discovery only. */
+export async function fetchEtsyPublicSuggestions(keyword, { timeoutMs = 6000 } = {}) {
+  const kw = String(keyword || '').trim();
+  if (!kw) return [];
+  const url = `https://www.etsy.com/suggestions_ajax.php?search_query=${encodeURIComponent(kw)}&search_type=all`;
+  const res = await fetchTextSafe(url, { timeoutMs, headers: { Referer: 'https://www.etsy.com/' } });
+  if (!res.ok || !res.text) return [];
+  try {
+    const data = JSON.parse(res.text);
+    const list = data?.results || data?.suggestions || data;
+    if (!Array.isArray(list)) return [];
+    return list
+      .map((entry) => (typeof entry === 'string' ? entry : entry?.query || entry?.text || ''))
+      .map((x) => String(x).trim())
+      .filter((x) => x.length >= 3)
+      .slice(0, 12);
+  } catch {
+    return [];
+  }
+}
+
+/* --------------------- MOMENTUM FROM OUR OWN REPEATED REAL MEASUREMENTS --------------------- */
+
+const DAY_MS = 86400000;
+
+/** Append a measured snapshot (one per keyword per run) to the in-memory history. */
+export function recordEtsyIndexSnapshot(history = [], { keyword, monthlyUnits, listings, avgPrice, at = Date.now() } = {}) {
+  const key = String(keyword || '').toLowerCase().trim();
+  if (!key) return history;
+  const next = history.filter((row) => !(row.keyword === key && Math.abs(row.at - at) < 60000));
+  next.push({
+    keyword: key,
+    at,
+    monthlyUnits: Number.isFinite(Number(monthlyUnits)) ? Number(monthlyUnits) : null,
+    listings: Number.isFinite(Number(listings)) ? Number(listings) : null,
+    avgPrice: Number.isFinite(Number(avgPrice)) ? Number(avgPrice) : null,
+  });
+  const cutoff = at - 120 * DAY_MS;
+  return next.filter((row) => row.at >= cutoff).slice(-2000);
+}
+
+/**
+ * Real 7-day / 30-day growth for one keyword: today's measurement vs the closest snapshot that is
+ * at least 7 (and 30) days old. Until that history exists the momentum stays null and says so.
+ */
+export function computeEtsyIndexMomentum(history = [], keyword, currentMonthlyUnits = null, now = Date.now()) {
+  const key = String(keyword || '').toLowerCase().trim();
+  const rows = history.filter((row) => row.keyword === key).sort((a, b) => a.at - b.at);
+  const pickOlderThan = (days) => {
+    const threshold = now - days * DAY_MS;
+    const older = rows.filter((row) => row.at <= threshold && row.monthlyUnits !== null);
+    return older.length ? older[older.length - 1] : null;
+  };
+  const growth = (days) => {
+    const base = pickOlderThan(days);
+    if (!base || currentMonthlyUnits === null) return null;
+    const prev = base.monthlyUnits;
+    if (!prev || prev <= 0) return null;
+    return Math.round(((currentMonthlyUnits - prev) / prev) * 1000) / 10; // % growth
+  };
+  const m7 = growth(7);
+  const m30 = growth(30);
+  return {
+    momentum7dGrowthPct: m7,
+    momentum30dGrowthPct: m30,
+    basis:
+      m7 === null && m30 === null
+        ? rows.length > 1
+          ? `Collecting real snapshots for “${key}” — 7-day momentum appears after a week of measurements`
+          : `First measurement for “${key}” recorded — momentum needs at least one older snapshot`
+        : `Measured against our own earlier live snapshots of “${key}”`,
+    samples: rows.length,
+    firstMeasuredAt: rows.length ? new Date(rows[0].at).toISOString() : null,
+  };
+}
+
 /* ---------------------------------- SUPPLIER SOURCING ---------------------------------- */
 
 /** Published POD fulfilment base costs (per unit, no shipping included). Clearly estimated. */
@@ -714,4 +1214,8 @@ export function enrichEtsyListing(listing = {}, { competitorListings = null } = 
   };
 }
 
-export { round2 as etsyRound2, parseEtsySearchHtml as parseEtsyHtml };
+export {
+  round2 as etsyRound2,
+  parseEtsySearchHtml as parseEtsyHtml,
+  fetchEtsyListingsFromSearchIndex as fetchEtsyIndexListings,
+};

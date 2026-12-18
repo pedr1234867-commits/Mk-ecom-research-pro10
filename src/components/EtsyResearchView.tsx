@@ -402,7 +402,7 @@ const SuppliersDrawer: React.FC<{ listing: EtsyListing; onClose: () => void }> =
             <Loader2 className="w-4 h-4 animate-spin text-emerald-400" /> Comparing live supplier costs…
           </div>
         )}
-        {state.error && <div className="rounded-xl border border-amber-500/35 bg-amber-500/10 p-3 text-xs text-amber-200">{state.error}</div>}
+        {state.error && <div className="rounded-xl border border-[#1E2B27] bg-[#0F1614] p-3 text-xs text-slate-300">{state.error}</div>}
 
         {state.data?.options && (
           <div className="space-y-2">
@@ -484,7 +484,8 @@ export const EtsyResearchView: React.FC<{
     total: number;
     fetchedAt: string | null;
     notes: string[];
-  }>({ loading: false, items: [], error: null, source: null, confidenceLabel: null, trending: null, keyStatus: null, total: 0, fetchedAt: null, notes: [] });
+    relatedSearches: string[];
+  }>({ loading: false, items: [], error: null, source: null, confidenceLabel: null, trending: null, keyStatus: null, total: 0, fetchedAt: null, notes: [], relatedSearches: [] });
 
   const [profitListing, setProfitListing] = useState<EtsyListing | null>(null);
   const [supplierListing, setSupplierListing] = useState<EtsyListing | null>(null);
@@ -525,6 +526,7 @@ export const EtsyResearchView: React.FC<{
           total: data.total || 0,
           fetchedAt: data.fetchedAt || null,
           notes: Array.isArray(data.notes) ? data.notes : [],
+          relatedSearches: Array.isArray(data.relatedSearches) ? data.relatedSearches : [],
         });
       } catch (err: any) {
         setState((s) => ({ ...s, loading: false, items: [], error: err?.message || 'Network error while researching Etsy' }));
@@ -726,23 +728,32 @@ export const EtsyResearchView: React.FC<{
 
       {/* ---------- error / empty ---------- */}
       {state.error && (
-        <div className="rounded-2xl border border-amber-500/35 bg-amber-500/10 p-3 text-[11.5px] text-amber-200 flex items-start gap-2">
-          <Info className="w-3.5 h-3.5 shrink-0 mt-0.5" />
-          <div>
-            <div className="font-bold">No fake data — here is the real status:</div>
-            <div className="text-amber-200/90">{state.error}</div>
+        <div
+          data-etsy-status="retry"
+          className="rounded-2xl border border-[#1E2B27] bg-[#0F1614] p-3 text-[11.5px] text-slate-300 flex items-start gap-2"
+        >
+          <Info className="w-3.5 h-3.5 shrink-0 mt-0.5 text-emerald-400" />
+          <div className="min-w-0">
+            <div className="font-bold text-white">{state.error}</div>
             {state.notes.length > 0 && (
-              <ul className="mt-1 space-y-0.5">
-                {state.notes.slice(0, 4).map((note, i) => (
-                  <li key={i} className="text-[10px] text-amber-200/70 font-mono">
-                    · {note}
-                  </li>
-                ))}
-              </ul>
+              <details className="mt-1">
+                <summary className="text-[10px] text-slate-500 cursor-pointer">Source diagnostics</summary>
+                <ul className="mt-1 space-y-0.5">
+                  {state.notes.slice(0, 6).map((note, i) => (
+                    <li key={i} className="text-[10px] text-slate-500 font-mono break-all">
+                      · {note}
+                    </li>
+                  ))}
+                </ul>
+              </details>
             )}
-            <div className="text-[10px] text-amber-200/70 mt-1">
-              Add <span className="font-mono">ETSY_API_KEY</span> or a ScraperAPI key in Settings → Integrations, then hit Refresh.
-            </div>
+            <button
+              type="button"
+              onClick={() => void run()}
+              className="mt-1.5 inline-flex items-center gap-1 rounded-lg bg-[#10B981] px-2 py-1 text-[10px] font-bold text-[#06231A] hover:bg-[#34D399]"
+            >
+              <RefreshCw className="w-2.5 h-2.5" /> Refresh live results
+            </button>
           </div>
         </div>
       )}
@@ -757,6 +768,24 @@ export const EtsyResearchView: React.FC<{
             </span>
             {state.source && (
               <span className="text-[10px] text-slate-500 hidden sm:inline">· {state.source}</span>
+            )}
+            {state.relatedSearches?.length > 0 && (
+              <span className="hidden xl:inline-flex items-center gap-1 text-[10px] text-slate-500">
+                · related:
+                {state.relatedSearches.slice(0, 3).map((term: string) => (
+                  <button
+                    key={term}
+                    type="button"
+                    onClick={() => {
+                      setQuery(term);
+                      void run(term);
+                    }}
+                    className="rounded-full border border-[#1E2B27] px-1.5 py-0.5 text-slate-400 hover:border-emerald-500/50 hover:text-emerald-300"
+                  >
+                    {term}
+                  </button>
+                ))}
+              </span>
             )}
           </div>
           <label className="flex items-center gap-1.5 text-[10.5px] text-slate-400">

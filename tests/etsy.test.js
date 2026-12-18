@@ -19,6 +19,15 @@ import {
   enrichEtsyListing,
   podItemFromTitle,
   normalizeEtsyApiListing,
+  parseBingRssListings,
+  parseDuckDuckGoListings,
+  parseSearchJsonListings,
+  parseBingHtmlListings,
+  parseQwantLiteListings,
+  decodeBingRedirect,
+  recordEtsyIndexSnapshot,
+  computeEtsyIndexMomentum,
+  listingFromSearchHit,
   POD_BASE_COSTS,
 } from '../server/engines/etsyEngine.js';
 
@@ -309,8 +318,13 @@ test('ROUTES: the four Etsy endpoints exist and never fabricate data', () => {
   ]) {
     assert.ok(src.includes(route), `missing route ${route}`);
   }
-  assert.match(src, /No live Etsy source configured/);
-  assert.match(src, /No fake listings are ever shown/);
+  // the key-free public-index path is wired into research, and the credits banner is gone
+  assert.match(src, /fetchEtsyListingsFromSearchIndex/);
+  assert.match(src, /nothing fake is ever shown/);
+  assert.ok(
+    !/exhausted the API Credits/i.test(src) && !/credits are exhausted/i.test(src),
+    'the yellow ScraperAPI-credits banner must not come back'
+  );
   // the Etsy key is stored like every other provider key
   assert.match(src, /'etsyApiKey',/);
   // no hardcoded listing arrays anywhere in the Etsy route block
@@ -360,4 +374,123 @@ test('SETTINGS: the Etsy Open API v3 key is configurable and masked', () => {
   assert.match(settings, /Etsy Open API v3 Key/);
   const server = read('server/index.js');
   assert.match(server, /etsyApiKey: settings\?\.apiKeys\?\.etsyApiKey \? '••••••••'/);
+});
+
+
+/* ------------------- 8. FREE PUBLIC SEARCH-INDEX PATH (NO KEY, NO CREDITS) ------------------- */
+
+const parseIndexBing = parseBingRssListings;
+const parseIndexDdg = parseDuckDuckGoListings;
+const parseIndexJson = parseSearchJsonListings;
+
+test('INDEX: Bing RSS results become real listings with price, shop and review counts', () => {
+  const xml = `<rss><channel>
+    <item>
+      <title>Printable Wall Art Set of 3 - Etsy</title>
+      <link>https://www.etsy.com/listing/1234567890/printable-wall-art-set</link>
+      <description>4.8 (2,431) &#183; $12.50 &#183; from shop PaperAndPine &#183; 1,204 favorites</description>
+    </item>
+    <item>
+      <title>Free shipping coupon - Etsy</title>
+      <link>https://www.etsy.com/market/coupons</link>
+      <description>not a listing</description>
+    </item>
+  </channel></rss>`;
+  const items = parseIndexBing(xml);
+  assert.equal(items.length, 1, 'non-listing URLs must be dropped');
+  assert.equal(items[0].listingId, 1234567890);
+  assert.equal(items[0].title, 'Printable Wall Art Set of 3');
+  assert.equal(items[0].price, 12.5);
+  assert.equal(items[0].reviews, 2431);
+  assert.equal(items[0].favorites, 1204);
+  assert.equal(items[0].shopName, 'PaperAndPine');
+  assert.equal(items[0].url, 'https://www.etsy.com/listing/1234567890');
+  assert.equal(items[0].rawSource, 'Live Etsy search index');
+});
+
+test('INDEX: DuckDuckGo HTML (redirect + snippet) and generic JSON are understood', () => {
+  const html = `<div class="result results_links">
+      <a class="result__a" href="//duckduckgo.com/l/?uddg=https%3A%2F%2Fwww.etsy.com%2Flisting%2F9876543210%2Ffunny-cat-mug">Funny Cat Mug | Etsy</a>
+      <a class="result__snippet">$18.99 · 312 reviews · Digital download</a>
+    </div>`;
+  const ddg = parseIndexDdg(html);
+  assert.equal(ddg.length, 1);
+  assert.equal(ddg[0].listingId, 9876543210);
+  assert.equal(ddg[0].price, 18.99);
+  assert.equal(ddg[0].reviews, 312);
+  assert.equal(ddg[0].isDigital, true);
+
+  const json = JSON.stringify({
+    results: [
+      {
+        title: 'Personalized Name Necklace - Etsy',
+        url: 'https://www.etsy.com/listing/5555555555/name-necklace',
+        snippet: '$42.00 · 860 reviews · by LunaLuxe',
+      },
+    ],
+  });
+  const parsed = parseIndexJson(json);
+  assert.equal(parsed.length, 1);
+  assert.equal(parsed[0].price, 42);
+  assert.equal(parsed[0].reviews, 860);
+});
+
+test('INDEX: unknown age stays unknown — estimates say so, nothing is invented', () => {
+  const [row] = parseIndexBing(`<item><title>Soy Candle Hand Poured - Etsy</title>
+    <link>https://www.etsy.com/listing/1111222233/candle</link>
+    <description>$24.00 &#183; 120 reviews</description></item>`);
+  assert.equal(row.listingAgeDays, null);
+  const enriched = enrichEtsyListing(row, { competitorListings: 30 });
+  assert.equal(enriched.estimate.monthlyUnits.status, 'estimated');
+  assert.match(enriched.estimate.monthlyUnits.source, /12-month assumed listing life/);
+  assert.notEqual(enriched.confidence, 'verified-api', 'index data must never claim Verified API');
+  assert.equal(enriched.confidenceLabel, 'Live Market Velocity');
+});
+
+test('INDEX: an empty or blocked provider response yields zero listings (never a dummy array)', () => {
+  assert.deepEqual(parseIndexBing(''), []);
+  assert.deepEqual(parseIndexDdg('<html><body>anomaly detected</body></html>'), []);
+  assert.deepEqual(parseIndexJson('{"results":[]}'), []);
+});
+
+test('MOMENTUM: 7d/30d growth is measured from our own snapshots and stays null until it can be', () => {
+  const now = Date.UTC(2026, 11, 1);
+  const day = 86400000;
+  let history = [];
+  history = recordEtsyIndexSnapshot(history, { keyword: 'printable wall art', monthlyUnits: 100, listings: 20, at: now - 40 * day });
+  history = recordEtsyIndexSnapshot(history, { keyword: 'printable wall art', monthlyUnits: 120, listings: 22, at: now - 10 * day });
+  const fresh = computeEtsyIndexMomentum(history, 'printable wall art', 150, now);
+  assert.equal(fresh.momentum30dGrowthPct, 50, '150 vs the 40-day-old 100 = +50%');
+  assert.equal(fresh.momentum7dGrowthPct, 25, '150 vs the 10-day-old 120 = +25%');
+  assert.match(fresh.basis, /our own earlier live snapshots/);
+
+  const empty = computeEtsyIndexMomentum([], 'nobody measured me', 150, now);
+  assert.equal(empty.momentum7dGrowthPct, null);
+  assert.equal(empty.momentum30dGrowthPct, null);
+  assert.match(empty.basis, /First measurement/);
+});
+
+
+test('INDEX: Bing HTML (b_algo + ck/a redirect) and Qwant-lite are parsed too', () => {
+  // Bing wraps destinations in bing.com/ck/a?...&u=a1<base64url>
+  const target = 'https://www.etsy.com/listing/2468013579/macrame-wall-hanging';
+  const b64 = Buffer.from(target, 'utf8').toString('base64url');
+  const wrapped = `https://www.bing.com/ck/a?!&&p=abc&u=a1${b64}&ntb=1`;
+  assert.equal(decodeBingRedirect(wrapped), target);
+
+  const bingHtml = `<ol><li class="b_algo"><h2><a href="${wrapped}">Macrame Wall Hanging - Etsy</a></h2>
+    <p>$34.00 · 512 reviews · by KnotAndSage</p></li></ol>`;
+  const bing = parseBingHtmlListings(bingHtml);
+  assert.equal(bing.length, 1);
+  assert.equal(bing[0].listingId, 2468013579);
+  assert.equal(bing[0].price, 34);
+  assert.equal(bing[0].reviews, 512);
+
+  const qwant = `<ul><li><a href="https://www.etsy.com/listing/1357924680/svg-bundle">SVG Bundle | Etsy</a>
+    <span class="desc">$9.99 · 2,006 reviews · Instant download</span></li></ul>`;
+  const q = parseQwantLiteListings(qwant);
+  assert.equal(q.length, 1);
+  assert.equal(q[0].price, 9.99);
+  assert.equal(q[0].reviews, 2006);
+  assert.equal(q[0].isDigital, true);
 });
