@@ -248,7 +248,10 @@ async function fetchViaScraper(url, key, timeoutMs = SCRAPE_TIMEOUT_MS, render =
       { signal: controller.signal, headers: { Accept: 'text/html' } }
     );
     clearTimeout(timer);
-    if (!res.ok) return { ok: false, status: res.status, html: '' };
+    if (!res.ok) {
+      const body = await res.text().catch(() => '');
+      return { ok: false, status: res.status, html: '', snippet: body.replace(/\s+/g, ' ').slice(0, 180) };
+    }
     return { ok: true, status: res.status, html: await res.text() };
   } catch (err) {
     clearTimeout(timer);
@@ -465,18 +468,29 @@ export async function fetchEtsyListingsLive(keyword, apiKeys = {}, { scraperKey 
     `https://www.etsy.com/market/${encodeURIComponent(String(keyword).toLowerCase().replace(/[^a-z0-9]+/g, '_'))}`,
   ];
   const notes = [];
+  const seen = new Set();
+  const addNote = (line) => {
+    if (line && !seen.has(line)) {
+      seen.add(line);
+      notes.push(line);
+    }
+  };
   for (const key of keys) {
     for (const url of targets) {
       // 1) plain fetch (cheap), 2) JS render (expensive, but Etsy's grid needs it sometimes)
       for (const render of [false, true]) {
         const res = await fetchViaScraper(url, key, render ? 45000 : SCRAPE_TIMEOUT_MS, render);
         if (!res.ok) {
-          notes.push(`${new URL(url).pathname}${render ? ' (render)' : ''} → HTTP ${res.status || res.error}`);
+          addNote(
+            `${new URL(url).pathname}${render ? ' (render)' : ''} → HTTP ${res.status || res.error}${
+              res.snippet ? ` · ${res.snippet}` : ''
+            }`
+          );
           continue;
         }
         const items = parseEtsySearchHtml(res.html);
         if (items.length) return { ok: true, provider: 'Live Etsy marketplace page', items, notes };
-        notes.push(
+        addNote(
           `${new URL(url).pathname}${render ? ' (render)' : ''} → ${Math.round(
             (res.html || '').length / 1024
           )} KB HTML, 0 parsable listing cards${/Robot|captcha|unusual traffic/i.test(res.html || '') ? ' (bot challenge page)' : ''}`

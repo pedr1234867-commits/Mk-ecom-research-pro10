@@ -3094,7 +3094,16 @@ export function createApp() {
 
   async function runEtsyResearch({ query, filters = {}, limit = 48 }) {
     const store = readStore();
-    const keys = { ...store.settings.apiKeys };
+    // Provider keys live in two places: the store (Owner settings) and the Vercel env. Merge
+    // both, keeping whichever value is actually present, so the live fallback never reports
+    // "no-scraper-key" while a server key exists.
+    const keys = { ...(store.settings.apiKeys || {}) };
+    const envKeys = getServerScraperKeys();
+    for (const [k, v] of Object.entries(envKeys || {})) {
+      if (v && !keys[k]) keys[k] = v;
+    }
+    const effectiveScraperKey =
+      keys.scraperApiKey || keys.scraperApiKey2 || keys.scraperApiKey3 || '';
     const keyword = String(query || '').trim();
     if (!keyword) {
       return {
@@ -3121,27 +3130,35 @@ export function createApp() {
     } else {
       if (!apiRes.ok && apiRes.reason && apiRes.reason !== 'no-key') notes.push(apiRes.reason);
       // 2) Live marketplace fallback (ScraperAPI) → 'Live Market Velocity'
-      const live = await fetchEtsyListingsLive(keyword, keys, { scraperKey: keys.scraperApiKey });
+      const live = await fetchEtsyListingsLive(keyword, keys, { scraperKey: effectiveScraperKey });
       if (live.ok && live.items.length) {
         source = 'Live Etsy marketplace page';
         raw = live.items;
         notes = notes.concat(live.notes || []);
+      } else {
+        // Keep the diagnostics even on failure — the UI shows exactly why nothing came back.
+        notes = notes.concat(live.notes?.length ? live.notes : [live.reason || 'Live Etsy fetch returned nothing']);
       }
     }
 
     if (!raw.length) {
       const status = etsyKeyStatus(store);
+      const creditsGone = notes.some((x) => /exhausted the API Credits|out of credits|insufficient credit/i.test(x));
+      const blocked = notes.some((x) => /bot challenge|captcha|unusual traffic/i.test(x));
+      const error = creditsGone
+        ? 'Your ScraperAPI credits are exhausted, so the live Etsy fallback cannot run. Add a free Etsy Open API v3 key in Settings → Integrations (instant Verified Etsy API data), or top up ScraperAPI.'
+        : !status.hasEtsyApiKey && !status.hasLiveFallback
+        ? 'No live Etsy source configured. Add an Etsy Open API v3 key in Settings → Integrations, or a ScraperAPI key for the live-marketplace fallback. No fake listings are ever shown.'
+        : blocked
+        ? 'Etsy served a bot-check page to the live fetch. An Etsy Open API v3 key in Settings → Integrations bypasses this completely — nothing fake is shown meanwhile.'
+        : 'Etsy returned no parsable listings for that query — nothing was invented. Try a simpler keyword, or add an Etsy API key for guaranteed data.';
       return {
         ok: false,
         items: [],
         nicheIdeas: ETSY_NICHES,
         productTypes: ETSY_PRODUCT_TYPES,
         keyStatus: status,
-        error: status.hasEtsyApiKey || status.hasLiveFallback
-          ? 'Etsy returned no parsable listings for that query — nothing was invented. Try a simpler keyword.'
-          : !status.hasEtsyApiKey && !status.hasLiveFallback
-          ? 'No live Etsy source configured. Add an Etsy Open API v3 key in Settings → Integrations, or a ScraperAPI key for the live-marketplace fallback. No fake listings are ever shown.'
-          : 'Etsy did not answer right now — try again in a moment.',
+        error,
         notes,
       };
     }
