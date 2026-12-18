@@ -55,6 +55,7 @@ import {
   computeEtsyIndexMomentum,
   POD_BASE_COSTS as ETSY_POD_BASE_COSTS,
 } from './engines/etsyEngine.js';
+import { probeEtsyFreeSources } from './engines/etsyIndexProbe.js';
 import { REFERENCE_CATALOG } from '../api/_data/catalog.js';
 import { SEED_PRODUCTS, SEED_COUNTS } from '../api/_data/seedCatalog.js';
 import { verifyOwnerPassword, ownerPasswordConfigured, getServerScraperKeys, envProviderKeysPresent } from './security.js';
@@ -3325,6 +3326,22 @@ export function createApp() {
       });
     } catch (err) {
       res.status(500).json({ ok: false, error: err.message || 'Etsy trending failed', niches: [], fastGrowing: [] });
+    }
+  });
+
+  // Diagnostic: which free (keyless) discovery surfaces answer from this deployment right now.
+  app.get('/api/etsy/source-probe', async (req, res) => {
+    try {
+      if (req.query.run !== '1') {
+        return res.json({
+          ok: true,
+          hint: 'GET /api/etsy/source-probe?run=1&q=<keyword> actually probes every free index from this server.',
+        });
+      }
+      const payload = await probeEtsyFreeSources(req.query.q || 'printable wall art');
+      res.json(payload);
+    } catch (err) {
+      res.status(500).json({ ok: false, error: err.message || 'probe failed' });
     }
   });
 
