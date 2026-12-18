@@ -509,8 +509,9 @@ export const EtsyResearchView: React.FC<{
   const [supplierListing, setSupplierListing] = useState<EtsyListing | null>(null);
 
   const run = useCallback(
-    async (overrideQuery?: string) => {
+    async (overrideQuery?: string, overrideCategory?: string) => {
       const q = String(overrideQuery ?? query).trim();
+      const cat = String(overrideCategory ?? category);
       setState((s) => ({ ...s, loading: true, error: null }));
       try {
         const res = await fetch('/api/etsy/research', {
@@ -518,7 +519,7 @@ export const EtsyResearchView: React.FC<{
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
             query: q,
-            category,
+            category: cat,
             filters: {
               productType: 'all',
               minPrice: NUM(minPrice),
@@ -661,7 +662,7 @@ export const EtsyResearchView: React.FC<{
               onClick={() => {
                 setCategory(t.key);
                 setQuery('');
-                void run('');
+                void run('', t.key);
               }}
               data-etsy-type={t.key}
               data-etsy-category={t.key}
