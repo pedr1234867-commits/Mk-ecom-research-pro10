@@ -24,6 +24,7 @@ import {
   parseSearchJsonListings,
   parseBingHtmlListings,
   parseQwantLiteListings,
+  parseBraveSearchListings,
   decodeBingRedirect,
   recordEtsyIndexSnapshot,
   computeEtsyIndexMomentum,
@@ -493,4 +494,29 @@ test('INDEX: Bing HTML (b_algo + ck/a redirect) and Qwant-lite are parsed too', 
   assert.equal(q[0].price, 9.99);
   assert.equal(q[0].reviews, 2006);
   assert.equal(q[0].isDigital, true);
+});
+
+
+test('INDEX: Brave Search result cards (the verified working free surface) are parsed', () => {
+  const html = `<div class="snippet svelte-1">
+      <div class="title svelte-2"><a href="https://www.etsy.com/listing/539514518/printable-wall-art">Printable Wall Art Set - Etsy</a></div>
+      <div class="snippet-description svelte-3">$12.50 · 4.9 (2,431) · Instant Download · from shop PaperAndPine</div>
+    </div>
+    <div class="snippet svelte-1">
+      <div class="title svelte-2"><a href="https://www.etsy.com/listing/668560257/boho-print">Boho Print - Etsy</a></div>
+      <div class="snippet-description">$8.00 · 512 reviews</div>
+    </div>`;
+  const items = parseBraveSearchListings(html);
+  assert.equal(items.length, 2);
+  const first = items.find((i) => i.listingId === 539514518);
+  assert.equal(first.title, 'Printable Wall Art Set');
+  assert.equal(first.price, 12.5);
+  assert.equal(first.reviews, 2431);
+  assert.equal(first.shopName, 'PaperAndPine');
+  assert.equal(first.isDigital, true);
+  assert.equal(first.url, 'https://www.etsy.com/listing/539514518');
+  assert.equal(first.rawSource, 'Live Etsy search index');
+  const second = items.find((i) => i.listingId === 668560257);
+  assert.equal(second.price, 8);
+  assert.equal(second.reviews, 512);
 });

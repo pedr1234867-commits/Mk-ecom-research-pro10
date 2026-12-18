@@ -719,6 +719,65 @@ export function parseQwantLiteListings(html = '') {
   return listings.length ? listings : extractEtsyListingMentions(src, 'qwant-lite');
 }
 
+/**
+ * Brave Search renders server-side and (verified from the deployed region) returns real
+ * etsy.com/listing URLs for `site:etsy.com/listing <keyword>`. Three patterns are handled:
+ * a result card, a plain anchor, and the generic window scan as a last resort.
+ */
+export function parseBraveSearchListings(html = '') {
+  const src = String(html);
+  const found = new Map();
+  const anchorRe = /<a[^>]+href="([^"]+)"[^>]*>([\s\S]{0,400}?)<\/a>/gi;
+  let anchor;
+  while ((anchor = anchorRe.exec(src))) {
+    const href = decodeEtsyEntities(decodeBingRedirect(anchor[1]));
+    const idMatch = href.match(/\/listing\/(\d{6,20})/);
+    if (!idMatch) continue;
+    const id = `etsy-${idMatch[1]}`;
+    if (found.has(id)) continue;
+    // Title/description belong to THIS card: look forward from the anchor first, then slightly back.
+    const after = src.slice(anchor.index, Math.min(src.length, anchor.index + 1400));
+    const before = src.slice(Math.max(0, anchor.index - 700), anchor.index);
+    const firstMatch = (chunk, res) => {
+      for (const re of res) {
+        const m = chunk.match(re);
+        if (m) return m;
+      }
+      return null;
+    };
+    const lastMatch = (chunk, res) => {
+      for (const re of res) {
+        const all = [...chunk.matchAll(new RegExp(re.source, 'gi'))];
+        if (all.length) return all[all.length - 1];
+      }
+      return null;
+    };
+    const titleRes = [
+      /<div[^>]+class="[^"]*\btitle\b[^"]*"[^>]*>([\s\S]{0,400}?)<\/div>/i,
+      /<h[23][^>]*>([\s\S]{0,400}?)<\/h[23]>/i,
+    ];
+    const descRes = [
+      /<div[^>]+class="[^"]*snippet-description[^"]*"[^>]*>([\s\S]{0,800}?)<\/div>/i,
+      /<div[^>]+class="[^"]*snippet-content[^"]*"[^>]*>([\s\S]{0,800}?)<\/div>/i,
+      /<p[^>]*>([\s\S]{0,500}?)<\/p>/i,
+    ];
+    // The anchor text IS the title in Brave's markup; the description follows the anchor.
+    const anchorText = stripTags(anchor[2] || '').trim();
+    const titleBlock =
+      anchorText.length >= 6 ? [null, anchorText] : lastMatch(before, titleRes) || firstMatch(after, titleRes);
+    const descBlock = firstMatch(after, descRes) || lastMatch(before, descRes);
+    const hit = listingFromSearchHit({
+      title: stripTags((titleBlock && titleBlock[1]) || anchor[2] || ''),
+      url: href,
+      snippet: stripTags((descBlock && descBlock[1]) || ''),
+      discoveredVia: 'brave-search',
+    });
+    if (hit) found.set(id, hit);
+  }
+  if (!found.size) return extractEtsyListingMentions(src, 'brave-search');
+  return [...found.values()];
+}
+
 export function parseEcosiaListings(html = '') {
   const src = String(html);
   const hits = [];
@@ -816,6 +875,18 @@ export async function fetchEtsyListingsFromSearchIndex(keyword, { limit = 48, ti
   const broad = encodeURIComponent(`etsy.com/listing ${kw}`);
 
   const jobs = [
+    // Brave Search is the one free surface verified to return real listing URLs from the
+    // deployment region, so it goes first (two pages ≈ up to 40 real listings).
+    {
+      provider: 'brave-search',
+      url: `https://search.brave.com/search?q=${scoped}&source=web`,
+      parse: parseBraveSearchListings,
+    },
+    {
+      provider: 'brave-search-p2',
+      url: `https://search.brave.com/search?q=${scoped}&source=web&offset=1`,
+      parse: parseBraveSearchListings,
+    },
     {
       provider: 'bing-rss',
       url: `https://www.bing.com/search?q=${scoped}&format=rss&count=50&mkt=en-US&setlang=en-US`,
