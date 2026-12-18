@@ -3120,7 +3120,11 @@ export function createApp() {
       return { source: 'Etsy Open API v3', items: apiRes.items, notes: [] };
     }
     const notes = [];
-    const live = await fetchEtsyListingsLive(keyword, keys, { scraperKey: keys.scraperApiKey || '' });
+    // Bounded: a slow/queued scraping provider must never eat the function budget.
+    const live = await Promise.race([
+      fetchEtsyListingsLive(keyword, keys, { scraperKey: keys.scraperApiKey || '' }),
+      new Promise((resolve) => setTimeout(() => resolve({ ok: false, items: [], notes: ['marketplace fetch timed out'] }), 7000)),
+    ]);
     if (live.ok && live.items.length) return { source: 'Live Etsy marketplace page', items: live.items, notes: live.notes || [] };
     notes.push(...(live.notes || []));
     const indexRes = await fetchEtsyListingsFromSearchIndex(keyword, { limit, fast: fastIndex, deadlineMs });

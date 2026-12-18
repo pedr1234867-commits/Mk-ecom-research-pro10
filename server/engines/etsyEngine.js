@@ -540,7 +540,12 @@ function firstText(block, patterns = []) {
 }
 
 /** Real Etsy marketplace fallback — used automatically when no ETSY_API_KEY is configured. */
+let scraperCreditsExhausted = false;
+
 export async function fetchEtsyListingsLive(keyword, apiKeys = {}, { scraperKey = '' } = {}) {
+  if (scraperCreditsExhausted) {
+    return { ok: false, reason: 'scraper credits exhausted (skipped)', items: [], notes: [] };
+  }
   const keys = [scraperKey, apiKeys.scraperApiKey, apiKeys.scraperApiKey2, apiKeys.scraperApiKey3].filter(Boolean);
   if (!keys.length) {
     return { ok: false, reason: 'no-scraper-key', items: [], notes: ['No ScraperAPI key configured for the live Etsy fallback'] };
@@ -564,6 +569,9 @@ export async function fetchEtsyListingsLive(keyword, apiKeys = {}, { scraperKey 
       for (const render of [false, true]) {
         const res = await fetchViaScraper(url, key, render ? 45000 : SCRAPE_TIMEOUT_MS, render);
         if (!res.ok) {
+          if (/exhausted the API Credits|out of credits|insufficient credit/i.test(res.snippet || '')) {
+            scraperCreditsExhausted = true;
+          }
           addNote(
             `${new URL(url).pathname}${render ? ' (render)' : ''} → HTTP ${res.status || res.error}${
               res.snippet ? ` · ${res.snippet}` : ''
