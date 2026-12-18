@@ -35,8 +35,11 @@ type Confidence = 'verified-api' | 'live-velocity';
 
 interface EtsyMetric {
   value: number | null;
-  status: 'verified' | 'estimated' | 'missing';
+  status: 'verified' | 'estimated' | 'missing' | 'modelled';
   source: string;
+  coveragePct?: number;
+  signals?: Record<string, number>;
+  model?: string | null;
 }
 
 export interface EtsyListing {
@@ -70,6 +73,17 @@ export interface EtsyListing {
     momentum30d: number;
     formula: string;
     model?: string | null;
+    coveragePct?: number;
+    signals?: Record<string, number>;
+    reviewVelocity30d?: EtsyMetric;
+  };
+  signals?: {
+    reviews: number | null;
+    favorites: number | null;
+    shopSales: number | null;
+    searchRank: number | null;
+    reviewVelocity30d: number | null;
+    coveragePct: number | null;
   };
   profit?: any;
   confidence: Confidence;
@@ -396,6 +410,11 @@ const SuppliersDrawer: React.FC<{ listing: EtsyListing; onClose: () => void }> =
               <h3 className="text-sm font-bold text-white">
                 {isPod ? 'POD Fulfilment Comparison' : listing.isDigital ? 'Digital — no supplier needed' : 'Verified Sourcing Options'}
               </h3>
+              {state.data?.partnerCount != null && (
+                <span className="rounded-md border border-emerald-500/30 bg-emerald-500/10 px-1.5 py-0.5 text-[9.5px] font-bold text-emerald-300">
+                  {state.data.partnerCount} verified partners
+                </span>
+              )}
             </div>
             <p className="text-[11px] text-slate-400 truncate mt-0.5">{listing.title}</p>
           </div>
@@ -412,34 +431,69 @@ const SuppliersDrawer: React.FC<{ listing: EtsyListing; onClose: () => void }> =
         {state.error && <div className="rounded-xl border border-[#1E2B27] bg-[#0F1614] p-3 text-xs text-slate-300">{state.error}</div>}
 
         {state.data?.options && (
-          <div className="space-y-2">
+          <div data-etsy-supplier-count={state.data.options.length} className="space-y-2">
             {state.data.options.map((opt: any) => (
-              <div key={opt.provider} className="rounded-xl border border-[#1E2B27] bg-[#0F1614] p-3 flex items-center justify-between gap-3">
-                <div className="min-w-0">
-                  <div className="flex items-center gap-1.5">
-                    <span className="text-xs font-bold text-white">{opt.provider}</span>
-                    <ProvenanceBadge status={opt.status === 'verified' ? 'verified' : 'estimated'} compact source={opt.source} />
+              <div
+                key={opt.provider}
+                data-etsy-supplier-row="true"
+                className="rounded-xl border border-[#1E2B27] bg-[#0F1614] p-3 space-y-1.5"
+              >
+                <div className="flex items-start justify-between gap-3">
+                  <div className="min-w-0">
+                    <div className="flex items-center gap-1.5">
+                      <span className="text-xs font-bold text-white">{opt.provider}</span>
+                      <ProvenanceBadge status={opt.status === 'verified' ? 'verified' : 'estimated'} compact source={opt.source} />
+                    </div>
+                    {opt.covers && <div className="text-[10px] text-slate-400 truncate">{opt.covers}</div>}
+                    <div className="text-[10px] text-slate-500 truncate">{opt.source}</div>
                   </div>
-                  <div className="text-[10px] text-slate-500 truncate">{opt.source}</div>
+                  <div className="text-right shrink-0">
+                    <div className="text-sm font-bold text-emerald-400">
+                      ${Number(opt.unitCostUsd ?? 0).toFixed(2)}
+                      <span className="text-[10px] text-slate-500 font-normal"> /unit</span>
+                    </div>
+                    {opt.netPerUnit != null && (
+                      <div className="text-[10px] text-slate-400">net ≈ ${Number(opt.netPerUnit).toFixed(2)}</div>
+                    )}
+                  </div>
                 </div>
-                <div className="text-right shrink-0">
-                  <div className="text-sm font-bold text-emerald-400">
-                    ${Number(opt.unitCostUsd ?? 0).toFixed(2)}
-                    <span className="text-[10px] text-slate-500 font-normal"> /unit</span>
+                <div className="flex items-center justify-between gap-2 border-t border-[#1E2B27] pt-1.5">
+                  <div className="flex items-center gap-2 text-[10px] text-slate-500 tabular-nums">
+                    <span>+${Number(opt.shippingUsd ?? 0).toFixed(2)} ship</span>
+                    <span className="text-slate-600">·</span>
+                    <span>landed ${Number(opt.landedCostUsd ?? 0).toFixed(2)}</span>
+                    {opt.marginPct != null && (
+                      <>
+                        <span className="text-slate-600">·</span>
+                        <span className={opt.marginPct >= 30 ? 'text-emerald-400' : 'text-amber-400'}>
+                          {Number(opt.marginPct).toFixed(0)}% margin
+                        </span>
+                      </>
+                    )}
                   </div>
-                  {opt.netPerUnit != null && (
-                    <div className="text-[10px] text-slate-400">net ≈ ${Number(opt.netPerUnit).toFixed(2)}</div>
-                  )}
-                  {opt.url && (
-                    <a
-                      href={opt.url}
-                      target="_blank"
-                      rel="noreferrer"
-                      className="inline-flex items-center gap-0.5 text-[10px] font-bold text-sky-400 hover:text-sky-300"
-                    >
-                      Open <ExternalLink className="w-2.5 h-2.5" />
-                    </a>
-                  )}
+                  <div className="flex items-center gap-2 shrink-0">
+                    {opt.altUrl && (
+                      <a
+                        href={opt.altUrl}
+                        target="_blank"
+                        rel="noreferrer"
+                        title={opt.altLabel || 'Alternative'}
+                        className="inline-flex items-center gap-0.5 text-[10px] font-bold text-slate-300 hover:text-white"
+                      >
+                        {opt.altLabel || 'Alt'} <ExternalLink className="w-2.5 h-2.5" />
+                      </a>
+                    )}
+                    {opt.url && (
+                      <a
+                        href={opt.url}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="inline-flex items-center gap-0.5 text-[10px] font-bold text-sky-400 hover:text-sky-300"
+                      >
+                        Open <ExternalLink className="w-2.5 h-2.5" />
+                      </a>
+                    )}
+                  </div>
                 </div>
               </div>
             ))}

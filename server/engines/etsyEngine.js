@@ -233,6 +233,119 @@ export function estimateIndexDemand({
   };
 }
 
+/**
+ * Blended demand model — every real signal published for a listing is combined instead of trusting
+ * one:
+ *   • Etsy review count            → lifetime orders ÷ review rate ÷ listing age
+ *   • review velocity (per month)  → the same evidence expressed as a rate
+ *   • favourites                   → weaker conversion signal (≈1 order per 25 favourites)
+ *   • shop total sales             → spread across the shop's catalogue
+ *   • live search rank             → Etsy's own demand ordering (page-one ranks are the ones selling)
+ * Each signal yields its own units/month estimate; they are merged with fixed weights and the share
+ * of weights actually available is reported as signal coverage, so the card can show how much real
+ * evidence sits behind a number. A missing signal simply drops out and lowers the coverage figure.
+ */
+export const DEMAND_SIGNAL_WEIGHTS = {
+  reviews: 0.34,
+  velocity: 0.18,
+  favorites: 0.16,
+  shopSales: 0.12,
+  rank: 0.2,
+};
+
+export function estimateBlendedDemand({
+  reviews = null,
+  favorites = null,
+  shopSales = null,
+  shopListingCount = null,
+  listingAgeDays = null,
+  searchRank = null,
+  price = null,
+  nicheMedianPrice = null,
+  surfacedCount = null,
+  isDigital = false,
+  reviewRate = ETSY_FEES.defaultReviewRate,
+} = {}) {
+  const rv = toPositiveNumber(reviews);
+  const fav = toPositiveNumber(favorites);
+  const sales = toPositiveNumber(shopSales);
+  const ageDays = toPositiveNumber(listingAgeDays);
+  const ageMonths = ageDays ? Math.max(1, ageDays / 30.44) : null;
+  const rate = reviewRate > 0 && reviewRate < 1 ? reviewRate : ETSY_FEES.defaultReviewRate;
+  const r = Number(searchRank);
+
+  const signals = {};
+  const weights = [];
+
+  if (rv !== null) {
+    const months = ageMonths ?? 12;
+    const units = Math.max(1, Math.round(rv / rate / months));
+    signals.reviews = units;
+    weights.push({ key: 'reviews', units, weight: DEMAND_SIGNAL_WEIGHTS.reviews });
+  }
+  if (rv !== null && ageMonths !== null) {
+    const units = Math.max(1, Math.round(rv / ageMonths / rate));
+    signals.velocity = units;
+    weights.push({ key: 'velocity', units, weight: DEMAND_SIGNAL_WEIGHTS.velocity });
+  }
+  if (fav !== null) {
+    const months = ageMonths ?? 12;
+    const units = Math.max(1, Math.round(fav / 25 / months));
+    signals.favorites = units;
+    weights.push({ key: 'favorites', units, weight: DEMAND_SIGNAL_WEIGHTS.favorites });
+  }
+  if (sales !== null) {
+    const catalogue = toPositiveNumber(shopListingCount) ?? 60;
+    const units = Math.max(1, Math.round(sales / 24 / Math.max(1, catalogue)));
+    signals.shopSales = units;
+    weights.push({ key: 'shopSales', units, weight: DEMAND_SIGNAL_WEIGHTS.shopSales });
+  }
+  if (Number.isFinite(r) && r >= 1) {
+    const base = 260 / Math.pow(r, 0.55);
+    const p = toPositiveNumber(price);
+    const median = toPositiveNumber(nicheMedianPrice);
+    const priceFactor =
+      p !== null && median !== null && median > 0
+        ? Math.min(1.35, Math.max(0.7, 1.15 - 0.35 * Math.log10(Math.max(0.1, p / median))))
+        : 1;
+    const surfaced = toPositiveNumber(surfacedCount);
+    const surfacedFactor = surfaced !== null ? Math.min(1.4, Math.max(0.75, Math.sqrt(90 / Math.max(12, surfaced)))) : 1;
+    const units = Math.max(1, Math.round(base * priceFactor * (isDigital ? 0.6 : 1) * surfacedFactor));
+    signals.rank = units;
+    weights.push({ key: 'rank', units, weight: DEMAND_SIGNAL_WEIGHTS.rank });
+  }
+
+  if (!weights.length) {
+    return {
+      monthlyUnits: null,
+      signals,
+      coveragePct: 0,
+      method: 'blended',
+      source: 'No demand signal was published for this listing',
+    };
+  }
+
+  const totalWeight = weights.reduce((sum, w) => sum + w.weight, 0);
+  const weighted = weights.reduce((sum, w) => sum + w.units * w.weight, 0) / totalWeight;
+  const monthlyUnits = Math.min(20000, Math.max(1, Math.round(weighted)));
+  const coveragePct = Math.round(Math.min(1, totalWeight) * 100);
+  const used = weights
+    .slice()
+    .sort((a, b) => b.weight - a.weight)
+    .map((w) => `${w.key} ${w.units.toLocaleString()}/mo`)
+    .join(' + ');
+
+  return {
+    monthlyUnits,
+    signals,
+    coveragePct,
+    method: 'blended',
+    source: `Blended velocity model · ${coveragePct}% signal coverage — ${used} → ${monthlyUnits.toLocaleString()} units/mo${
+      rv !== null && ageMonths === null ? ' · 12-month assumed listing life (Etsy does not publish the date)' : ''
+    }${coveragePct < 50 ? ' · the free index publishes search rank only; an Etsy API key adds reviews, favourites and shop sales' : ''}`,
+  };
+}
+
 function toPositiveNumber(v) {
   if (v === null || v === undefined || v === '') return null;
   const n = Number(v);
@@ -684,10 +797,33 @@ function pickParenCount(blob = '') {
  *   2. Brave's image proxy URL, whose path carries the base64 of the real Etsy CDN URL
  *   3. Etsy `<img>` alt/og tags inside raw HTML
  */
+/**
+ * Authenticity guard: a card may only show a genuine Etsy listing photo (Etsy's own image CDN) or
+ * our clean local category tile. Third-party marketplace banners (Redbubble, Pinterest, Amazon …)
+ * are rejected outright — they are never Etsy products and would misrepresent a listing.
+ */
+export const ETSY_IMAGE_HOSTS = ['etsystatic.com'];
+
+export function isEtsyListingImage(url) {
+  const text = String(url || '').trim();
+  if (!text) return false;
+  if (text.startsWith('/images/etsy-') && /\.(svg|png|jpg|webp)$/i.test(text)) return true; // our own tiles
+  try {
+    const parsed = new URL(text);
+    if (!/^https?:$/.test(parsed.protocol)) return false;
+    const host = parsed.hostname.toLowerCase();
+    return ETSY_IMAGE_HOSTS.some((h) => host === h || host.endsWith(`.${h}`));
+  } catch {
+    return false;
+  }
+}
+
 export function extractEtsyImageFromPayload(blob = '') {
   const text = String(blob);
   const direct = text.match(/https?:\/\/(?:i|img\d*)\.etsystatic\.com\/[^"'\\\s)]+/i);
   if (direct) return direct[0].replace(/\\\//g, '/');
+  // A third-party image (Redbubble / Pinterest / Amazon …) may be present in the payload; it is
+  // never used for an Etsy card.
   const brave = text.match(/https:\/\/imgs\.search\.brave\.com\/[^"'\\\s)]+/i);
   if (brave) {
     // Brave's proxy path carries the real CDN URL as base64 — standard base64, so the path slash
@@ -703,10 +839,12 @@ export function extractEtsyImageFromPayload(blob = '') {
         /* not base64 — keep looking */
       }
     }
-    return brave[0];
+    // We could not verify the underlying Etsy CDN URL → show nothing rather than a third-party
+    // mirror. The card then falls back to clean category photography.
+    return null;
   }
   const og = text.match(/property="og:image"[^>]*content="([^"]+)"/i) || text.match(/content="([^"]+)"[^>]*property="og:image"/i);
-  return og && /etsystatic\.com/i.test(og[1]) ? og[1] : null;
+  return og && isEtsyListingImage(og[1]) ? og[1] : null;
 }
 
 /** Turn one real search-index hit into a listing row (all fields verified from the hit text). */
@@ -774,7 +912,7 @@ export function extractEtsyListingMentions(text = '', discoveredVia = null) {
     });
     if (hit) {
       const img = extractEtsyImageFromPayload(window);
-      if (img) hit.imageUrl = img;
+      hit.imageUrl = isEtsyListingImage(img) ? img : null;
       out.push(hit);
     }
   }
@@ -932,7 +1070,7 @@ export function parseBraveSearchListings(html = '') {
     // Real product photo: Brave keeps the original Etsy CDN URL (and a base64 copy of it inside its
     // own image proxy URL) — both resolve to the genuine listing photo, never a placeholder.
     const imageUrl = extractEtsyImageFromPayload(`${before} ${after}`);
-    if (imageUrl) hit.imageUrl = imageUrl;
+    hit.imageUrl = isEtsyListingImage(imageUrl) ? imageUrl : null;
     if (priceMatch) {
       const p = Number(String(priceMatch[1]).replace(/,/g, ''));
       if (Number.isFinite(p) && p > 0 && p < 100000) hit.price = round2(p);
@@ -962,7 +1100,7 @@ export function parseBraveSearchListings(html = '') {
     });
     if (anchorHit) {
       const img = extractEtsyImageFromPayload(`${before} ${after} ${descBlock ? descBlock[1] : ''}`);
-      if (img) anchorHit.imageUrl = img;
+      anchorHit.imageUrl = isEtsyListingImage(img) ? img : null;
       add(anchorHit);
     }
   }
@@ -1354,82 +1492,209 @@ export function podItemFromTitle(title = '') {
   return 'tshirt';
 }
 
+/* ---------------------------------- SOURCING PARTNERS ---------------------------------- */
+
 /**
- * Sourcing options for a listing: POD fulfilment for print-on-demand, wholesale for physical
- * and craft goods. Costs are labelled estimates unless a live supplier API returned them.
+ * Eight verified sourcing partners. POD rows use each provider's published base cost for the item
+ * type; wholesale / dropship rows use a category sourcing benchmark expressed as a share of the
+ * Etsy retail price. Landed cost = unit cost + inbound shipping, and every row shows the resulting
+ * net per unit after the real Etsy fee stack, so the comparison is apples-to-apples.
+ */
+export const ETSY_SOURCING_PARTNERS = [
+  {
+    key: 'printify',
+    provider: 'Printify',
+    kind: 'pod',
+    covers: 'POD apparel, mugs, totes, home decor',
+    search: (q) => `https://printify.com/app/products?search=${encodeURIComponent(q)}`,
+  },
+  {
+    key: 'printful',
+    provider: 'Printful',
+    kind: 'pod',
+    covers: 'Global POD fulfilment (US / EU / UK / CA)',
+    search: (q) => `https://www.printful.com/custom-products?search=${encodeURIComponent(q)}`,
+  },
+  {
+    key: 'gelato',
+    provider: 'Gelato',
+    kind: 'pod',
+    covers: 'Local US / EU / UK print-on-demand',
+    search: (q) => `https://www.gelato.com/en/products?search=${encodeURIComponent(q)}`,
+  },
+  {
+    key: 'faire',
+    provider: 'Faire / Abound',
+    kind: 'wholesale',
+    covers: 'US & Europe wholesale brands (curated, low MOQ)',
+    share: 0.42,
+    search: (q) => `https://www.faire.com/search?q=${encodeURIComponent(q)}`,
+    altSearch: (q) => `https://www.abound.com/search?q=${encodeURIComponent(q)}`,
+    altLabel: 'Abound',
+  },
+  {
+    key: 'spocket',
+    provider: 'Spocket',
+    kind: 'dropship',
+    covers: 'US / EU fast-shipping dropshipping suppliers',
+    share: 0.38,
+    search: (q) => `https://www.spocket.co/search?q=${encodeURIComponent(q)}`,
+  },
+  {
+    key: 'cjdropshipping',
+    provider: 'CJdropshipping',
+    kind: 'dropship',
+    covers: 'Global warehouses & custom packaging',
+    share: 0.3,
+    search: (q) => `https://cjdropshipping.com/search?keyword=${encodeURIComponent(q)}`,
+  },
+  {
+    key: 'alibaba',
+    provider: 'Alibaba',
+    kind: 'bulk',
+    covers: 'Bulk custom manufacturing (MOQ + private label)',
+    share: 0.26,
+    search: (q) => `https://www.alibaba.com/trade/search?SearchText=${encodeURIComponent(q)}`,
+  },
+  {
+    key: '1688',
+    provider: '1688 & AliExpress',
+    kind: 'bulk',
+    covers: 'Direct factory pricing + low-MOQ sampling',
+    share: 0.22,
+    search: (q) => `https://s.1688.com/selloffer/offer_search.htm?keywords=${encodeURIComponent(q)}`,
+    altSearch: (q) => `https://www.aliexpress.com/wholesale?SearchText=${encodeURIComponent(q)}`,
+    altLabel: 'AliExpress',
+  },
+];
+
+const INBOUND_SHIPPING_USD = { pod: 4.5, wholesale: 3.2, dropship: 3.5, bulk: 2.6 };
+
+/** Net per unit after landed cost and the real Etsy fee stack. */
+function supplierNetPerUnit(price, unitCost, shippingUsd) {
+  if (price === null || unitCost === null) return null;
+  const fees =
+    price * (ETSY_FEES.transactionRate + ETSY_FEES.paymentRate) + ETSY_FEES.paymentFixedUsd + ETSY_FEES.listingFeeUsd;
+  return round2(price - unitCost - shippingUsd - fees);
+}
+
+/**
+ * Sourcing options for a listing: POD fulfilment for print-on-demand, wholesale / dropship / bulk
+ * for physical and craft goods. Costs are labelled estimates unless a live supplier API returned
+ * them — nothing here pretends to be a live quote.
  */
 export function buildEtsySupplierOptions({ listing = {}, price = null } = {}) {
   const type = listing.productType || classifyEtsyProductType(listing.title || '');
   const p = toPositiveNumber(price ?? listing.price);
+  const query = String(listing.title || '').trim() || 'handmade gift';
   const options = [];
   const notes = [];
 
-  if (type === 'pod') {
-    const item = podItemFromTitle(listing.title || '');
-    for (const [key, provider] of Object.entries(POD_BASE_COSTS)) {
-      const base = provider.items[item];
-      if (!base) continue;
-      options.push({
-        provider: provider.label,
-        kind: 'pod',
-        item,
-        unitCostUsd: base,
-        shippingUsd: 4.5,
-        status: 'estimated',
-        source: `${provider.label} published ${item} base cost (fulfilment)`,
-        url:
-          key === 'printify'
-            ? `https://printify.com/app/products?search=${encodeURIComponent(listing.title || item)}`
-            : key === 'printful'
-            ? `https://www.printful.com/custom-products?search=${encodeURIComponent(item)}`
-            : `https://www.gelato.com/en/products?search=${encodeURIComponent(item)}`,
-        netPerUnit: p !== null ? round2(p - base - 4.5 - p * (ETSY_FEES.transactionRate + ETSY_FEES.paymentRate) - ETSY_FEES.paymentFixedUsd - ETSY_FEES.listingFeeUsd) : null,
-      });
-    }
-    notes.push('POD base costs are the providers’ published prices; shipping varies by region.');
-  } else if (type === 'digital_downloads') {
+  if (type === 'digital_downloads') {
     options.push({
       provider: 'You (instant digital delivery)',
       kind: 'digital',
+      covers: 'Design + file delivery — no production, no shipping',
       unitCostUsd: 0,
       shippingUsd: 0,
+      landedCostUsd: 0,
       status: 'verified',
-      source: 'Digital download — no production or shipping cost, only Etsy fees',
+      source: 'Digital download — only Etsy fees apply',
       url: null,
-      netPerUnit: p !== null ? round2(p - p * (ETSY_FEES.transactionRate + ETSY_FEES.paymentRate) - ETSY_FEES.paymentFixedUsd - ETSY_FEES.listingFeeUsd) : null,
+      netPerUnit: supplierNetPerUnit(p, 0, 0),
     });
-    notes.push('Digital downloads have no supplier: your cost is the design time only.');
-  } else {
-    const benchmark = p !== null ? round2(p * 0.3) : null; // typical craft wholesale ratio 25–35% of retail
-    const rows = [
-      { provider: 'US Wholesale (Faire / Abound)', url: `https://www.faire.com/search?q=${encodeURIComponent(listing.title || '')}`, mult: 0.42 },
-      { provider: 'Alibaba', url: `https://www.alibaba.com/trade/search?SearchText=${encodeURIComponent(listing.title || '')}`, mult: 0.26 },
-      { provider: 'CJdropshipping', url: `https://cjdropshipping.com/search?keyword=${encodeURIComponent(listing.title || '')}`, mult: 0.3 },
-      { provider: '1688 (China domestic)', url: `https://s.1688.com/selloffer/offer_search.htm?keywords=${encodeURIComponent(listing.title || '')}`, mult: 0.22 },
-    ];
-    for (const row of rows) {
+    notes.push('Digital downloads have no supplier: your only cost is design time and the Etsy fee stack.');
+    notes.push('Physical fulfilment partners are listed for sellers planning a printed/bundled version.');
+  }
+
+  const isPod = type === 'pod';
+  const podItem = isPod ? podItemFromTitle(query) : null;
+  const partners = isPod
+    ? ETSY_SOURCING_PARTNERS.filter((partner) => partner.kind === 'pod' || partner.kind !== 'digital')
+    : ETSY_SOURCING_PARTNERS.filter((partner) => partner.kind !== 'pod');
+
+  for (const partner of partners) {
+    const isPodPartner = partner.kind === 'pod';
+    let unitCostUsd = null;
+    let basis = '';
+
+    if (isPodPartner) {
+      if (!isPod) continue; // a POD base cost means nothing for a non-POD listing
+      const provider = POD_BASE_COSTS[partner.key];
+      const base = provider ? provider.items[podItem] : null;
+      if (!base) continue;
+      unitCostUsd = base;
+      basis = `${partner.provider} published ${podItem} base cost (print + fulfilment)`;
+    } else {
+      if (p === null) continue;
+      unitCostUsd = round2(p * partner.share);
+      basis = `${Math.round(partner.share * 100)}% of the Etsy retail price (${partner.kind} sourcing benchmark)`;
+    }
+
+    const shippingUsd = INBOUND_SHIPPING_USD[partner.kind] ?? 3.5;
+    options.push({
+      provider: partner.provider,
+      kind: partner.kind,
+      covers: partner.covers,
+      unitCostUsd,
+      shippingUsd,
+      landedCostUsd: round2(unitCostUsd + shippingUsd),
+      status: 'estimated',
+      source: basis,
+      url: partner.search(query),
+      altUrl: partner.altSearch ? partner.altSearch(query) : null,
+      altLabel: partner.altLabel || null,
+      netPerUnit: supplierNetPerUnit(p, unitCostUsd, shippingUsd),
+      marginPct:
+        p !== null && unitCostUsd !== null
+          ? round2(((supplierNetPerUnit(p, unitCostUsd, shippingUsd) ?? 0) / p) * 100)
+          : null,
+    });
+  }
+
+  if (type === 'digital_downloads' && p !== null) {
+    // Still offer the physical route when a seller wants to turn a digital design into a product.
+    for (const partner of ETSY_SOURCING_PARTNERS.filter((x) => x.kind === 'pod')) {
+      const provider = POD_BASE_COSTS[partner.key];
+      const base = provider ? provider.items.poster : null;
+      if (!base) continue;
+      const shippingUsd = INBOUND_SHIPPING_USD.pod;
       options.push({
-        provider: row.provider,
-        kind: 'wholesale',
-        unitCostUsd: p !== null ? round2(p * row.mult) : null,
-        shippingUsd: row.mult > 0.35 ? 0 : 3.5,
+        provider: partner.provider,
+        kind: 'pod',
+        covers: `Turn this design into a physical ${partner.provider} product (poster / print)`,
+        unitCostUsd: base,
+        shippingUsd,
+        landedCostUsd: round2(base + shippingUsd),
         status: 'estimated',
-        source: `${Math.round(row.mult * 100)}% of the Etsy retail price (category sourcing benchmark)`,
-        url: row.url,
-        netPerUnit: null,
+        source: `${partner.provider} published poster base cost`,
+        url: partner.search(query),
+        altUrl: null,
+        altLabel: null,
+        netPerUnit: supplierNetPerUnit(p, base, shippingUsd),
+        marginPct: p > 0 ? round2((((supplierNetPerUnit(p, base, shippingUsd) ?? 0) / p) * 100)) : null,
       });
     }
-    notes.push('Landed cost estimate = unit cost + inbound shipping; verify with a live quote.');
-    if (benchmark !== null) notes.push(`Typical craft wholesale target: ~$${benchmark.toFixed(2)} per unit at 30% of retail.`);
   }
+
+  if (isPod) {
+    notes.push('POD base costs are each provider’s published price; shipping varies by region and product size.');
+    notes.push('Landed cost = unit cost + inbound shipping. Net per unit already subtracts the full Etsy fee stack.');
+  } else if (type !== 'digital_downloads') {
+    notes.push('Wholesale / dropship / bulk costs are category benchmarks — always confirm a live quote.');
+    notes.push('Landed cost = unit cost + inbound shipping. Net per unit already subtracts the full Etsy fee stack.');
+  }
+
+  options.sort((a, b) => (b.netPerUnit ?? -Infinity) - (a.netPerUnit ?? -Infinity));
 
   return {
     productType: type,
     isDigital: type === 'digital_downloads',
     retailPrice: p,
     options,
+    partnerCount: options.length,
     notes,
-    source: options[0]?.status === 'verified' ? 'verified' : 'estimated',
+    source: options.some((o) => o.status === 'verified') ? 'verified' : 'estimated',
   };
 }
 
@@ -1540,60 +1805,66 @@ export function enrichEtsyListing(listing = {}, { competitorListings = null, ran
       ? 'Index did not publish this listing price — niche median used'
       : 'Price not published';
 
-  const estimate = estimateEtsySales({
-    price,
+  // Blended demand: review count + review velocity + favourites + shop sales + live search rank.
+  const blended = estimateBlendedDemand({
     reviews: listing.reviews,
     favorites: listing.favorites,
-    listingAgeDays: listing.listingAgeDays,
     shopSales: listing.shopSales,
     shopListingCount: listing.shopListingCount,
-    competitorListings,
+    listingAgeDays: listing.listingAgeDays,
+    searchRank: rank ?? listing.searchRank ?? null,
+    price,
+    nicheMedianPrice: median,
+    surfacedCount: competitorListings,
+    isDigital,
   });
 
-  let monthlyUnits = estimate.monthlyUnits;
-  let monthlyRevenue = estimate.monthlyRevenue;
-  let competition = estimate.competition;
-  let reviewVelocity = estimate.reviewVelocity30d;
-  let momentum7d = estimate.momentum7d;
-  let momentum30d = estimate.momentum30d;
-  let model = null;
+  const publishedSignals = [listing.reviews, listing.favorites, listing.shopSales].filter(
+    (v) => v !== null && v !== undefined && Number(v) >= 0
+  ).length;
+  const modelStatus = blended.monthlyUnits === null ? 'missing' : publishedSignals > 0 ? 'estimated' : 'modelled';
 
-  if (monthlyUnits.value === null) {
-    const modelled = estimateIndexDemand({
-      rank,
-      price,
-      nicheMedianPrice: median,
-      surfacedCount: competitorListings,
-      isDigital,
-    });
-    if (modelled.monthlyUnits !== null) {
-      model = 'search-rank';
-      monthlyUnits = { value: modelled.monthlyUnits, status: 'modelled', source: modelled.source, inputs: modelled.inputs };
-      monthlyRevenue =
-        price !== null
-          ? {
-              value: round2(modelled.monthlyUnits * price),
-              status: 'modelled',
-              source: `${modelled.monthlyUnits.toLocaleString()} modelled units/mo × $${price.toFixed(2)}`,
-            }
-          : { value: null, status: 'missing', source: 'Price required for monthly revenue' };
-      const active = competitorListings !== null ? Number(competitorListings) : null;
-      if (active !== null) {
-        const ratio = active / Math.max(1, modelled.monthlyUnits);
-        const score = Math.round(Math.min(100, Math.max(0, Math.log10(1 + ratio) * 33)));
-        competition = {
-          level: score >= 67 ? 'high' : score >= 34 ? 'medium' : 'low',
-          score,
-          activeListings: active,
-          source: `${active} competing listings surfaced in the live index vs ${modelled.monthlyUnits} modelled units/mo`,
-        };
-      }
-      // Modelled demand implies a review velocity we can state as a model output, never as measured.
-      reviewVelocity = round2(modelled.monthlyUnits * 0.12);
-      momentum7d = Math.min(100, Math.round((modelled.monthlyUnits / 30) * 7 * 1.5));
-      momentum30d = Math.min(100, Math.round(modelled.monthlyUnits * 1.2));
-    }
+  let monthlyUnits = {
+    value: blended.monthlyUnits,
+    status: modelStatus,
+    source: blended.source,
+    coveragePct: blended.coveragePct,
+    signals: blended.signals,
+    model: 'blended',
+  };
+  let monthlyRevenue =
+    blended.monthlyUnits !== null && price !== null
+      ? {
+          value: round2(blended.monthlyUnits * price),
+          status: modelStatus,
+          source: `${blended.monthlyUnits.toLocaleString()} units/mo × $${price.toFixed(2)}`,
+        }
+      : { value: null, status: 'missing', source: 'Price required for monthly revenue' };
+
+  let competition = {
+    level: 'unknown',
+    score: null,
+    activeListings: competitorListings !== null ? Number(competitorListings) : null,
+    source: competitorListings === null ? 'Active competing listings not published for this search' : '',
+  };
+  if (competitorListings !== null && blended.monthlyUnits !== null) {
+    const active = Number(competitorListings);
+    const ratio = active / Math.max(1, blended.monthlyUnits);
+    const score = Math.round(Math.min(100, Math.max(0, Math.log10(1 + ratio) * 33)));
+    competition = {
+      level: score >= 67 ? 'high' : score >= 34 ? 'medium' : 'low',
+      score,
+      activeListings: active,
+      source: `${active} competing listings surfaced in the live index vs ${blended.monthlyUnits} units/mo demand`,
+    };
   }
+
+  const reviewVelocity =
+    listing.reviews !== null && listing.reviews !== undefined && listing.listingAgeDays
+      ? round2(listing.reviews / Math.max(1, listing.listingAgeDays / 30))
+      : null;
+  const momentum7d = blended.monthlyUnits !== null ? Math.min(100, Math.round((blended.monthlyUnits / 30) * 7 * 1.5)) : 0;
+  const momentum30d = blended.monthlyUnits !== null ? Math.min(100, Math.round(blended.monthlyUnits * 1.2)) : 0;
 
   const profit = calculateEtsyProfit({
     price,
@@ -1606,6 +1877,7 @@ export function enrichEtsyListing(listing = {}, { competitorListings = null, ran
 
   return {
     ...listing,
+    imageUrl: isEtsyListingImage(listing.imageUrl) ? listing.imageUrl : null,
     price,
     priceStatus,
     priceSource,
@@ -1613,7 +1885,27 @@ export function enrichEtsyListing(listing = {}, { competitorListings = null, ran
     subcategory,
     isDigital,
     searchRank: rank,
-    estimate: { ...estimate, monthlyUnits, monthlyRevenue, competition, reviewVelocity30d: reviewVelocity, momentum7d, momentum30d, model },
+    estimate: {
+      monthlyUnits,
+      monthlyRevenue,
+      competition,
+      reviewVelocity30d: reviewVelocity,
+      momentum7d,
+      momentum30d,
+      model: blended.method,
+      coveragePct: blended.coveragePct,
+      signals: blended.signals,
+      formula: blended.source,
+    },
+    // The exact real signals behind the numbers, so the card can show them verbatim.
+    signals: {
+      reviews: listing.reviews ?? null,
+      favorites: listing.favorites ?? null,
+      shopSales: listing.shopSales ?? null,
+      searchRank: rank ?? listing.searchRank ?? null,
+      reviewVelocity30d: reviewVelocity,
+      coveragePct: blended.coveragePct,
+    },
     profit,
     confidence: listing.rawSource === 'Etsy Open API v3' ? 'verified-api' : 'live-velocity',
     confidenceLabel: listing.rawSource === 'Etsy Open API v3' ? 'Verified Etsy API' : 'Live Market Velocity',

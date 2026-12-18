@@ -83,6 +83,16 @@ export const EtsyProductCard: React.FC<Props> = ({ listing: l, onCalculateProfit
   const competition = l.estimate?.competition?.level || 'unknown';
   const competitionScore = l.estimate?.competition?.score;
   const modelled = (l.estimate?.monthlyUnits?.status as string) === 'modelled';
+  const coveragePct = (l.estimate as any)?.coveragePct ?? (l.signals as any)?.coveragePct ?? null;
+  const velocity = l.signals?.reviewVelocity30d ?? l.estimate?.reviewVelocity30d?.value ?? null;
+  // The exact real signals behind the blended velocity model, shown verbatim on the card.
+  const signalChips = [
+    l.reviews != null && { key: 'reviews', label: 'Reviews', value: compact(l.reviews)!, hint: 'Real review count on the Etsy listing — drives the sales estimate' },
+    l.favorites != null && { key: 'favorites', label: 'Favourites', value: compact(l.favorites)!, hint: 'Real favourites (saves) on the Etsy listing — conversion signal' },
+    velocity != null && velocity > 0 && { key: 'velocity', label: 'Rev/mo', value: `${Number(velocity).toFixed(1)}`, hint: 'Review velocity — new reviews per month' },
+    l.searchRank != null && { key: 'rank', label: 'Rank', value: `#${l.searchRank}`, hint: 'Live search rank for this niche in the public index' },
+    coveragePct != null && { key: 'coverage', label: 'Signal', value: `${coveragePct}%`, hint: 'Share of the blended model\'s signal weights backed by real published data' },
+  ].filter(Boolean) as { key: string; label: string; value: string; hint: string }[];
 
   // Real listing photo, served through our own image proxy first: the proxy re-resolves the CDN
   // URL, retries, and falls back to a clean Etsy category tile server-side — so a removed listing
@@ -91,7 +101,10 @@ export const EtsyProductCard: React.FC<Props> = ({ listing: l, onCalculateProfit
   const imageChain = useMemo(() => {
     const qs = `p=etsy&c=${encodeURIComponent(categoryKey)}${l.id ? `&id=${encodeURIComponent(l.id)}` : ''}`;
     const chain: string[] = [];
-    if (l.imageUrl && /^https?:/i.test(l.imageUrl)) chain.push(`/api/img?u=${encodeURIComponent(l.imageUrl)}&${qs}`);
+    // Authenticity guard: only Etsy's own listing CDN may be shown. Third-party marketplace
+    // banners (Redbubble et al.) and search-proxy mirrors fall straight through to the clean tile.
+    const authentic = !!l.imageUrl && /^https?:\/\/[a-z0-9.-]*etsystatic\.com\//i.test(l.imageUrl);
+    if (authentic) chain.push(`/api/img?u=${encodeURIComponent(l.imageUrl!)}&${qs}`);
     chain.push(`/api/img?${qs}`);
     chain.push('/images/etsy-default.svg');
     return Array.from(new Set(chain));
@@ -185,7 +198,7 @@ export const EtsyProductCard: React.FC<Props> = ({ listing: l, onCalculateProfit
             label="Est. sales / mo"
             value={units != null ? `${compact(units)} u` : 'Live'}
             hint={l.estimate?.monthlyUnits?.source}
-            tag={modelled ? 'model' : undefined}
+            tag={modelled ? 'model' : 'blend'}
             accent="emerald"
           />
           <Metric
@@ -239,13 +252,35 @@ export const EtsyProductCard: React.FC<Props> = ({ listing: l, onCalculateProfit
           />
         </div>
 
-        {modelled && (
+        {signalChips.length > 0 && (
+          <div data-etsy-signals="true" className="mt-2 flex flex-wrap items-center gap-1">
+            {signalChips.map((chip) => (
+              <span
+                key={chip.key}
+                data-etsy-signal={chip.key}
+                title={chip.hint}
+                className={`inline-flex items-center gap-0.5 rounded-md border px-1.5 py-0.5 text-[9px] font-bold tabular-nums ${
+                  chip.key === 'coverage'
+                    ? 'border-emerald-500/30 bg-emerald-500/10 text-emerald-300'
+                    : 'border-[#1E2B27] bg-[#0F1614] text-slate-300'
+                }`}
+              >
+                <span className="font-medium text-slate-500">{chip.label}</span> {chip.value}
+              </span>
+            ))}
+          </div>
+        )}
+
+        {units != null && (
           <div
-            className="mt-1.5 inline-flex items-center gap-1 text-[9px] text-slate-500"
+            className="mt-1.5 inline-flex items-center gap-1 text-[9px] text-slate-500 truncate max-w-full"
             title={l.estimate?.monthlyUnits?.source}
           >
-            <Sparkles className="w-2.5 h-2.5 text-emerald-400/80" />
-            rank-demand model · {l.estimate?.monthlyUnits?.source?.split('—')[0].trim()}
+            <Sparkles className="w-2.5 h-2.5 shrink-0 text-emerald-400/80" />
+            <span className="truncate">
+              blended velocity model{coveragePct != null ? ` · ${coveragePct}% signals` : ''}
+              {modelled ? ' · rank-weighted' : ''}
+            </span>
           </div>
         )}
 
@@ -265,7 +300,7 @@ export const EtsyProductCard: React.FC<Props> = ({ listing: l, onCalculateProfit
             type="button"
             onClick={() => onViewSuppliers(l)}
             data-etsy-suppliers-button="true"
-            title="View Suppliers — Printify / Printful / Gelato / Alibaba / US wholesale"
+            title="View Suppliers — Printify / Printful / Gelato / Faire-Abound / Spocket / CJdropshipping / Alibaba / 1688-AliExpress"
             aria-label="View Suppliers"
             className="flex-1 inline-flex items-center justify-center gap-1 rounded-lg border border-[#1E2B27] bg-[#0F1614] px-2 py-1.5 text-[10.5px] font-bold text-slate-300 hover:text-white"
           >

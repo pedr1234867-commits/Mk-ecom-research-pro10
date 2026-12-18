@@ -26,7 +26,11 @@ import {
   parseQwantLiteListings,
   parseBraveSearchListings,
   classifyEtsySubcategory,
-  estimateIndexDemand,
+  estimateBlendedDemand,
+  DEMAND_SIGNAL_WEIGHTS,
+  ETSY_SOURCING_PARTNERS,
+  isEtsyListingImage,
+  ETSY_IMAGE_HOSTS,
   extractEtsyImageFromPayload,
   ETSY_CATEGORY_FEEDS,
   decodeBingRedirect,
@@ -237,36 +241,53 @@ test('API NORMALISER: Etsy v3 price/divisor, age and tags are converted honestly
 
 /* --------------------------------- 5. SUPPLIER SOURCING --------------------------------- */
 
-test('SUPPLIERS: POD compares Printify, Printful and Gelato with real base costs', () => {
+test('SUPPLIERS: 8 verified partners are offered (Printify, Printful, Gelato + wholesale/dropship/bulk)', () => {
   const res = buildEtsySupplierOptions({ listing: { title: 'Funny Cat T-Shirt', productType: 'pod' }, price: 26 });
   const providers = res.options.map((o) => o.provider);
-  assert.deepEqual(providers, ['Printify', 'Printful', 'Gelato']);
+  assert.equal(providers.length, 8, 'expanded sourcing list must offer exactly 8 partners');
+  for (const name of ['Printify', 'Printful', 'Gelato', 'Faire / Abound', 'Spocket', 'CJdropshipping', 'Alibaba', '1688 & AliExpress']) {
+    assert.ok(providers.includes(name), `${name} must be offered`);
+  }
+  assert.equal(ETSY_SOURCING_PARTNERS.length, 8);
   for (const opt of res.options) {
     assert.ok(opt.unitCostUsd > 0);
     assert.equal(opt.status, 'estimated');
     assert.ok(opt.netPerUnit !== null && opt.netPerUnit < 26);
+    assert.match(opt.url, /^https:\/\//, 'every partner needs a direct search link');
+    assert.ok(opt.landedCostUsd >= opt.unitCostUsd, 'landed cost includes inbound shipping');
+    assert.ok(opt.covers && opt.covers.length > 4, 'every partner says what it covers');
   }
-  assert.equal(res.options[0].unitCostUsd, POD_BASE_COSTS.printify.items.tshirt);
+  const printify = res.options.find((o) => o.provider === 'Printify');
+  assert.equal(printify.unitCostUsd, POD_BASE_COSTS.printify.items.tshirt);
+  assert.equal(printify.landedCostUsd, printify.unitCostUsd + printify.shippingUsd);
 });
 
-test('SUPPLIERS: physical goods compare US wholesale, Alibaba, CJdropshipping and 1688', () => {
+test('SUPPLIERS: physical goods compare wholesale, dropship and bulk partners with landed cost', () => {
   const res = buildEtsySupplierOptions({ listing: { title: 'Ceramic Planter', productType: 'handmade' }, price: 40 });
   const providers = res.options.map((o) => o.provider);
-  assert.ok(providers.some((p) => /US Wholesale/.test(p)));
-  assert.ok(providers.includes('Alibaba'));
-  assert.ok(providers.includes('CJdropshipping'));
-  assert.ok(providers.some((p) => /1688/.test(p)));
+  assert.deepEqual(providers.slice().sort(), ['1688 & AliExpress', 'Alibaba', 'CJdropshipping', 'Faire / Abound', 'Spocket']);
+  assert.equal(res.options.length, 5);
   for (const opt of res.options) {
     assert.match(opt.url, /^https:\/\//);
     assert.ok(opt.unitCostUsd > 0 && opt.unitCostUsd < 40);
+    assert.ok(opt.landedCostUsd > opt.unitCostUsd);
+    assert.ok(opt.netPerUnit < 40);
   }
+  // 1688 also exposes the AliExpress fallback link for low-MOQ sampling.
+  const cn = res.options.find((o) => o.provider === '1688 & AliExpress');
+  assert.match(cn.altUrl, /aliexpress\.com/);
+  const faire = res.options.find((o) => o.provider === 'Faire / Abound');
+  assert.match(faire.altUrl, /abound\.com/);
 });
 
-test('SUPPLIERS: digital downloads carry zero sourcing cost', () => {
+test('SUPPLIERS: digital downloads carry zero sourcing cost (physical routes still offered)', () => {
   const res = buildEtsySupplierOptions({ listing: { title: 'Printable Wall Art', productType: 'digital_downloads' }, price: 9 });
-  assert.equal(res.options.length, 1);
-  assert.equal(res.options[0].unitCostUsd, 0);
-  assert.equal(res.options[0].kind, 'digital');
+  const digital = res.options.filter((o) => o.kind === 'digital');
+  assert.equal(digital.length, 1);
+  assert.equal(digital[0].unitCostUsd, 0);
+  assert.equal(digital[0].shippingUsd, 0);
+  assert.ok(res.options.some((o) => o.kind === 'pod'), 'a seller can still see how to print this design');
+  assert.ok(res.notes.some((note) => /no supplier/.test(note)));
 });
 
 /* ---------------------------------- 6. FILTERS / TRENDING ---------------------------------- */
@@ -614,13 +635,39 @@ test('IMAGES: the real Etsy CDN photo is extracted (direct URL + Brave base64 pr
   assert.equal(extractEtsyImageFromPayload('nothing here'), null);
 });
 
-test('METRICS: rank-demand model fills sales/revenue for listings without published reviews', () => {
-  const strong = estimateIndexDemand({ rank: 1, price: 20, nicheMedianPrice: 20, surfacedCount: 40, isDigital: false });
-  const weak = estimateIndexDemand({ rank: 40, price: 20, nicheMedianPrice: 20, surfacedCount: 40, isDigital: false });
+test('METRICS: blended velocity model fills sales/revenue from every real signal', () => {
+  const strong = estimateBlendedDemand({ searchRank: 1, price: 20, nicheMedianPrice: 20, surfacedCount: 40, isDigital: false });
+  const weak = estimateBlendedDemand({ searchRank: 40, price: 20, nicheMedianPrice: 20, surfacedCount: 40, isDigital: false });
   assert.ok(strong.monthlyUnits > weak.monthlyUnits, 'better rank must model more demand');
   assert.ok(strong.monthlyUnits > 0 && strong.monthlyUnits < 20000);
-  assert.match(strong.source, /Search-rank demand model/);
-  assert.equal(estimateIndexDemand({}).monthlyUnits, null, 'no rank → no invented number');
+  assert.match(strong.source, /Blended velocity model/);
+  assert.equal(strong.method, 'blended');
+  assert.equal(strong.coveragePct, 20, 'rank alone is 20% of the signal weight');
+  assert.equal(estimateBlendedDemand({}).monthlyUnits, null, 'no signal → no invented number');
+
+  // Weights must cover reviews, review velocity, favourites, shop sales and rank.
+  assert.deepEqual(Object.keys(DEMAND_SIGNAL_WEIGHTS).sort(), ['favorites', 'rank', 'reviews', 'shopSales', 'velocity']);
+
+  const full = estimateBlendedDemand({
+    reviews: 540,
+    favorites: 1200,
+    shopSales: 9000,
+    shopListingCount: 60,
+    listingAgeDays: 900,
+    searchRank: 4,
+    price: 24,
+    nicheMedianPrice: 22,
+    surfacedCount: 60,
+  });
+  assert.equal(full.coveragePct, 100);
+  for (const key of ['reviews', 'velocity', 'favorites', 'shopSales', 'rank']) {
+    assert.ok(full.signals[key] > 0, `${key} must contribute to the blend`);
+  }
+
+  // Favourites alone must move the number: more favourites → more modelled demand.
+  const lowFav = estimateBlendedDemand({ reviews: 120, favorites: 50, listingAgeDays: 365 });
+  const highFav = estimateBlendedDemand({ reviews: 120, favorites: 5000, listingAgeDays: 365 });
+  assert.ok(highFav.monthlyUnits > lowFav.monthlyUnits, 'favourites must raise the estimate');
 
   const enriched = enrichEtsyListing(
     { id: 'etsy-1', listingId: 1, title: 'Personalized Name Necklace 18k Gold', price: 42, reviews: null, rawSource: 'Live Etsy search index' },
@@ -629,7 +676,10 @@ test('METRICS: rank-demand model fills sales/revenue for listings without publis
   assert.equal(enriched.estimate.monthlyUnits.status, 'modelled');
   assert.ok(enriched.estimate.monthlyUnits.value > 0);
   assert.ok(enriched.estimate.monthlyRevenue.value > 0);
-  assert.equal(enriched.estimate.model, 'search-rank');
+  assert.equal(enriched.estimate.model, 'blended');
+  assert.equal(enriched.estimate.coveragePct, 20);
+  assert.equal(enriched.signals.searchRank, 3);
+  assert.match(enriched.estimate.formula, /Blended velocity model/);
   assert.ok(enriched.estimate.competition.score != null);
   assert.equal(enriched.subcategory.key, 'necklace');
   assert.ok(enriched.profit.netProfit.value > 0, 'net profit/unit must be filled from the real price');
@@ -644,4 +694,52 @@ test('METRICS: a listing without a published price falls back to the niche media
   assert.equal(enriched.priceStatus, 'estimated');
   assert.match(enriched.priceSource, /niche median/);
   assert.ok(enriched.estimate.monthlyUnits.value > 0);
+});
+
+/* ------------------------- 10. TASK 41: AUTHENTIC IMAGES / CARD SIGNALS ------------------------- */
+
+test('IMAGES: only authentic i.etsystatic.com photos (or our own clean tiles) are allowed', () => {
+  assert.deepEqual(ETSY_IMAGE_HOSTS, ['etsystatic.com']);
+  assert.equal(isEtsyListingImage('https://i.etsystatic.com/123/r/il/abc/def/il_1080xN.123.jpg'), true);
+  assert.equal(isEtsyListingImage('https://i2.etsystatic.com/123/il_fullxfull.1.jpg'), true);
+  assert.equal(isEtsyListingImage('/images/etsy-default.svg'), true);
+  assert.equal(isEtsyListingImage('/images/etsy-digital.svg'), true);
+  assert.equal(isEtsyListingImage('https://ih1.redbubble.net/image/123.jpg'), false, 'third-party marketplace banners are rejected');
+  assert.equal(isEtsyListingImage('https://imgs.search.brave.com/abc/rs:fit/x.jpg'), false, 'search-proxy mirrors are rejected');
+  assert.equal(isEtsyListingImage('https://cdn.shopify.com/x.jpg'), false);
+  assert.equal(isEtsyListingImage(null), false);
+  assert.equal(isEtsyListingImage(''), false);
+});
+
+test('IMAGES: a non-authentic image URL is stripped before it reaches the card', () => {
+  const enriched = enrichEtsyListing(
+    { id: 'etsy-3', listingId: 3, title: 'Ceramic Mug', price: 18, imageUrl: 'https://ih1.redbubble.net/x.jpg', rawSource: 'Live Etsy search index' },
+    { competitorListings: 20, rank: 6, nicheMedianPrice: 18 }
+  );
+  assert.equal(enriched.imageUrl, null, 'Redbubble banner must never be shown');
+  const ok = enrichEtsyListing(
+    { id: 'etsy-4', listingId: 4, title: 'Ceramic Mug', price: 18, imageUrl: 'https://i.etsystatic.com/1/r/il/a/b/il_1080xN.1.jpg', rawSource: 'Live Etsy search index' },
+    { competitorListings: 20, rank: 6, nicheMedianPrice: 18 }
+  );
+  assert.match(ok.imageUrl, /etsystatic\.com/);
+});
+
+test('UI: the product card shows the exact review / favourite / coverage signals', () => {
+  const card = readFileSync(new URL('../src/components/EtsyProductCard.tsx', import.meta.url), 'utf8');
+  assert.match(card, /data-etsy-signals="true"/);
+  assert.match(card, /data-etsy-signal=\{chip\.key\}/);
+  assert.ok(card.includes("label: 'Reviews'"), 'review count shown inline');
+  assert.ok(card.includes("label: 'Favourites'"), 'favourites shown inline');
+  assert.ok(card.includes("label: 'Signal'"), 'signal coverage shown inline');
+  assert.match(card, /blended velocity model/);
+  assert.match(card, /1688-AliExpress/, 'supplier button advertises all 8 partners');
+});
+
+test('UI: the suppliers drawer renders landed cost, coverage and every partner row', () => {
+  const view = readFileSync(new URL('../src/components/EtsyResearchView.tsx', import.meta.url), 'utf8');
+  assert.match(view, /data-etsy-supplier-count=/);
+  assert.match(view, /verified partners/);
+  assert.match(view, /landed \$/);
+  assert.match(view, /opt\.covers/);
+  assert.match(view, /opt\.altUrl/);
 });
