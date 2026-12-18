@@ -520,3 +520,22 @@ test('INDEX: Brave Search result cards (the verified working free surface) are p
   assert.equal(second.price, 8);
   assert.equal(second.reviews, 512);
 });
+
+
+test('INDEX: Brave embedded SERP payload (product + faq objects) gives real titles and prices', () => {
+  const html = `var payload={faq:{items:[{question:"Q",answer:"A",
+      title:"Digital Art Print, Printable Wall Art, Geometric Home Decor - Etsy",
+      url:"https://www.etsy.com/listing/668560257/digital-art-print-printable-wall-art",
+      meta_url:{scheme:"https"}}]},
+    product:{type:"Product",name:"Printable Wall Art, Digital Prints, Minimalist Wall Art",
+      url:"https://www.etsy.com/listing/1544297491/printable-wall-art-digital-prints",
+      price:"9.99",thumbnail:{src:"https://i.etsystatic.com/x.jpg"}}};`;
+  const items = parseBraveSearchListings(html);
+  assert.equal(items.length, 2);
+  const faqItem = items.find((i) => i.listingId === 668560257);
+  const productItem = items.find((i) => i.listingId === 1544297491);
+  assert.equal(faqItem.title, 'Digital Art Print, Printable Wall Art, Geometric Home Decor');
+  assert.equal(productItem.title, 'Printable Wall Art, Digital Prints, Minimalist Wall Art');
+  assert.equal(productItem.price, 9.99);
+  assert.equal(faqItem.isDigital, true);
+});

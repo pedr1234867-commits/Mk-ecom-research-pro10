@@ -727,53 +727,90 @@ export function parseQwantLiteListings(html = '') {
 export function parseBraveSearchListings(html = '') {
   const src = String(html);
   const found = new Map();
-  const anchorRe = /<a[^>]+href="([^"]+)"[^>]*>([\s\S]{0,400}?)<\/a>/gi;
-  let anchor;
-  while ((anchor = anchorRe.exec(src))) {
-    const href = decodeEtsyEntities(decodeBingRedirect(anchor[1]));
-    const idMatch = href.match(/\/listing\/(\d{6,20})/);
-    if (!idMatch) continue;
-    const id = `etsy-${idMatch[1]}`;
-    if (found.has(id)) continue;
-    // Title/description belong to THIS card: look forward from the anchor first, then slightly back.
-    const after = src.slice(anchor.index, Math.min(src.length, anchor.index + 1400));
-    const before = src.slice(Math.max(0, anchor.index - 700), anchor.index);
-    const firstMatch = (chunk, res) => {
-      for (const re of res) {
-        const m = chunk.match(re);
-        if (m) return m;
+
+  /** Merge a candidate row, keeping the richest value per field. */
+  const add = (row) => {
+    if (!row) return;
+    const prev = found.get(row.id);
+    if (!prev) {
+      found.set(row.id, row);
+      return;
+    }
+    const merged = { ...prev };
+    for (const key of ['price', 'reviews', 'favorites', 'shopName', 'title', 'snippet', 'isDigital']) {
+      const value = row[key];
+      if (value !== null && value !== undefined && value !== '' && (merged[key] === null || merged[key] === undefined || merged[key] === '')) {
+        merged[key] = value;
+      } else if (key === 'title' && typeof value === 'string' && value.length > (merged.title || '').length) {
+        merged.title = value;
       }
-      return null;
-    };
-    const lastMatch = (chunk, res) => {
-      for (const re of res) {
-        const all = [...chunk.matchAll(new RegExp(re.source, 'gi'))];
-        if (all.length) return all[all.length - 1];
-      }
-      return null;
-    };
-    const titleRes = [
-      /<div[^>]+class="[^"]*\btitle\b[^"]*"[^>]*>([\s\S]{0,400}?)<\/div>/i,
-      /<h[23][^>]*>([\s\S]{0,400}?)<\/h[23]>/i,
-    ];
-    const descRes = [
-      /<div[^>]+class="[^"]*snippet-description[^"]*"[^>]*>([\s\S]{0,800}?)<\/div>/i,
-      /<div[^>]+class="[^"]*snippet-content[^"]*"[^>]*>([\s\S]{0,800}?)<\/div>/i,
-      /<p[^>]*>([\s\S]{0,500}?)<\/p>/i,
-    ];
-    // The anchor text IS the title in Brave's markup; the description follows the anchor.
-    const anchorText = stripTags(anchor[2] || '').trim();
-    const titleBlock =
-      anchorText.length >= 6 ? [null, anchorText] : lastMatch(before, titleRes) || firstMatch(after, titleRes);
-    const descBlock = firstMatch(after, descRes) || lastMatch(before, descRes);
+    }
+    merged.isDigital = Boolean(prev.isDigital || row.isDigital);
+    found.set(row.id, merged);
+  };
+
+  // ---- 1. Brave embeds the SERP payload as JS object literals (product:{name,url,price}, faq items
+  //         with {title,url}). Reading those gives real titles and prices, not scraped page text.
+  const urlRe = /https:\/\/www\.etsy\.com\/listing\/(\d{6,20})\/[A-Za-z0-9-]{0,160}/g;
+  let um;
+  while ((um = urlRe.exec(src))) {
+    const id = um[1];
+    // The title/name sits immediately BEFORE this URL inside the same object; the price/reviews
+    // immediately AFTER it. Scoping that way keeps neighbouring results from bleeding in.
+    const before = src.slice(Math.max(0, um.index - 520), um.index);
+    const after = src.slice(um.index, Math.min(src.length, um.index + 700));
+    const titleMatches = [...before.matchAll(/(?:title|name):"((?:[^"\\]|\\.){6,300})"/g)];
+    const rawTitle = titleMatches.length ? titleMatches[titleMatches.length - 1][1] : '';
+    const priceMatch =
+      after.match(/\bprice:"(\d{1,5}(?:\.\d{1,2})?)"/) ||
+      after.match(/"price":"(\d{1,5}(?:\.\d{1,2})?)"/) ||
+      after.match(/\bprice:\{value:"?([\d.]+)"?/) ||
+      before.match(/\bprice:"(\d{1,5}(?:\.\d{1,2})?)"/);
+    const reviewsMatch =
+      after.match(/\breviews:"?([\d,]+)"?/) ||
+      after.match(/"reviews":\{?[^}]{0,40}?([\d,]{1,7})/) ||
+      after.match(/\((\d{1,3}(?:,\d{3})*)\)/);
+    const descMatch =
+      after.match(/\bdescription:"((?:[^"\\]|\\.){20,600})"/) ||
+      before.match(/\bdescription:"((?:[^"\\]|\\.){20,600})"/) ||
+      after.match(/\bsnippet:"((?:[^"\\]|\\.){20,600})"/);
     const hit = listingFromSearchHit({
-      title: stripTags((titleBlock && titleBlock[1]) || anchor[2] || ''),
-      url: href,
-      snippet: stripTags((descBlock && descBlock[1]) || ''),
+      title: decodeEtsyEntities(rawTitle.replace(/\\"/g, '"')),
+      url: `https://www.etsy.com/listing/${id}`,
+      snippet: descMatch ? decodeEtsyEntities(descMatch[1].replace(/\\"/g, '"')) : '',
       discoveredVia: 'brave-search',
     });
-    if (hit) found.set(id, hit);
+    if (!hit) continue;
+    if (priceMatch) {
+      const p = Number(String(priceMatch[1]).replace(/,/g, ''));
+      if (Number.isFinite(p) && p > 0 && p < 100000) hit.price = round2(p);
+    }
+    if (reviewsMatch && reviewsMatch[1]) {
+      const r = Number(String(reviewsMatch[1]).replace(/,/g, ''));
+      if (Number.isFinite(r) && r >= 0) hit.reviews = r;
+    }
+    add(hit);
   }
+
+  // ---- 2. Plain result anchors (present when Brave server-renders the cards).
+  const anchorRe = /<a[^>]+href="([^"]*etsy\.com\/listing\/[^"]+)"[^>]*>([\s\S]{0,300}?)<\/a>/gi;
+  let anchor;
+  while ((anchor = anchorRe.exec(src))) {
+    const href = decodeEtsyEntities(anchor[1]);
+    const after = src.slice(anchor.index, Math.min(src.length, anchor.index + 1400));
+    const descBlock =
+      after.match(/<div[^>]+class="[^"]*snippet-description[^"]*"[^>]*>([\s\S]{0,800}?)<\/div>/i) ||
+      after.match(/<div[^>]+class="[^"]*snippet-content[^"]*"[^>]*>([\s\S]{0,800}?)<\/div>/i);
+    add(
+      listingFromSearchHit({
+        title: stripTags(anchor[2] || ''),
+        url: href,
+        snippet: stripTags((descBlock && descBlock[1]) || ''),
+        discoveredVia: 'brave-search',
+      })
+    );
+  }
+
   if (!found.size) return extractEtsyListingMentions(src, 'brave-search');
   return [...found.values()];
 }
