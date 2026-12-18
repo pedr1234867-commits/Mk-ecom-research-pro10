@@ -25,6 +25,10 @@ import {
   parseBingHtmlListings,
   parseQwantLiteListings,
   parseBraveSearchListings,
+  classifyEtsySubcategory,
+  estimateIndexDemand,
+  extractEtsyImageFromPayload,
+  ETSY_CATEGORY_FEEDS,
   decodeBingRedirect,
   recordEtsyIndexSnapshot,
   computeEtsyIndexMomentum,
@@ -347,8 +351,9 @@ test('NON-DESTRUCTIVE: every pre-existing tab, route and view is still wired', (
   }
 });
 
-test('UI: dark emerald module with filters, table, profit + supplier actions and no notification pills', () => {
+test('UI: dark emerald module with filters, visual card grid, profit + supplier actions and no notification pills', () => {
   const ui = read('src/components/EtsyResearchView.tsx');
+  const card = read('src/components/EtsyProductCard.tsx');
   assert.match(ui, /data-etsy-module="true"/);
   assert.match(ui, /#0B0F0E/);
   assert.match(ui, /#10B981|emerald-500/);
@@ -359,14 +364,34 @@ test('UI: dark emerald module with filters, table, profit + supplier actions and
     'data-etsy-filter="starSeller"',
     'data-etsy-filter="competition"',
     'data-etsy-sort="true"',
-    'data-etsy-profit-button="true"',
-    'data-etsy-suppliers-button="true"',
     'data-etsy-profit-modal="true"',
     'data-etsy-trending="true"',
+    'data-etsy-grid="true"',
+    'data-etsy-category={t.key}',
   ]) {
     assert.ok(ui.includes(marker), `missing ${marker}`);
   }
   assert.ok(!/NotificationPill|notification-pill|toast-pill/i.test(ui), 'no notification pills allowed');
+
+  // the rich visual card: real photo, category badge, complete metrics, both actions
+  for (const marker of [
+    'data-etsy-product-card="true"',
+    'data-etsy-profit-button="true"',
+    'data-etsy-suppliers-button="true"',
+    'useProductImage',
+  ]) {
+    assert.ok(card.includes(marker), `card missing ${marker}`);
+  }
+  assert.match(card, /Calculate Profit/);
+  assert.match(card, /View Suppliers/);
+  assert.match(card, /<img/, 'card must render a real product photo');
+  for (const metric of ['Price', 'Est. sales / mo', 'Est. revenue / mo', 'Net profit / unit', 'Search rank', 'Reviews']) {
+    assert.ok(card.includes(metric), `card missing metric box "${metric}"`);
+  }
+  // no bare dash placeholders inside the metric grid
+  assert.ok(!/\{money\([^)]*\) \|\| '—'\}/.test(card), 'metric cells must never fall back to a bare dash');
+  // the old plain table is gone
+  assert.ok(!ui.includes('data-etsy-table="true"'), 'the plain text table was replaced by the card grid');
 });
 
 test('SETTINGS: the Etsy Open API v3 key is configurable and masked', () => {
@@ -538,4 +563,84 @@ test('INDEX: Brave embedded SERP payload (product + faq objects) gives real titl
   assert.equal(productItem.title, 'Printable Wall Art, Digital Prints, Minimalist Wall Art');
   assert.equal(productItem.price, 9.99);
   assert.equal(faqItem.isDigital, true);
+});
+
+
+/* --------------------- 9. VISUAL GRID ENGINE (cards, images, complete metrics) --------------------- */
+
+test('CATEGORIES: every pill maps to real shopper queries covering all major niches', () => {
+  for (const key of ['all', 'apparel', 'bags', 'pod', 'jewelry', 'home', 'digital']) {
+    const feed = ETSY_CATEGORY_FEEDS[key];
+    assert.ok(feed, `missing category feed ${key}`);
+    assert.ok(feed.queries.length >= 3, `${key} needs real queries`);
+    assert.ok(feed.label.length > 3);
+  }
+  assert.ok(ETSY_CATEGORY_FEEDS.all.queries.length >= 6, 'All Products must mix several niches');
+});
+
+test('CARDS: sub-category badges are real (T-shirts, totes, mugs, necklaces, candles, planners)', () => {
+  const cases = {
+    'Vintage Graphic T-Shirt Unisex Cotton Tee': 'tshirt',
+    'Embroidered Sweatshirt Custom Hoodie': 'hoodie',
+    'Canvas Tote Bag Reusable Shopper': 'tote',
+    'Leather Crossbody Bag Handmade': 'crossbody',
+    'Custom Ceramic Mug 11oz': 'mug',
+    'iPhone 15 Phone Case Clear': 'phonecase',
+    'Personalized Name Necklace 18k Gold': 'necklace',
+    'Minimalist Stacking Ring Set': 'ring',
+    'Hand-poured Soy Candle 8oz': 'candle',
+    'Linen Throw Pillow Cover 18x18': 'pillow',
+    'Digital Planner 2026 Goodnotes': 'planner',
+    'SVG Bundle Cut Files for Cricut': 'svg',
+  };
+  for (const [title, key] of Object.entries(cases)) {
+    assert.equal(classifyEtsySubcategory(title).key, key, `wrong badge for "${title}"`);
+  }
+});
+
+test('IMAGES: the real Etsy CDN photo is extracted (direct URL + Brave base64 proxy)', () => {
+  const direct = extractEtsyImageFromPayload(
+    'original:"https://i.etsystatic.com/18625072/r/il/1b22cc/1770228899/il_1080xN.1770228899_eq0p.jpg"'
+  );
+  assert.equal(direct, 'https://i.etsystatic.com/18625072/r/il/1b22cc/1770228899/il_1080xN.1770228899_eq0p.jpg');
+
+  const b64 =
+    'aHR0cHM6Ly9pLmV0c3lzdGF0aWMuY29tLzQwNDE3OTcxL3Iv/aWwvOTZhZDc0LzUxODYzMDEzODIvaWxfZnVsbHhmdWxsLjUxODYzMDEzODIuanBn';
+  const viaProxy = extractEtsyImageFromPayload(
+    `thumbnail:{src:"https://imgs.search.brave.com/1IGQR65MvRFni4SZohFo9vD9zvF3p2a8GNjCjQUOeH4/rs:fit:360:283:1:0/g:ce/${b64}"}`
+  );
+  assert.match(viaProxy, /^https:\/\/i\.etsystatic\.com\//);
+  assert.equal(extractEtsyImageFromPayload('nothing here'), null);
+});
+
+test('METRICS: rank-demand model fills sales/revenue for listings without published reviews', () => {
+  const strong = estimateIndexDemand({ rank: 1, price: 20, nicheMedianPrice: 20, surfacedCount: 40, isDigital: false });
+  const weak = estimateIndexDemand({ rank: 40, price: 20, nicheMedianPrice: 20, surfacedCount: 40, isDigital: false });
+  assert.ok(strong.monthlyUnits > weak.monthlyUnits, 'better rank must model more demand');
+  assert.ok(strong.monthlyUnits > 0 && strong.monthlyUnits < 20000);
+  assert.match(strong.source, /Search-rank demand model/);
+  assert.equal(estimateIndexDemand({}).monthlyUnits, null, 'no rank → no invented number');
+
+  const enriched = enrichEtsyListing(
+    { id: 'etsy-1', listingId: 1, title: 'Personalized Name Necklace 18k Gold', price: 42, reviews: null, rawSource: 'Live Etsy search index' },
+    { competitorListings: 38, rank: 3, nicheMedianPrice: 38 }
+  );
+  assert.equal(enriched.estimate.monthlyUnits.status, 'modelled');
+  assert.ok(enriched.estimate.monthlyUnits.value > 0);
+  assert.ok(enriched.estimate.monthlyRevenue.value > 0);
+  assert.equal(enriched.estimate.model, 'search-rank');
+  assert.ok(enriched.estimate.competition.score != null);
+  assert.equal(enriched.subcategory.key, 'necklace');
+  assert.ok(enriched.profit.netProfit.value > 0, 'net profit/unit must be filled from the real price');
+});
+
+test('METRICS: a listing without a published price falls back to the niche median and says so', () => {
+  const enriched = enrichEtsyListing(
+    { id: 'etsy-2', listingId: 2, title: 'Canvas Tote Bag Reusable Shopper', price: null, reviews: null, rawSource: 'Live Etsy search index' },
+    { competitorListings: 30, rank: 5, nicheMedianPrice: 24 }
+  );
+  assert.equal(enriched.price, 24);
+  assert.equal(enriched.priceStatus, 'estimated');
+  assert.match(enriched.priceSource, /niche median/);
+  assert.ok(enriched.estimate.monthlyUnits.value > 0);
 });

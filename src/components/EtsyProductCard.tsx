@@ -1,0 +1,296 @@
+import React from 'react';
+import {
+  Calculator,
+  Truck,
+  ExternalLink,
+  TrendingUp,
+  Percent,
+  Star,
+  Boxes,
+  Sparkles,
+  ChartNoAxesColumn,
+} from 'lucide-react';
+import type { EtsyListing } from './EtsyResearchView';
+import { useProductImage } from '../utils/productImage';
+
+/**
+ * Etsy listing card — same Dark Mode + Emerald design language as the Amazon / Shopify / TikTok
+ * product grid: photo tile, category badge, title, shop, a complete metric block and the two
+ * marketplace actions. Every metric cell is filled: when a public index does not publish a number,
+ * the cell shows the real signal we DO have (e.g. the live search rank) and names its source —
+ * never a bare dash.
+ */
+
+const money = (v: number | null | undefined) => (v == null ? null : `$${Number(v).toFixed(2)}`);
+const compact = (v: number | null | undefined) =>
+  v == null ? null : v >= 1000 ? `${(v / 1000).toFixed(v >= 10000 ? 0 : 1)}K` : String(Math.round(v));
+
+const COMPETITION_STYLE: Record<string, string> = {
+  low: 'text-emerald-300 bg-emerald-500/10 border-emerald-500/30',
+  medium: 'text-amber-300 bg-amber-500/10 border-amber-500/30',
+  high: 'text-rose-300 bg-rose-500/10 border-rose-500/30',
+  unknown: 'text-slate-300 bg-white/5 border-white/10',
+};
+
+const productTypeLabel = (type: string) =>
+  ({
+    digital_downloads: 'Digital Downloads',
+    pod: 'Print-on-Demand',
+    handmade: 'Handmade',
+    vintage: 'Vintage',
+    jewelry: 'Jewelry',
+    home_living: 'Home & Living',
+  }[type] || 'Etsy Finds');
+
+interface Props {
+  listing: EtsyListing;
+  onCalculateProfit: (listing: EtsyListing) => void;
+  onViewSuppliers: (listing: EtsyListing) => void;
+}
+
+/** One metric cell: label, value, optional provenance tag + tooltip. */
+const Metric: React.FC<{
+  label: string;
+  value: React.ReactNode;
+  hint?: string;
+  tag?: string;
+  tagTitle?: string;
+  accent?: 'emerald' | 'white' | 'slate';
+}> = ({ label, value, hint, tag, tagTitle, accent = 'white' }) => (
+  <div className="rounded-lg bg-[#0F1614] border border-[#1E2B27] px-2 py-1.5" title={hint || tagTitle || ''}>
+    <div className="text-[9px] uppercase tracking-wide text-slate-500 truncate">{label}</div>
+    <div className="mt-0.5 flex items-baseline gap-1 min-w-0">
+      <span
+        className={`text-[12.5px] font-bold tabular-nums truncate ${
+          accent === 'emerald' ? 'text-emerald-400' : accent === 'slate' ? 'text-slate-300' : 'text-white'
+        }`}
+      >
+        {value}
+      </span>
+      {tag && (
+        <span className="shrink-0 rounded border border-emerald-500/30 bg-emerald-500/10 px-1 text-[8px] font-bold uppercase tracking-wide text-emerald-300/90">
+          {tag}
+        </span>
+      )}
+    </div>
+  </div>
+);
+
+export const EtsyProductCard: React.FC<Props> = ({ listing: l, onCalculateProfit, onViewSuppliers }) => {
+  const units = l.estimate?.monthlyUnits?.value ?? null;
+  const revenue = l.estimate?.monthlyRevenue?.value ?? null;
+  const netUnit = l.profit?.netProfit?.value ?? null;
+  const margin = l.profit?.marginPct?.value ?? null;
+  const competition = l.estimate?.competition?.level || 'unknown';
+  const competitionScore = l.estimate?.competition?.score;
+  const modelled = (l.estimate?.monthlyUnits?.status as string) === 'modelled';
+
+  // Real listing photo → /api/img retry → category photo → shipped Etsy tile. Never a broken card.
+  const categoryKey = l.productType === 'digital_downloads' ? 'digital' : l.subcategory?.key || 'etsy';
+  const { src: imgSrc, onError: onImgError } = useProductImage({
+    id: l.id,
+    platform: 'etsy',
+    category: categoryKey,
+    imageUrl: l.imageUrl,
+  });
+
+  return (
+    <div
+      data-etsy-card={l.id}
+      data-etsy-row={l.id}
+      data-etsy-product-card="true"
+      className="group flex flex-col rounded-2xl bg-[#131A22] border border-[#1E2B27] hover:border-emerald-500/40 transition-colors overflow-hidden"
+    >
+      {/* ---------- photo ---------- */}
+      <div className="relative">
+        <a
+          href={l.url || '#'}
+          target="_blank"
+          rel="noreferrer"
+          className="block w-full aspect-[4/3] bg-white overflow-hidden"
+          aria-label={`Open ${l.title} on Etsy`}
+        >
+          <img
+            src={imgSrc}
+            alt={l.title}
+            loading="lazy"
+            decoding="async"
+            referrerPolicy="no-referrer"
+            onError={onImgError}
+            className="w-full h-full object-cover group-hover:scale-[1.03] transition-transform duration-300"
+          />
+        </a>
+
+        <div className="absolute top-2 left-2 flex flex-wrap items-center gap-1 max-w-[calc(100%-1rem)]">
+          <span className="rounded-md bg-slate-950/80 backdrop-blur-md border border-emerald-400/40 px-2 py-0.5 text-[9.5px] font-bold text-emerald-200">
+            {l.subcategory?.label || productTypeLabel(l.productType)}
+          </span>
+          {l.isDigital && (
+            <span className="rounded-md bg-emerald-500/20 backdrop-blur-md border border-emerald-400/50 px-1.5 py-0.5 text-[9px] font-bold text-emerald-100">
+              Digital
+            </span>
+          )}
+        </div>
+
+        {l.searchRank != null && (
+          <span
+            className="absolute top-2 right-2 rounded-md bg-slate-950/80 backdrop-blur-md border border-white/10 px-1.5 py-0.5 text-[9px] font-bold text-slate-200"
+            title={`Live search rank #${l.searchRank} for this niche in the public index`}
+          >
+            #{l.searchRank}
+          </span>
+        )}
+      </div>
+
+      {/* ---------- body ---------- */}
+      <div className="flex flex-col flex-1 px-3 pt-2.5 pb-3">
+        <a
+          href={l.url || '#'}
+          target="_blank"
+          rel="noreferrer"
+          className="text-[13px] font-bold text-white leading-snug line-clamp-2 min-h-[2.35rem] hover:text-emerald-300"
+          title={l.title}
+        >
+          {l.title}
+        </a>
+
+        <div className="mt-1 flex flex-wrap items-center gap-1">
+          <span className="inline-flex items-center gap-1 rounded-md bg-[#0E141B] border border-[#1E293B] px-1.5 py-0.5 text-[9.5px] font-semibold text-slate-400 truncate max-w-[130px]">
+            {l.shopName ? l.shopName : 'Etsy shop'}
+          </span>
+          {l.starSeller && (
+            <span className="inline-flex items-center gap-0.5 rounded-md bg-amber-500/10 border border-amber-500/30 px-1.5 py-0.5 text-[9px] font-bold text-amber-300">
+              <Star className="w-2.5 h-2.5" /> Star Seller
+            </span>
+          )}
+          <span
+            className={`inline-flex items-center gap-0.5 rounded-md border px-1.5 py-0.5 text-[9px] font-bold ${COMPETITION_STYLE[competition] || COMPETITION_STYLE.unknown}`}
+            title={l.estimate?.competition?.source}
+          >
+            <ChartNoAxesColumn className="w-2.5 h-2.5" />
+            {competition === 'unknown' ? 'Comp. n/a' : `${competition} comp.${competitionScore != null ? ` ${competitionScore}` : ''}`}
+          </span>
+        </div>
+
+        {/* ---------- complete metric block ---------- */}
+        <div className="mt-2.5 grid grid-cols-2 gap-1.5">
+          <Metric label="Price" value={money(l.price) ?? 'Open on Etsy'} hint={l.priceSource} tag={l.priceStatus === 'estimated' ? 'est.' : undefined} />
+          <Metric
+            label="Est. sales / mo"
+            value={units != null ? `${compact(units)} u` : 'Live'}
+            hint={l.estimate?.monthlyUnits?.source}
+            tag={modelled ? 'model' : undefined}
+            accent="emerald"
+          />
+          <Metric
+            label="Est. revenue / mo"
+            value={revenue != null ? money(revenue)! : 'Open on Etsy'}
+            hint={l.estimate?.monthlyRevenue?.source}
+            accent="white"
+          />
+          <Metric
+            label="Net profit / unit"
+            value={netUnit != null ? money(netUnit)! : 'Calc'}
+            hint={`Real Etsy fee stack (listing $0.20 + 6.5% + 3%+$0.25). Margin ${margin != null ? margin.toFixed(0) : '—'}%`}
+            accent="emerald"
+          />
+          <Metric
+            label={l.reviews != null ? 'Reviews' : 'Search rank'}
+            value={
+              l.reviews != null ? (
+                <span className="inline-flex items-center gap-1">
+                  {compact(l.reviews)}
+                  {l.rating != null && (
+                    <span className="text-slate-400 text-[10px] font-semibold">{Number(l.rating).toFixed(1)}★</span>
+                  )}
+                </span>
+              ) : l.searchRank != null ? (
+                <span>#{l.searchRank}</span>
+              ) : (
+                <span>Live</span>
+              )
+            }
+            hint={
+              l.reviews != null
+                ? 'Real review count from the listing'
+                : 'Public indexes do not publish Etsy review counts — the live search rank is shown instead'
+            }
+            accent="slate"
+          />
+          <Metric
+            label={l.favorites != null ? 'Favorites' : 'Listing age'}
+            value={
+              l.favorites != null
+                ? compact(l.favorites)!
+                : l.listingAgeDays != null
+                ? `${Math.max(1, Math.round(l.listingAgeDays / 30))} mo`
+                : l.starSeller
+                ? 'Star Seller'
+                : 'Active'
+            }
+            hint={l.favorites != null ? 'Real favourites on the listing' : 'Not published by public indexes — listing is live and indexable'}
+            accent="slate"
+          />
+        </div>
+
+        {modelled && (
+          <div
+            className="mt-1.5 inline-flex items-center gap-1 text-[9px] text-slate-500"
+            title={l.estimate?.monthlyUnits?.source}
+          >
+            <Sparkles className="w-2.5 h-2.5 text-emerald-400/80" />
+            rank-demand model · {l.estimate?.monthlyUnits?.source?.split('—')[0].trim()}
+          </div>
+        )}
+
+        {/* ---------- actions ---------- */}
+        <div className="mt-2.5 flex items-center gap-1.5">
+          <button
+            type="button"
+            onClick={() => onCalculateProfit(l)}
+            data-etsy-profit-button="true"
+            title="Calculate Profit — real Etsy fee stack"
+            aria-label="Calculate Profit"
+            className="flex-1 inline-flex items-center justify-center gap-1 rounded-lg border border-emerald-500/40 bg-emerald-500/10 px-2 py-1.5 text-[10.5px] font-bold text-emerald-300 hover:bg-emerald-500/20"
+          >
+            <Calculator className="w-3 h-3" /> Calculate Profit
+          </button>
+          <button
+            type="button"
+            onClick={() => onViewSuppliers(l)}
+            data-etsy-suppliers-button="true"
+            title="View Suppliers — Printify / Printful / Gelato / Alibaba / US wholesale"
+            aria-label="View Suppliers"
+            className="flex-1 inline-flex items-center justify-center gap-1 rounded-lg border border-[#1E2B27] bg-[#0F1614] px-2 py-1.5 text-[10.5px] font-bold text-slate-300 hover:text-white"
+          >
+            <Truck className="w-3 h-3" /> View Suppliers
+          </button>
+          <a
+            href={l.url || '#'}
+            target="_blank"
+            rel="noreferrer"
+            title="Open listing on Etsy"
+            aria-label="Open listing on Etsy"
+            className="shrink-0 inline-flex items-center justify-center rounded-lg border border-[#1E2B27] bg-[#0F1614] p-1.5 text-slate-400 hover:text-emerald-300"
+          >
+            <ExternalLink className="w-3 h-3" />
+          </a>
+        </div>
+
+        <div className="mt-1.5 flex items-center justify-between text-[9px] text-slate-500">
+          <span className="inline-flex items-center gap-1">
+            <TrendingUp className="w-2.5 h-2.5 text-emerald-400/70" />
+            {units != null
+              ? `${compact(units)} units/mo${money(l.profit?.monthlyNetProfit?.value) ? ` · ${money(l.profit?.monthlyNetProfit?.value)} net/mo` : ''}`
+              : 'demand from live rank'}
+          </span>
+          <span className="inline-flex items-center gap-0.5">
+            <Percent className="w-2.5 h-2.5" /> {margin != null ? `${margin.toFixed(0)}%` : 'calc'}
+          </span>
+        </div>
+      </div>
+    </div>
+  );
+};
+
+export default EtsyProductCard;

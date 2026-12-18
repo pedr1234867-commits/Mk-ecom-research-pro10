@@ -20,6 +20,7 @@ import {
   Boxes,
 } from 'lucide-react';
 import { ProvenanceBadge } from './ProvenanceBadge';
+import { EtsyProductCard } from './EtsyProductCard';
 import { formatMoney } from '../utils/format';
 import { calculateEtsyProfit, ETSY_FEES } from '../utils/etsyFees';
 
@@ -54,6 +55,11 @@ export interface EtsyListing {
   starSeller?: boolean;
   listingAgeDays: number | null;
   productType: string;
+  subcategory?: { key: string; label: string };
+  priceStatus?: 'verified' | 'estimated' | 'missing';
+  priceSource?: string;
+  searchRank?: number | null;
+  rating?: number | null;
   isDigital: boolean;
   tags?: string[];
   estimate: {
@@ -63,6 +69,7 @@ export interface EtsyListing {
     momentum7d: number;
     momentum30d: number;
     formula: string;
+    model?: string | null;
   };
   profit?: any;
   confidence: Confidence;
@@ -453,6 +460,17 @@ const SuppliersDrawer: React.FC<{ listing: EtsyListing; onClose: () => void }> =
   );
 };
 
+/** Category pills → real Etsy search feeds (mirrors the server's ETSY_CATEGORY_FEEDS). */
+const ETSY_CATEGORIES: { key: string; label: string; hint: string }[] = [
+  { key: 'all', label: 'All Products', hint: 'Best of T-shirts, bags, jewelry, POD, home & digital' },
+  { key: 'apparel', label: 'Apparel & T-Shirts', hint: 'Graphic tees, embroidered sweatshirts, hoodies' },
+  { key: 'bags', label: 'Bags & Accessories', hint: 'Canvas totes, leather crossbody bags, pouches' },
+  { key: 'pod', label: 'Print-on-Demand', hint: 'Custom mugs, phone cases, tumblers, posters' },
+  { key: 'jewelry', label: 'Jewelry & Personalized', hint: 'Name necklaces, minimalist rings, engraved gifts' },
+  { key: 'home', label: 'Home & Living', hint: 'Soy candles, throw pillow covers, wall decor' },
+  { key: 'digital', label: 'Digital Downloads', hint: 'Planners, printable wall art, SVG bundles' },
+];
+
 /* ------------------------------------- MAIN VIEW ------------------------------------- */
 export const EtsyResearchView: React.FC<{
   currency?: string;
@@ -460,7 +478,7 @@ export const EtsyResearchView: React.FC<{
   meta?: any;
 }> = ({ currency = 'USD', rates = { USD: 1 }, meta }) => {
   const [query, setQuery] = useState('');
-  const [productType, setProductType] = useState('all');
+  const [category, setCategory] = useState('all');
   const [minPrice, setMinPrice] = useState('');
   const [maxPrice, setMaxPrice] = useState('');
   const [minSales, setMinSales] = useState('');
@@ -500,8 +518,9 @@ export const EtsyResearchView: React.FC<{
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
             query: q,
+            category,
             filters: {
-              productType,
+              productType: 'all',
               minPrice: NUM(minPrice),
               maxPrice: NUM(maxPrice),
               minMonthlySales: NUM(minSales),
@@ -532,13 +551,12 @@ export const EtsyResearchView: React.FC<{
         setState((s) => ({ ...s, loading: false, items: [], error: err?.message || 'Network error while researching Etsy' }));
       }
     },
-    [query, productType, minPrice, maxPrice, minSales, maxSales, minRevenue, maxRevenue, minReviews, starOnly, competition]
+    [query, category, minPrice, maxPrice, minSales, maxSales, minRevenue, maxRevenue, minReviews, starOnly, competition]
   );
 
-  // First paint: load a real research set for the default niche (nothing hardcoded).
+  // First paint: load the real multi-niche feed (T-shirts, bags, jewelry, POD, home, digital).
   useEffect(() => {
-    setQuery((q) => (q ? q : 'printable wall art'));
-    run('printable wall art');
+    run('');
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
@@ -559,7 +577,7 @@ export const EtsyResearchView: React.FC<{
   }, [state.items, sort]);
 
   const resetFilters = () => {
-    setProductType('all');
+    setCategory('all');
     setMinPrice('');
     setMaxPrice('');
     setMinSales('');
@@ -633,16 +651,22 @@ export const EtsyResearchView: React.FC<{
           </button>
         </div>
 
-        {/* product type chips */}
-        <div className="mt-3 flex gap-1.5 overflow-x-auto pb-1">
-          {PRODUCT_TYPES.map((t) => (
+        {/* category pills — each one loads a real product feed for that niche */}
+        <div className="mt-3 flex gap-1.5 overflow-x-auto pb-1" data-etsy-categories="true">
+          {ETSY_CATEGORIES.map((t) => (
             <button
               key={t.key}
               type="button"
-              onClick={() => setProductType(t.key)}
+              title={t.hint}
+              onClick={() => {
+                setCategory(t.key);
+                setQuery('');
+                void run('');
+              }}
               data-etsy-type={t.key}
+              data-etsy-category={t.key}
               className={`shrink-0 rounded-full border px-2.5 py-1 text-[10.5px] font-bold transition-colors ${
-                productType === t.key
+                category === t.key
                   ? 'border-emerald-500/60 bg-emerald-500/15 text-emerald-300'
                   : 'border-[#1E2B27] bg-[#0F1614] text-slate-400 hover:text-slate-200'
               }`}
@@ -826,172 +850,19 @@ export const EtsyResearchView: React.FC<{
           </div>
         )}
 
-        {/* desktop table */}
+        {/* visual product card grid — identical design language to Amazon / Shopify / TikTok */}
         {sorted.length > 0 && (
-          <div className="hidden lg:block overflow-x-auto">
-            <table className="w-full text-[11.5px]" data-etsy-table="true">
-              <thead className="text-[10px] uppercase tracking-wider text-slate-500 border-b border-[#1E2B27]">
-                <tr>
-                  {['Listing', 'Type', 'Price', 'Reviews', 'Favs', 'Age', 'Sales/mo', 'Rev/mo', 'Comp.', 'Actions'].map((h) => (
-                    <th key={h} className="text-left font-bold px-2 py-2 whitespace-nowrap">
-                      {h}
-                    </th>
-                  ))}
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-[#131C19]">
-                {sorted.map((l) => (
-                  <tr key={l.id} className="hover:bg-[#0F1614]/70" data-etsy-row={l.id}>
-                    <td className="px-2 py-2 max-w-[236px]">
-                      <div className="flex items-center gap-2">
-                        {l.imageUrl ? (
-                          <img src={l.imageUrl} alt="" className="w-8 h-8 rounded object-cover bg-[#0F1614]" loading="lazy" />
-                        ) : (
-                          <div className="w-8 h-8 rounded bg-[#0F1614] border border-[#1E2B27] flex items-center justify-center">
-                            <Package className="w-3.5 h-3.5 text-slate-600" />
-                          </div>
-                        )}
-                        <div className="min-w-0">
-                          <a
-                            href={l.url || '#'}
-                            target="_blank"
-                            rel="noreferrer"
-                            className="block truncate font-semibold text-white hover:text-emerald-300"
-                            title={l.title}
-                          >
-                            {l.title}
-                          </a>
-                          <div className="flex items-center gap-1.5 text-[10px] text-slate-500 whitespace-nowrap">
-                            <span className="truncate max-w-[90px]">{l.shopName || 'Etsy shop'}</span>
-                            {l.starSeller && (
-                              <span className="inline-flex items-center gap-0.5 text-amber-300 font-bold shrink-0" title="Etsy Star Seller">
-                                <Star className="w-2.5 h-2.5" />
-                              </span>
-                            )}
-                            <ConfidenceBadge kind={l.confidence} compact />
-                          </div>
-                        </div>
-                      </div>
-                    </td>
-                    <td className="px-2 py-2 whitespace-nowrap">
-                      <span className="rounded-md border border-[#1E2B27] bg-[#0F1614] px-1.5 py-0.5 text-[10px] font-semibold capitalize text-slate-300">
-                        {l.productType.replace(/_/g, ' ')}
-                      </span>
-                    </td>
-                    <td className="px-2 py-2 whitespace-nowrap font-mono text-white">{money(l.price)}</td>
-                    <td className="px-2 py-2 whitespace-nowrap text-slate-300">{l.reviews != null ? l.reviews.toLocaleString() : '—'}</td>
-                    <td className="px-2 py-2 whitespace-nowrap text-slate-300">{compact(l.favorites)}</td>
-                    <td className="px-2 py-2 whitespace-nowrap text-slate-400">
-                      {l.listingAgeDays != null ? `${Math.round(l.listingAgeDays / 30)} mo` : '—'}
-                    </td>
-                    <td className="px-2 py-2 whitespace-nowrap">
-                      <span className="font-bold text-emerald-300" title={l.estimate?.monthlyUnits?.source}>
-                        {compact(l.estimate?.monthlyUnits?.value)}
-                      </span>
-                    </td>
-                    <td className="px-2 py-2 whitespace-nowrap">
-                      <span className="font-semibold text-white" title={l.estimate?.monthlyRevenue?.source}>
-                        {money(l.estimate?.monthlyRevenue?.value)}
-                      </span>
-                    </td>
-                    <td className="px-2 py-2 whitespace-nowrap">
-                      <CompetitionChip level={l.estimate?.competition?.level || 'unknown'} score={l.estimate?.competition?.score} source={l.estimate?.competition?.source} />
-                    </td>
-                    <td className="px-2 py-2 whitespace-nowrap">
-                      <div className="flex items-center gap-1.5">
-                        <button
-                          type="button"
-                          onClick={() => setProfitListing(l)}
-                          data-etsy-profit-button="true"
-                          title="Calculate Profit — real Etsy fee stack"
-                          aria-label="Calculate Profit"
-                          className="inline-flex items-center gap-1 rounded-lg border border-emerald-500/40 bg-emerald-500/10 px-2 py-1 text-[10px] font-bold text-emerald-300 hover:bg-emerald-500/20"
-                        >
-                          <Calculator className="w-3 h-3" />
-                          <span className="hidden 2xl:inline">Calculate Profit</span>
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => setSupplierListing(l)}
-                          data-etsy-suppliers-button="true"
-                          title="View Suppliers — POD fulfilment & wholesale sourcing"
-                          aria-label="View Suppliers"
-                          className="inline-flex items-center gap-1 rounded-lg border border-[#1E2B27] bg-[#0F1614] px-2 py-1 text-[10px] font-bold text-slate-300 hover:text-white"
-                        >
-                          <Truck className="w-3 h-3" />
-                          <span className="hidden 2xl:inline">View Suppliers</span>
-                        </button>
-                      </div>
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        )}
-
-        {/* mobile cards */}
-        {sorted.length > 0 && (
-          <div className="lg:hidden divide-y divide-[#131C19]">
+          <div
+            data-etsy-grid="true"
+            className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-4 gap-3 p-3"
+          >
             {sorted.map((l) => (
-              <div key={l.id} className="p-3 space-y-2" data-etsy-card={l.id}>
-                <div className="flex gap-2">
-                  {l.imageUrl ? (
-                    <img src={l.imageUrl} alt="" className="w-12 h-12 rounded-lg object-cover bg-[#0F1614]" loading="lazy" />
-                  ) : (
-                    <div className="w-12 h-12 rounded-lg bg-[#0F1614] border border-[#1E2B27] flex items-center justify-center">
-                      <Package className="w-4 h-4 text-slate-600" />
-                    </div>
-                  )}
-                  <div className="min-w-0 flex-1">
-                    <a href={l.url || '#'} target="_blank" rel="noreferrer" className="block text-xs font-bold text-white leading-snug line-clamp-2">
-                      {l.title}
-                    </a>
-                    <div className="flex flex-wrap items-center gap-1.5 mt-1 text-[10px] text-slate-500">
-                      <span>{l.shopName || 'Etsy shop'}</span>
-                      {l.starSeller && <Star className="w-2.5 h-2.5 text-amber-300" />}
-                      <ConfidenceBadge kind={l.confidence} />
-                      <CompetitionChip level={l.estimate?.competition?.level || 'unknown'} score={l.estimate?.competition?.score} />
-                    </div>
-                  </div>
-                  <div className="text-right shrink-0">
-                    <div className="text-xs font-bold text-white">{money(l.price)}</div>
-                    <div className="text-[10px] text-slate-500 capitalize">{l.productType.replace(/_/g, ' ')}</div>
-                  </div>
-                </div>
-                <div className="grid grid-cols-3 gap-2 text-center">
-                  <div className="rounded-lg bg-[#0F1614] border border-[#1E2B27] py-1">
-                    <div className="text-[9px] text-slate-500 uppercase">Sales/mo</div>
-                    <div className="text-[11px] font-bold text-emerald-300">{compact(l.estimate?.monthlyUnits?.value)}</div>
-                  </div>
-                  <div className="rounded-lg bg-[#0F1614] border border-[#1E2B27] py-1">
-                    <div className="text-[9px] text-slate-500 uppercase">Revenue/mo</div>
-                    <div className="text-[11px] font-bold text-white">{money(l.estimate?.monthlyRevenue?.value)}</div>
-                  </div>
-                  <div className="rounded-lg bg-[#0F1614] border border-[#1E2B27] py-1">
-                    <div className="text-[9px] text-slate-500 uppercase">Reviews</div>
-                    <div className="text-[11px] font-bold text-slate-300">{l.reviews != null ? l.reviews.toLocaleString() : '—'}</div>
-                  </div>
-                </div>
-                <div className="flex gap-1.5">
-                  <button
-                    type="button"
-                    onClick={() => setProfitListing(l)}
-                    data-etsy-profit-button="true"
-                    className="flex-1 inline-flex items-center justify-center gap-1 rounded-lg border border-emerald-500/40 bg-emerald-500/10 px-2 py-1.5 text-[10.5px] font-bold text-emerald-300"
-                  >
-                    <Calculator className="w-3 h-3" /> Calculate Profit
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setSupplierListing(l)}
-                    data-etsy-suppliers-button="true"
-                    className="flex-1 inline-flex items-center justify-center gap-1 rounded-lg border border-[#1E2B27] bg-[#0F1614] px-2 py-1.5 text-[10.5px] font-bold text-slate-300"
-                  >
-                    <Truck className="w-3 h-3" /> View Suppliers
-                  </button>
-                </div>
-              </div>
+              <EtsyProductCard
+                key={l.id}
+                listing={l}
+                onCalculateProfit={setProfitListing}
+                onViewSuppliers={setSupplierListing}
+              />
             ))}
           </div>
         )}

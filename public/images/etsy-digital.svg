@@ -1,0 +1,21 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 640 400" role="img" aria-label="Digital download">
+  <defs>
+    <linearGradient id="g" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#0B0F0E"/><stop offset="0.55" stop-color="#10201B"/><stop offset="1" stop-color="#06231A"/>
+    </linearGradient>
+    <linearGradient id="e" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0" stop-color="#10B981"/><stop offset="1" stop-color="#34D399"/>
+    </linearGradient>
+  </defs>
+  <rect width="640" height="400" fill="url(#g)"/>
+  <g stroke="#10B981" stroke-opacity="0.16" stroke-width="1">
+    <path d="M0 100h640M0 200h640M0 300h640M160 0v400M320 0v400M480 0v400"/>
+  </g>
+  <g transform="translate(320 176)" fill="none" stroke="url(#e)" stroke-width="9" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M-46 -54h58l34 34v74a10 10 0 0 1-10 10h-82a10 10 0 0 1-10-10v-98a10 10 0 0 1 10-10z"/>
+    <path d="M12 -54v34h34"/>
+    <path d="M-26 8v34M0 8v34M26 8v34"/>
+  </g>
+  <text x="320" y="298" text-anchor="middle" font-family="Inter,Segoe UI,Arial,sans-serif" font-size="26" font-weight="700" fill="#E6F7F1">DIGITAL DOWNLOAD</text>
+  <text x="320" y="330" text-anchor="middle" font-family="Inter,Segoe UI,Arial,sans-serif" font-size="16" fill="#5EEAD4" opacity="0.75">Etsy · instant file delivery</text>
+</svg>

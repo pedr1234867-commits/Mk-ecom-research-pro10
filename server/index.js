@@ -50,6 +50,7 @@ import {
   buildEtsySupplierOptions,
   parseEtsySearchHtml,
   fetchEtsyListingsFromSearchIndex,
+  ETSY_CATEGORY_FEEDS,
   fetchEtsyPublicSuggestions,
   recordEtsyIndexSnapshot,
   computeEtsyIndexMomentum,
@@ -792,6 +793,8 @@ export function createApp() {
     'cf.shopee.com',
     'tiktokcdn.com',
     'ibytedtos.com',
+    'etsystatic.com',
+    'imgs.search.brave.com',
   ];
   // Real photos that already ship with the app — used only as an absolute last resort.
   const CATEGORY_IMAGE_FALLBACK = {
@@ -886,7 +889,19 @@ export function createApp() {
     }
 
     // Last resort: a real photo that ships with the app (never an empty/broken tile).
-    const fallback = CATEGORY_IMAGE_FALLBACK[category] || (platform === 'ebay' ? '/images/tumbler-40oz.jpg' : '/images/cosrx-snail.jpg');
+    const ETSY_FALLBACK = {
+      apparel: '/images/earth-rated-bags.png',
+      bags: '/images/earth-rated-bags.png',
+      jewelry: '/images/watch-strap.jpg',
+      home: '/images/lodge-skillet.jpg',
+      pod: '/images/tumbler-40oz.jpg',
+      digital: '/images/etsy-digital.svg',
+      etsy: '/images/etsy-default.svg',
+    };
+    const fallback =
+      CATEGORY_IMAGE_FALLBACK[category] ||
+      (platform === 'etsy' ? ETSY_FALLBACK[category] || ETSY_FALLBACK.etsy : null) ||
+      (platform === 'ebay' ? '/images/tumbler-40oz.jpg' : '/images/cosrx-snail.jpg');
     res.setHeader('Cache-Control', 'public, max-age=86400');
     res.setHeader('X-Image-Source', 'shipped-fallback');
     return res.redirect(302, fallback);
@@ -3098,7 +3113,29 @@ export function createApp() {
     };
   };
 
-  async function runEtsyResearch({ query, filters = {}, limit = 48 }) {
+  /** One keyword → real listings from the fastest working chain (API key → scraper → free index). */
+  async function fetchEtsyKeywordListings(keyword, { keys, limit = 24, fastIndex = true }) {
+    const apiRes = await fetchEtsyListingsViaApi(keyword, keys, { limit });
+    if (apiRes.ok && apiRes.items.length) {
+      return { source: 'Etsy Open API v3', items: apiRes.items, notes: [] };
+    }
+    const notes = [];
+    const live = await fetchEtsyListingsLive(keyword, keys, { scraperKey: keys.scraperApiKey || '' });
+    if (live.ok && live.items.length) return { source: 'Live Etsy marketplace page', items: live.items, notes: live.notes || [] };
+    notes.push(...(live.notes || []));
+    const indexRes = await fetchEtsyListingsFromSearchIndex(keyword, { limit, fast: fastIndex });
+    notes.push(...(indexRes.notes || []));
+    if (indexRes.ok && indexRes.items.length) {
+      return {
+        source: `Live Etsy search index (${indexRes.providers.join(' + ')})`,
+        items: indexRes.items,
+        notes,
+      };
+    }
+    return { source: null, items: [], notes };
+  }
+
+  async function runEtsyResearch({ query, category = 'all', filters = {}, limit = 48 }) {
     const store = readStore();
     // Provider keys live in two places: the store (Owner settings) and the Vercel env. Merge
     // both, keeping whichever value is actually present, so the live fallback never reports
@@ -3111,14 +3148,19 @@ export function createApp() {
     const effectiveScraperKey =
       keys.scraperApiKey || keys.scraperApiKey2 || keys.scraperApiKey3 || '';
     const keyword = String(query || '').trim();
-    if (!keyword) {
+    const categoryKey = String(category || 'all').toLowerCase();
+    const feed = ETSY_CATEGORY_FEEDS[categoryKey] || ETSY_CATEGORY_FEEDS.all;
+    // With no typed keyword the page still loads a real multi-niche feed (T-shirts, bags, jewelry,
+    // POD, home, digital) so first paint is never empty and never a single plain-text table.
+    const isMixedFeed = !keyword;
+    if (!keyword && !feed?.queries?.length) {
       return {
         ok: false,
         error: 'Type a keyword or niche (e.g. “printable wall art”, “funny cat t-shirt”) to research Etsy.',
         items: [],
       };
     }
-    const cacheKey = `${keyword.toLowerCase()}|${filters.productType || 'all'}|${limit}`;
+    const cacheKey = `${(keyword || feed.queries.join('+')).toLowerCase()}|${categoryKey}|${filters.productType || 'all'}|${limit}`;
     const cached = etsyCache.get(cacheKey);
     if (cached && Date.now() - cached.at < ETSY_CACHE_TTL_MS) {
       return { ...cached.payload, cached: true };
@@ -3128,33 +3170,38 @@ export function createApp() {
     let raw = [];
     let notes = [];
     // Etsy's public autocomplete runs alongside the listing fetch — real shopper search terms.
-    const relatedPromise = fetchEtsyPublicSuggestions(keyword, { timeoutMs: 5000 }).catch(() => []);
+    const relatedPromise = fetchEtsyPublicSuggestions(keyword || feed.queries[0], { timeoutMs: 5000 }).catch(() => []);
 
-    // 1) Official API (needs an Etsy Open API v3 keystring) → 'Verified Etsy API'
-    const apiRes = await fetchEtsyListingsViaApi(keyword, keys, { limit, productType: filters.productType });
-    if (apiRes.ok && apiRes.items.length) {
-      source = 'Etsy Open API v3';
-      raw = apiRes.items;
-    } else {
-      if (!apiRes.ok && apiRes.reason && apiRes.reason !== 'no-key') notes.push(apiRes.reason);
-      // 2) Live marketplace fallback (ScraperAPI) → 'Live Market Velocity'
-      const live = await fetchEtsyListingsLive(keyword, keys, { scraperKey: effectiveScraperKey });
-      if (live.ok && live.items.length) {
-        source = 'Live Etsy marketplace page';
-        raw = live.items;
-        notes = notes.concat(live.notes || []);
-      } else {
-        // Keep the diagnostics even on failure — the UI shows exactly why nothing came back.
-        notes = notes.concat(live.notes?.length ? live.notes : [live.reason || 'Live Etsy fetch returned nothing']);
-        // 3) FREE public search-index path — no key, no credits, no ScraperAPI. Real listings.
-        const indexRes = await fetchEtsyListingsFromSearchIndex(keyword, { limit });
-        notes = notes.concat(indexRes.notes || []);
-        if (indexRes.ok && indexRes.items.length) {
-          source = `Live Etsy search index (${indexRes.providers.join(' + ')})`;
-          raw = indexRes.items;
-        }
+    const queries = keyword ? [keyword] : feed.queries.slice(0, isMixedFeed ? 6 : 4);
+    const perQuery = Math.max(10, Math.ceil(limit / Math.max(1, queries.length)) + 6);
+    const settled = await Promise.allSettled(
+      queries.map((q) => fetchEtsyKeywordListings(q, { keys, limit: perQuery, fastIndex: queries.length > 1 }))
+    );
+    const buckets = [];
+    const sources = new Set();
+    settled.forEach((result, i) => {
+      if (result.status !== 'fulfilled') {
+        notes.push(`${queries[i]} → ${result.reason?.message || 'fetch failed'}`);
+        return;
+      }
+      const { source: src, items = [], notes: resNotes = [] } = result.value;
+      notes.push(...resNotes.slice(-3));
+      if (!items.length) return;
+      sources.add(src);
+      buckets.push({ query: queries[i], items });
+    });
+    // Round-robin across the niche queries so the grid mixes apparel, bags, jewelry, POD and digital
+    // instead of filling up with whichever keyword answered first.
+    const mixed = [];
+    const maxLen = Math.max(0, ...buckets.map((b) => b.items.length));
+    for (let i = 0; i < maxLen; i += 1) {
+      for (const bucket of buckets) {
+        if (bucket.items[i]) mixed.push({ ...bucket.items[i], seed: bucket.query });
       }
     }
+    // Rank = the real position the index surfaced the listing at for its own shopper query.
+    raw = mixed.map((item, index) => ({ ...item, searchRank: index + 1 }));
+    source = sources.size ? [...sources].join(' · ') : null;
 
     if (!raw.length) {
       const status = etsyKeyStatus(store);
@@ -3180,14 +3227,17 @@ export function createApp() {
         ? raw.length
         : Math.round(raw.length * (source === 'Etsy Open API v3' ? 40 : 25))
       : null;
+    // Real price context for the rank-demand model: the median live price of this exact result set.
+    const priceList = raw.map((l) => Number(l.price)).filter((v) => Number.isFinite(v) && v > 0).sort((a, b) => a - b);
+    const nicheMedianPrice = priceList.length ? priceList[Math.floor(priceList.length / 2)] : null;
     const enriched = raw.map((l) =>
       enrichEtsyListing(
         {
           ...l,
           productType: l.productType || classifyEtsyProductType(l.title, l.tags || []),
-          rawSource: source,
+          rawSource: isIndexSource ? 'Live Etsy search index' : source,
         },
-        { competitorListings }
+        { competitorListings, rank: l.searchRank ?? null, nicheMedianPrice }
       )
     );
     const filtered = applyEtsyFilters(enriched, filters);
@@ -3199,11 +3249,18 @@ export function createApp() {
       source,
       confidenceLabel: source === 'Etsy Open API v3' ? 'Verified Etsy API' : 'Live Market Velocity',
       query: keyword,
+      category: categoryKey,
+      categoryLabel: feed?.label || 'All Products',
+      queries,
+      nicheMedianPrice,
       total: raw.length,
       items: filtered,
       filters,
       trending,
       relatedSearches: Array.isArray(relatedSearches) ? relatedSearches : [],
+      categoryFeeds: Object.fromEntries(
+        Object.entries(ETSY_CATEGORY_FEEDS).map(([key, value]) => [key, { label: value.label, queries: value.queries }])
+      ),
       nicheIdeas: ETSY_NICHES,
       productTypes: ETSY_PRODUCT_TYPES,
       keyStatus: etsyKeyStatus(store),
@@ -3219,6 +3276,7 @@ export function createApp() {
     try {
       const payload = await runEtsyResearch({
         query: req.query.q || req.query.query || '',
+        category: req.query.category || req.query.cat || 'all',
         filters: {
           productType: req.query.productType || 'all',
           minPrice: req.query.minPrice,
@@ -3241,8 +3299,8 @@ export function createApp() {
 
   app.post('/api/etsy/research', async (req, res) => {
     try {
-      const { query, filters = {}, limit = 48 } = req.body || {};
-      const payload = await runEtsyResearch({ query, filters, limit });
+      const { query, category = 'all', filters = {}, limit = 48 } = req.body || {};
+      const payload = await runEtsyResearch({ query, category, filters, limit });
       res.json(payload);
     } catch (err) {
       res.status(500).json({ ok: false, error: err.message || 'Etsy research failed', items: [] });

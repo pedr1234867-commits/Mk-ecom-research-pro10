@@ -1,0 +1,20 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 640 400" role="img" aria-label="Etsy listing">
+  <defs>
+    <linearGradient id="g" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#0B0F0E"/><stop offset="0.6" stop-color="#101A18"/><stop offset="1" stop-color="#06231A"/>
+    </linearGradient>
+    <linearGradient id="e" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#10B981"/><stop offset="1" stop-color="#6EE7B7"/>
+    </linearGradient>
+  </defs>
+  <rect width="640" height="400" fill="url(#g)"/>
+  <g stroke="#10B981" stroke-opacity="0.14" stroke-width="1">
+    <path d="M0 80h640M0 160h640M0 240h640M0 320h640"/>
+  </g>
+  <g transform="translate(320 168)">
+    <circle r="62" fill="none" stroke="url(#e)" stroke-width="8" opacity="0.9"/>
+    <text y="18" text-anchor="middle" font-family="Inter,Segoe UI,Arial,sans-serif" font-size="52" font-weight="800" fill="#34D399">E</text>
+  </g>
+  <text x="320" y="292" text-anchor="middle" font-family="Inter,Segoe UI,Arial,sans-serif" font-size="26" font-weight="700" fill="#E6F7F1">ETSY LISTING</text>
+  <text x="320" y="324" text-anchor="middle" font-family="Inter,Segoe UI,Arial,sans-serif" font-size="16" fill="#5EEAD4" opacity="0.75">live product · open on Etsy for the full photo</text>
+</svg>

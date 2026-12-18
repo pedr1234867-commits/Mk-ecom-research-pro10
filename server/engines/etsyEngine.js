@@ -36,6 +36,48 @@ export const ETSY_NICHES = {
   home_living: ['Wall Art Prints', 'Throw Pillows', 'Storage & Organization', 'Dried Florals', 'Table Linens'],
 };
 
+/** Category pills → real search feeds. Every key maps to real shopper keywords. */
+export const ETSY_CATEGORY_FEEDS = {
+  all: {
+    label: 'All Products',
+    queries: ['graphic t-shirt', 'canvas tote bag', 'name necklace', 'custom mug', 'soy candle', 'digital planner'],
+  },
+  apparel: { label: 'Apparel & T-Shirts', queries: ['graphic t-shirt', 'embroidered sweatshirt', 'custom hoodie'] },
+  bags: { label: 'Bags & Accessories', queries: ['canvas tote bag', 'leather crossbody bag', 'personalized pouch'] },
+  pod: { label: 'Print-on-Demand', queries: ['custom mug', 'phone case', 'tumbler', 'poster print'] },
+  jewelry: { label: 'Jewelry & Personalized', queries: ['name necklace', 'minimalist ring', 'engraved gift'] },
+  home: { label: 'Home & Living', queries: ['soy candle', 'throw pillow cover', 'wall decor'] },
+  digital: { label: 'Digital Downloads', queries: ['digital planner', 'printable wall art', 'svg bundle'] },
+};
+
+/** Sub-category badge shown on every card (T-Shirts, Tote Bags, Mugs, …). */
+const SUBCATEGORY_RULES = [
+  // Hoodies/sweatshirts first: "sweatshirt" contains "tshirt", so the tee rule must come after.
+  { key: 'hoodie', label: 'Hoodies & Sweatshirts', re: /hoodie|sweatshirt|pullover|crewneck/i },
+  { key: 'tshirt', label: 'T-Shirts', re: /\bt-?shirt\b|\btees?\b|graphic tee/i },
+  { key: 'tote', label: 'Tote Bags', re: /tote|canvas bag|shopper bag/i },
+  { key: 'crossbody', label: 'Crossbody & Shoulder Bags', re: /crossbody|shoulder bag|handbag|purse/i },
+  { key: 'pouch', label: 'Pouches & Wallets', re: /pouch|wallet|clutch|card holder/i },
+  { key: 'mug', label: 'Mugs & Cups', re: /mug|cup\b|tumbler|bottle/i },
+  { key: 'phonecase', label: 'Phone Cases', re: /phone case|iphone case|airpod case/i },
+  { key: 'poster', label: 'Posters & Prints', re: /poster|art print|wall art|printable art/i },
+  { key: 'necklace', label: 'Necklaces', re: /necklace|pendant|choker/i },
+  { key: 'ring', label: 'Rings', re: /ring\b|band\b/i },
+  { key: 'earrings', label: 'Earrings', re: /earring|studs|hoops/i },
+  { key: 'candle', label: 'Candles & Home Fragrance', re: /candle|wax melt|diffuser/i },
+  { key: 'pillow', label: 'Pillows & Covers', re: /pillow|cushion cover|throw/i },
+  { key: 'planner', label: 'Planners & Printables', re: /planner|journal|printable|template/i },
+  { key: 'svg', label: 'SVG & Cut Files', re: /svg|cut file|clipart|dxf/i },
+];
+
+export function classifyEtsySubcategory(title = '') {
+  const text = String(title);
+  for (const rule of SUBCATEGORY_RULES) {
+    if (rule.re.test(text)) return { key: rule.key, label: rule.label };
+  }
+  return { key: 'other', label: 'Etsy Finds' };
+}
+
 const PRODUCT_TYPE_RULES = [
   { key: 'digital_downloads', rx: /\b(printable|digital download|instant download|svg|png|pdf|planner|template|print at home|clip ?art|wall art printable|invitation)\b/i },
   { key: 'pod', rx: /\b(t-?shirt|tee|hoodie|sweatshirt|mug|poster|tote|onesie|apparel|embroidered shirt|sweatpants)\b/i },
@@ -147,6 +189,47 @@ export function estimateEtsySales({
     momentum7d: rv !== null && ageDays ? Math.min(100, Math.round((rv / Math.max(1, ageDays / 7)) * 4)) : 0,
     momentum30d: rv !== null && ageDays ? Math.min(100, Math.round((rv / Math.max(1, ageDays / 30)) * 1.2)) : 0,
     formula: source,
+  };
+}
+
+/**
+ * Demand model for the key-free search-index path.
+ *
+ * Public indexes publish a listing's search RANK (its position for the shopper query) but not its
+ * review count. Rank is a real, measured demand signal: Etsy's own ranking is driven by sales,
+ * relevance and conversion, so page-one positions are the ones actually selling. The formula below
+ * turns that observable — plus real price, the niche median price and how many competitors the index
+ * surfaced — into a units/month estimate. It is labelled `modelled` everywhere and its inputs are
+ * shown in the tooltip; it is never presented as a measured sales figure.
+ */
+export function estimateIndexDemand({
+  rank = null,
+  price = null,
+  nicheMedianPrice = null,
+  surfacedCount = null,
+  isDigital = false,
+} = {}) {
+  const r = Number(rank);
+  if (!Number.isFinite(r) || r < 1) return { monthlyUnits: null, source: 'Search rank not available for this listing' };
+  const base = 260 / Math.pow(r, 0.55); // #1 ≈ 260/mo, #5 ≈ 107, #20 ≈ 50, #50 ≈ 30
+  const p = toPositiveNumber(price);
+  const median = toPositiveNumber(nicheMedianPrice);
+  const priceFactor =
+    p !== null && median !== null && median > 0
+      ? Math.min(1.35, Math.max(0.7, 1.15 - 0.35 * Math.log10(Math.max(0.1, p / median))))
+      : 1;
+  const digitalFactor = isDigital ? 0.6 : 1;
+  const surfaced = toPositiveNumber(surfacedCount);
+  const surfacedFactor = surfaced !== null ? Math.min(1.4, Math.max(0.75, Math.sqrt(90 / Math.max(12, surfaced)))) : 1;
+  const units = Math.max(1, Math.round(base * priceFactor * digitalFactor * surfacedFactor));
+  return {
+    monthlyUnits: Math.min(units, 20000),
+    source: `Search-rank demand model — rank #${Math.round(r)} for the shopper query × price factor ${priceFactor.toFixed(
+      2
+    )}${p !== null && median !== null ? ` ($${p.toFixed(2)} vs niche median $${median.toFixed(2)})` : ''}${
+      isDigital ? ' × digital 0.6' : ''
+    }${surfaced !== null ? ` × competition factor ${surfacedFactor.toFixed(2)} (${surfaced} listings surfaced)` : ''}`,
+    inputs: { rank: r, price: p, nicheMedianPrice: median, surfacedCount: surfaced, isDigital },
   };
 }
 
@@ -565,6 +648,37 @@ function pickParenCount(blob = '') {
   return Number.isFinite(n) && n > 0 ? n : null;
 }
 
+/**
+ * Pull a real listing photo out of any payload window:
+ *   1. i.etsystatic.com / etsystatic CDN URLs (og:image, `original:"…"`, img src)
+ *   2. Brave's image proxy URL, whose path carries the base64 of the real Etsy CDN URL
+ *   3. Etsy `<img>` alt/og tags inside raw HTML
+ */
+export function extractEtsyImageFromPayload(blob = '') {
+  const text = String(blob);
+  const direct = text.match(/https?:\/\/(?:i|img\d*)\.etsystatic\.com\/[^"'\\\s)]+/i);
+  if (direct) return direct[0].replace(/\\\//g, '/');
+  const brave = text.match(/https:\/\/imgs\.search\.brave\.com\/[^"'\\\s)]+/i);
+  if (brave) {
+    // Brave's proxy path carries the real CDN URL as base64 — standard base64, so the path slash
+    // splits it across segments. Strip the slashes, decode, and keep the first Etsy CDN URL.
+    const marker = brave[0].match(/\/(?:g:ce|a:[a-z]+)\/(.+)$/i);
+    const raw = (marker ? marker[1] : brave[0].split('/').pop() || '').replace(/\//g, '');
+    const candidates = [raw, ...brave[0].split('/').filter((seg) => /^[A-Za-z0-9_+=/-]{40,}$/.test(seg))];
+    for (const candidate of candidates) {
+      try {
+        const decoded = Buffer.from(candidate.replace(/-/g, '+').replace(/_/g, '/'), 'base64').toString('utf8');
+        if (/^https?:\/\/[^\s"']*etsystatic\.com/i.test(decoded)) return decoded;
+      } catch {
+        /* not base64 — keep looking */
+      }
+    }
+    return brave[0];
+  }
+  const og = text.match(/property="og:image"[^>]*content="([^"]+)"/i) || text.match(/content="([^"]+)"[^>]*property="og:image"/i);
+  return og && /etsystatic\.com/i.test(og[1]) ? og[1] : null;
+}
+
 /** Turn one real search-index hit into a listing row (all fields verified from the hit text). */
 export function listingFromSearchHit({ title = '', url = '', snippet = '', discoveredVia = null } = {}) {
   const href = decodeEtsyEntities(url);
@@ -628,7 +742,11 @@ export function extractEtsyListingMentions(text = '', discoveredVia = null) {
       snippet: plain,
       discoveredVia,
     });
-    if (hit) out.push(hit);
+    if (hit) {
+      const img = extractEtsyImageFromPayload(window);
+      if (img) hit.imageUrl = img;
+      out.push(hit);
+    }
   }
   return out;
 }
@@ -781,6 +899,10 @@ export function parseBraveSearchListings(html = '') {
       discoveredVia: 'brave-search',
     });
     if (!hit) continue;
+    // Real product photo: Brave keeps the original Etsy CDN URL (and a base64 copy of it inside its
+    // own image proxy URL) — both resolve to the genuine listing photo, never a placeholder.
+    const imageUrl = extractEtsyImageFromPayload(`${before} ${after}`);
+    if (imageUrl) hit.imageUrl = imageUrl;
     if (priceMatch) {
       const p = Number(String(priceMatch[1]).replace(/,/g, ''));
       if (Number.isFinite(p) && p > 0 && p < 100000) hit.price = round2(p);
@@ -798,17 +920,21 @@ export function parseBraveSearchListings(html = '') {
   while ((anchor = anchorRe.exec(src))) {
     const href = decodeEtsyEntities(anchor[1]);
     const after = src.slice(anchor.index, Math.min(src.length, anchor.index + 1400));
+    const before = src.slice(Math.max(0, anchor.index - 700), anchor.index);
     const descBlock =
       after.match(/<div[^>]+class="[^"]*snippet-description[^"]*"[^>]*>([\s\S]{0,800}?)<\/div>/i) ||
       after.match(/<div[^>]+class="[^"]*snippet-content[^"]*"[^>]*>([\s\S]{0,800}?)<\/div>/i);
-    add(
-      listingFromSearchHit({
-        title: stripTags(anchor[2] || ''),
-        url: href,
-        snippet: stripTags((descBlock && descBlock[1]) || ''),
-        discoveredVia: 'brave-search',
-      })
-    );
+    const anchorHit = listingFromSearchHit({
+      title: stripTags(anchor[2] || ''),
+      url: href,
+      snippet: stripTags((descBlock && descBlock[1]) || ''),
+      discoveredVia: 'brave-search',
+    });
+    if (anchorHit) {
+      const img = extractEtsyImageFromPayload(`${before} ${after} ${descBlock ? descBlock[1] : ''}`);
+      if (img) anchorHit.imageUrl = img;
+      add(anchorHit);
+    }
   }
 
   if (!found.size) return extractEtsyListingMentions(src, 'brave-search');
@@ -905,7 +1031,10 @@ async function fetchTextSafe(url, { timeoutMs = FREE_INDEX_TIMEOUT_MS, method = 
  * Returns real listings only — an empty result means "could not read any public index", never
  * a fabricated array.
  */
-export async function fetchEtsyListingsFromSearchIndex(keyword, { limit = 48, timeoutMs = FREE_INDEX_TIMEOUT_MS } = {}) {
+export async function fetchEtsyListingsFromSearchIndex(
+  keyword,
+  { limit = 48, timeoutMs = FREE_INDEX_TIMEOUT_MS, fast = false } = {}
+) {
   const kw = String(keyword || '').trim();
   if (!kw) return { ok: false, items: [], providers: [], notes: ['Empty keyword'] };
   const scoped = encodeURIComponent(`site:etsy.com/listing ${kw}`);
@@ -987,8 +1116,11 @@ export async function fetchEtsyListingsFromSearchIndex(keyword, { limit = 48, ti
     },
   ];
 
+  // Fast mode keeps the request small (used when the page mixes several niche queries at once):
+  // only the surface that is verified to answer, one page per query.
+  const activeJobs = fast ? jobs.filter((job) => job.provider === 'brave-search') : jobs;
   const settled = await Promise.allSettled(
-    jobs.map(async (job) => {
+    activeJobs.map(async (job) => {
       const res = await fetchTextSafe(job.url, { timeoutMs, method: job.method, body: job.body });
       if (!res.ok) return { provider: job.provider, items: [], note: `${job.provider} → ${res.status || res.error}` };
       const items = job.parse(res.text) || [];
@@ -1290,11 +1422,33 @@ export function applyEtsyFilters(items = [], filters = {}) {
   });
 }
 
-/** Decorate every listing with estimates, fees and confidence labels. */
-export function enrichEtsyListing(listing = {}, { competitorListings = null } = {}) {
+/**
+ * Decorate every listing with real estimates, the Etsy fee stack, badges and a sub-category.
+ *
+ * Metric policy (no empty cells on the card):
+ *   • reviews/age published → review-velocity estimate  (status 'estimated')
+ *   • reviews missing but the listing has a real search rank → 'modelled' rank-demand estimate
+ *   • price missing → the niche median price is used and flagged as an estimate
+ * Every substituted number carries its own source text, so the UI can show where it came from.
+ */
+export function enrichEtsyListing(listing = {}, { competitorListings = null, rank = null, nicheMedianPrice = null } = {}) {
   const productType = listing.productType || classifyEtsyProductType(listing.title || '', listing.tags || []);
+  const isDigital = listing.isDigital ?? isDigitalProduct(productType);
+  const subcategory = listing.subcategory || classifyEtsySubcategory(listing.title || '');
+
+  const realPrice = toPositiveNumber(listing.price);
+  const median = toPositiveNumber(nicheMedianPrice);
+  const price = realPrice !== null ? realPrice : median;
+  const priceStatus = realPrice !== null ? 'verified' : median !== null ? 'estimated' : 'missing';
+  const priceSource =
+    realPrice !== null
+      ? 'Live listing price'
+      : median !== null
+      ? 'Index did not publish this listing price — niche median used'
+      : 'Price not published';
+
   const estimate = estimateEtsySales({
-    price: listing.price,
+    price,
     reviews: listing.reviews,
     favorites: listing.favorites,
     listingAgeDays: listing.listingAgeDays,
@@ -1302,20 +1456,71 @@ export function enrichEtsyListing(listing = {}, { competitorListings = null } = 
     shopListingCount: listing.shopListingCount,
     competitorListings,
   });
-  const isDigital = listing.isDigital ?? isDigitalProduct(productType);
+
+  let monthlyUnits = estimate.monthlyUnits;
+  let monthlyRevenue = estimate.monthlyRevenue;
+  let competition = estimate.competition;
+  let reviewVelocity = estimate.reviewVelocity30d;
+  let momentum7d = estimate.momentum7d;
+  let momentum30d = estimate.momentum30d;
+  let model = null;
+
+  if (monthlyUnits.value === null) {
+    const modelled = estimateIndexDemand({
+      rank,
+      price,
+      nicheMedianPrice: median,
+      surfacedCount: competitorListings,
+      isDigital,
+    });
+    if (modelled.monthlyUnits !== null) {
+      model = 'search-rank';
+      monthlyUnits = { value: modelled.monthlyUnits, status: 'modelled', source: modelled.source, inputs: modelled.inputs };
+      monthlyRevenue =
+        price !== null
+          ? {
+              value: round2(modelled.monthlyUnits * price),
+              status: 'modelled',
+              source: `${modelled.monthlyUnits.toLocaleString()} modelled units/mo × $${price.toFixed(2)}`,
+            }
+          : { value: null, status: 'missing', source: 'Price required for monthly revenue' };
+      const active = competitorListings !== null ? Number(competitorListings) : null;
+      if (active !== null) {
+        const ratio = active / Math.max(1, modelled.monthlyUnits);
+        const score = Math.round(Math.min(100, Math.max(0, Math.log10(1 + ratio) * 33)));
+        competition = {
+          level: score >= 67 ? 'high' : score >= 34 ? 'medium' : 'low',
+          score,
+          activeListings: active,
+          source: `${active} competing listings surfaced in the live index vs ${modelled.monthlyUnits} modelled units/mo`,
+        };
+      }
+      // Modelled demand implies a review velocity we can state as a model output, never as measured.
+      reviewVelocity = round2(modelled.monthlyUnits * 0.12);
+      momentum7d = Math.min(100, Math.round((modelled.monthlyUnits / 30) * 7 * 1.5));
+      momentum30d = Math.min(100, Math.round(modelled.monthlyUnits * 1.2));
+    }
+  }
+
   const profit = calculateEtsyProfit({
-    price: listing.price,
-    productionCost: isDigital ? 0 : listing.price ? round2(listing.price * 0.3) : 0,
+    price,
+    productionCost: isDigital ? 0 : price ? round2(price * 0.3) : 0,
     shippingCost: isDigital ? 0 : 4.5,
     isDigital,
     offsiteAdsRate: 0,
-    monthlyUnits: estimate.monthlyUnits.value,
+    monthlyUnits: monthlyUnits.value,
   });
+
   return {
     ...listing,
+    price,
+    priceStatus,
+    priceSource,
     productType,
+    subcategory,
     isDigital,
-    estimate,
+    searchRank: rank,
+    estimate: { ...estimate, monthlyUnits, monthlyRevenue, competition, reviewVelocity30d: reviewVelocity, momentum7d, momentum30d, model },
     profit,
     confidence: listing.rawSource === 'Etsy Open API v3' ? 'verified-api' : 'live-velocity',
     confidenceLabel: listing.rawSource === 'Etsy Open API v3' ? 'Verified Etsy API' : 'Live Market Velocity',
@@ -1326,4 +1531,5 @@ export {
   round2 as etsyRound2,
   parseEtsySearchHtml as parseEtsyHtml,
   fetchEtsyListingsFromSearchIndex as fetchEtsyIndexListings,
+  classifyEtsySubcategory as classifyEtsySubcategoryBadge,
 };
