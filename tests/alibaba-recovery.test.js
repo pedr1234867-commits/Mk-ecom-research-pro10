@@ -66,7 +66,7 @@ test('ALIBABA CATALOGUE: every card has price tiers, MOQ, landed cost, retail, d
     assert.ok(item.profit.netProfitPerUnitUsd !== null, `${item.id} net profit`);
     assert.ok(item.profit.marginPct !== null && item.profit.roiPct !== null);
     assert.match(item.alibabaUrl, /^https:\/\/www\.alibaba\.com\/trade\/search\?SearchText=/);
-    assert.match(item.image, /^\/images\/alibaba\//);
+    assert.match(item.image, /^\/images\/alibaba\/[a-z-]+\.jpg$/, 'every card ships a real studio photo');
   }
 });
 

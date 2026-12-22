@@ -234,7 +234,7 @@ export const ALIBABA_CATALOG = [
     id: 'ali-jewelry-necklace',
     title: '18k Gold-Plated Stainless Steel Chain Necklace (Tarnish Free)',
     category: 'jewelry',
-    image: '/images/alibaba/jewelry-necklace.svg',
+    image: '/images/alibaba/jewelry-necklace.jpg',
     keywords: ['necklace', 'chain', 'gold plated', 'stainless steel', 'jewelry'],
     moq: 50,
     tiers: [
@@ -252,7 +252,7 @@ export const ALIBABA_CATALOG = [
     id: 'ali-jewelry-rings',
     title: 'Minimalist Stacking Ring Set (3 pcs, Mixed Metal)',
     category: 'jewelry',
-    image: '/images/alibaba/jewelry-rings.svg',
+    image: '/images/alibaba/jewelry-rings.jpg',
     keywords: ['ring', 'rings', 'stacking', 'minimalist', 'jewelry'],
     moq: 60,
     tiers: [
@@ -270,7 +270,7 @@ export const ALIBABA_CATALOG = [
     id: 'ali-pack-mailer',
     title: 'Kraft Corrugated Mailer Box (Custom Print Ready)',
     category: 'packaging',
-    image: '/images/alibaba/packaging-mailer.svg',
+    image: '/images/alibaba/packaging-mailer.jpg',
     keywords: ['mailer box', 'corrugated', 'kraft', 'packaging', 'shipping box'],
     moq: 100,
     tiers: [
@@ -291,7 +291,7 @@ export const ALIBABA_CATALOG = [
     id: 'ali-pack-polybag',
     title: 'Custom-Printed Poly Mailers 10×13 (100-pack)',
     category: 'packaging',
-    image: '/images/alibaba/packaging-polybag.svg',
+    image: '/images/alibaba/packaging-polybag.jpg',
     keywords: ['poly mailer', 'mailing bag', 'packaging', '100 pack', 'shipping bag'],
     moq: 10,
     tiers: [
@@ -310,7 +310,7 @@ export const ALIBABA_CATALOG = [
     id: 'ali-fit-bands',
     title: 'Resistance Band Set (5 Bands + Carry Pouch)',
     category: 'fitness',
-    image: '/images/alibaba/fitness-bands.svg',
+    image: '/images/alibaba/fitness-bands.jpg',
     keywords: ['resistance bands', 'fitness', 'workout', 'gym', 'bands'],
     moq: 60,
     tiers: [
@@ -328,7 +328,7 @@ export const ALIBABA_CATALOG = [
     id: 'ali-fit-yogamat',
     title: 'TPE Yoga Mat 6mm Non-Slip with Strap',
     category: 'fitness',
-    image: '/images/alibaba/fitness-yogamat.svg',
+    image: '/images/alibaba/fitness-yogamat.jpg',
     keywords: ['yoga mat', 'tpe', 'non slip', 'fitness', 'pilates'],
     moq: 50,
     tiers: [
