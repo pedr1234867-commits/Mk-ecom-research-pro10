@@ -3319,7 +3319,8 @@ export function createApp() {
       const base = id ? ALIBABA_CATALOG.find((x) => x.id === id) : null;
       const enriched = base ? enrichAlibabaItem(base) : null;
       const result = calculateAlibabaProfit({
-        unitCostUsd: unitCostUsd ?? enriched?.moqTier?.unitPriceUsd ?? null,
+        // No explicit unit cost → the wholesale ladder prices the order quantity the seller asked for.
+        unitCostUsd: unitCostUsd ?? undefined,
         shippingPerUnitUsd: shippingPerUnitUsd ?? enriched?.shippingPerUnitUsd ?? 0,
         retailPriceUsd: retailPriceUsd ?? enriched?.retail?.priceUsd ?? null,
         marketplace: marketplace || enriched?.retail?.marketplace || 'amazon',
