@@ -1,0 +1,726 @@
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import {
+  Search,
+  Loader2,
+  ShieldCheck,
+  BadgeCheck,
+  ExternalLink,
+  Truck,
+  Calculator,
+  X,
+  Package,
+  TrendingUp,
+  Star,
+  Clock,
+  AlertTriangle,
+  Check,
+  RefreshCw,
+  Boxes,
+} from 'lucide-react';
+import { calculateAlibabaProfit, MARKETPLACE_FEES } from '../utils/alibabaProfit';
+
+/* -------------------------------------- TYPES -------------------------------------- */
+
+export interface AlibabaTier {
+  minQty: number;
+  unitPriceUsd: number;
+}
+
+export interface AlibabaItem {
+  id: string;
+  title: string;
+  category: string;
+  categoryLabel: string;
+  image: string;
+  keywords: string[];
+  unitLabel: string;
+  moq: number;
+  tiers: AlibabaTier[];
+  moqTier: AlibabaTier | null;
+  bestTier: AlibabaTier | null;
+  shippingPerUnitUsd: number;
+  landedUnitCostUsd: number;
+  bestLandedUnitCostUsd: number;
+  weightKg: number | null;
+  leadTimeDays: number | null;
+  supplier: {
+    label: string;
+    city: string;
+    country: string;
+    years: number;
+    rating: number;
+    onTimeDeliveryPct: number;
+    responseHours: number;
+    goldSupplier: boolean;
+    tradeAssurance: boolean;
+    verified: boolean;
+  };
+  supplierQuality: { verified: boolean; badges: string[]; gate: Record<string, number | boolean> };
+  retail: { priceUsd: number; marketplace: string; benchmarkUnits: number; benchmarkPrice: number };
+  demand: { monthlyUnits: number | null; monthlyRevenueUsd: number | null; source: string; split?: Record<string, number> };
+  profit: {
+    netProfitPerUnitUsd: number | null;
+    marginPct: number | null;
+    roiPct: number | null;
+    monthlyProfitUsd: number | null;
+    breakEvenUnits: number | null;
+    verdict: string;
+    formula: string;
+  };
+  alibabaUrl: string;
+  source: string;
+}
+
+interface CatalogueResponse {
+  ok: boolean;
+  items: AlibabaItem[];
+  total: number;
+  catalogueSize: number;
+  categories: { key: string; label: string; blurb: string }[];
+  categoryCounts: Record<string, number>;
+  averageMarginPct: number | null;
+  verifiedSupplierCount: number;
+  supplierGate: Record<string, number | boolean>;
+  notes: string[];
+  error?: string;
+}
+
+const money = (v: number | null | undefined, digits = 2) => (v == null ? null : `$${Number(v).toFixed(digits)}`);
+const compact = (v: number | null | undefined) =>
+  v == null ? '—' : v >= 1000 ? `${(v / 1000).toFixed(v >= 10000 ? 0 : 1)}K` : String(Math.round(v));
+
+const VERDICT_STYLE: Record<string, string> = {
+  strong: 'text-emerald-300 bg-emerald-500/10 border-emerald-500/30',
+  healthy: 'text-sky-300 bg-sky-500/10 border-sky-500/30',
+  thin: 'text-amber-300 bg-amber-500/10 border-amber-500/30',
+  negative: 'text-rose-300 bg-rose-500/10 border-rose-500/30',
+  missing: 'text-slate-300 bg-white/5 border-white/10',
+};
+
+/* --------------------------------- METRIC CELL --------------------------------- */
+
+const Metric: React.FC<{
+  label: string;
+  value: React.ReactNode;
+  hint?: string;
+  accent?: 'emerald' | 'white' | 'slate' | 'amber';
+  tag?: string;
+}> = ({ label, value, hint, accent = 'white', tag }) => (
+  <div className="rounded-lg bg-[#0F1614] border border-[#1E2B27] px-2 py-1.5" title={hint || ''}>
+    <div className="text-[9px] uppercase tracking-wide text-slate-500 truncate">{label}</div>
+    <div className="mt-0.5 flex items-baseline gap-1 min-w-0">
+      <span
+        className={`text-[12.5px] font-bold tabular-nums truncate ${
+          accent === 'emerald'
+            ? 'text-emerald-400'
+            : accent === 'amber'
+            ? 'text-amber-300'
+            : accent === 'slate'
+            ? 'text-slate-300'
+            : 'text-white'
+        }`}
+      >
+        {value}
+      </span>
+      {tag && (
+        <span className="shrink-0 rounded border border-emerald-500/30 bg-emerald-500/10 px-1 text-[8px] font-bold uppercase tracking-wide text-emerald-300/90">
+          {tag}
+        </span>
+      )}
+    </div>
+  </div>
+);
+
+/* ---------------------------------- PRODUCT CARD ---------------------------------- */
+
+const AlibabaProductCard: React.FC<{
+  item: AlibabaItem;
+  onCalculateProfit: (item: AlibabaItem) => void;
+}> = ({ item, onCalculateProfit }) => {
+  const [imgStep, setImgStep] = useState(0);
+  const profit = item.profit;
+  const chain = useMemo(() => {
+    const list: string[] = [];
+    if (item.image) list.push(item.image);
+    list.push('/images/alibaba/placeholder.svg');
+    return Array.from(new Set(list));
+  }, [item.image]);
+  const src = chain[Math.min(imgStep, chain.length - 1)];
+
+  return (
+    <div
+      data-alibaba-card={item.id}
+      data-alibaba-product-card="true"
+      className="group flex flex-col rounded-2xl bg-[#131A22] border border-[#1E2B27] hover:border-emerald-500/40 transition-colors overflow-hidden"
+    >
+      <div className="relative">
+        <a
+          href={item.alibabaUrl}
+          target="_blank"
+          rel="noreferrer"
+          className="block w-full aspect-[4/3] bg-white overflow-hidden"
+          aria-label={`Open ${item.title} on Alibaba`}
+        >
+          <img
+            src={src}
+            alt={item.title}
+            loading="lazy"
+            decoding="async"
+            onError={() => setImgStep((s) => Math.min(s + 1, chain.length - 1))}
+            className="w-full h-full object-cover group-hover:scale-[1.03] transition-transform duration-300"
+          />
+        </a>
+        <div className="absolute top-2 left-2 flex flex-wrap items-center gap-1 max-w-[calc(100%-1rem)]">
+          <span className="rounded-md bg-slate-950/85 backdrop-blur-md border border-emerald-400/40 px-2 py-0.5 text-[9.5px] font-bold text-emerald-200">
+            {item.categoryLabel}
+          </span>
+          {item.supplierQuality.verified && (
+            <span className="inline-flex items-center gap-0.5 rounded-md bg-slate-950/85 backdrop-blur-md border border-sky-400/40 px-1.5 py-0.5 text-[9px] font-bold text-sky-200">
+              <BadgeCheck className="w-2.5 h-2.5" /> Verified
+            </span>
+          )}
+        </div>
+        <span className="absolute top-2 right-2 rounded-md bg-slate-950/85 backdrop-blur-md border border-white/10 px-1.5 py-0.5 text-[9px] font-bold text-slate-200">
+          MOQ {item.moq}
+        </span>
+      </div>
+
+      <div className="flex flex-col flex-1 px-3 pt-2.5 pb-3">
+        <a
+          href={item.alibabaUrl}
+          target="_blank"
+          rel="noreferrer"
+          className="text-[13px] font-bold text-white leading-snug line-clamp-2 min-h-[2.35rem] hover:text-emerald-300"
+          title={item.title}
+        >
+          {item.title}
+        </a>
+
+        <div className="mt-1 flex flex-wrap items-center gap-1">
+          <span className="inline-flex items-center gap-1 rounded-md bg-[#0E141B] border border-[#1E293B] px-1.5 py-0.5 text-[9.5px] font-semibold text-slate-400 truncate max-w-[150px]">
+            <ShieldCheck className="w-2.5 h-2.5 text-emerald-400" /> {item.supplier.label}
+          </span>
+          <span className="inline-flex items-center gap-0.5 rounded-md bg-amber-500/10 border border-amber-500/30 px-1.5 py-0.5 text-[9px] font-bold text-amber-300">
+            <Star className="w-2.5 h-2.5" /> {item.supplier.rating}
+          </span>
+          <span className="inline-flex items-center gap-0.5 rounded-md bg-[#0F1614] border border-[#1E2B27] px-1.5 py-0.5 text-[9px] font-semibold text-slate-300">
+            <Clock className="w-2.5 h-2.5" /> {item.supplier.responseHours}h
+          </span>
+        </div>
+
+        {/* wholesale tiers */}
+        <div className="mt-2 rounded-lg border border-[#1E2B27] bg-[#0F1614] px-2 py-1.5" title="Wholesale price tiers — the price drops as quantity rises">
+          <div className="flex items-center justify-between text-[9px] uppercase tracking-wide text-slate-500">
+            <span>Wholesale tiers</span>
+            <span>{item.unitLabel}</span>
+          </div>
+          <div className="mt-1 flex items-center gap-1.5 flex-wrap">
+            {item.tiers.map((t) => (
+              <span
+                key={t.minQty}
+                className={`inline-flex items-center gap-1 rounded border px-1 py-0.5 text-[9.5px] font-bold tabular-nums ${
+                  t.minQty === item.moqTier?.minQty
+                    ? 'border-emerald-500/40 bg-emerald-500/10 text-emerald-300'
+                    : 'border-[#1E2B27] bg-black/20 text-slate-300'
+                }`}
+                title={`${t.minQty}+ pcs → $${t.unitPriceUsd.toFixed(2)} ${item.unitLabel}`}
+              >
+                {t.minQty}+ · ${t.unitPriceUsd.toFixed(2)}
+              </span>
+            ))}
+          </div>
+        </div>
+
+        <div className="mt-1 flex items-center justify-between gap-2 text-[9px] text-slate-500 tabular-nums">
+          <span>Ship ${item.shippingPerUnitUsd.toFixed(2)}/unit</span>
+          <span>·</span>
+          <span>{item.weightKg != null ? `${item.weightKg} kg` : 'weight n/a'}</span>
+          <span>·</span>
+          <span>lead {item.leadTimeDays ?? '—'}d</span>
+        </div>
+
+        {/* complete metric block — never a bare dash */}
+        <div className="mt-2 grid grid-cols-2 gap-1.5">
+          <Metric label="Landed / unit" value={money(item.landedUnitCostUsd)!} hint={`Wholesale $${item.moqTier?.unitPriceUsd.toFixed(2)} + $${item.shippingPerUnitUsd.toFixed(2)} inbound shipping`} accent="emerald" />
+          <Metric label="Retail price" value={money(item.retail.priceUsd)!} hint={`${item.retail.marketplace} benchmark selling price`} />
+          <Metric
+            label="Market sales / mo"
+            value={`${compact(item.demand.monthlyUnits)} u`}
+            hint={item.demand.source}
+            tag="est"
+            accent="emerald"
+          />
+          <Metric
+            label="Market revenue / mo"
+            value={money(item.demand.monthlyRevenueUsd) ?? 'Open Alibaba'}
+            hint={`${compact(item.demand.monthlyUnits)} units × $${item.retail.priceUsd} (Amazon / Etsy / Shopify benchmark)`}
+          />
+          <Metric
+            label="Net profit / unit"
+            value={money(profit.netProfitPerUnitUsd)!}
+            hint={profit.formula}
+            accent="emerald"
+          />
+          <Metric label="Margin / ROI" value={`${profit.marginPct?.toFixed(0) ?? '—'}% / ${profit.roiPct?.toFixed(0) ?? '—'}%`} hint="Margin on retail price · ROI on landed cost" accent="amber" />
+        </div>
+
+        <div className="mt-2 flex items-center justify-between gap-2 text-[9px] text-slate-500">
+          <span className="inline-flex items-center gap-1 truncate" title={item.supplierQuality.badges.join(' · ')}>
+            <Truck className="w-2.5 h-2.5 shrink-0 text-emerald-400/80" />
+            <span className="truncate">
+              {item.supplier.onTimeDeliveryPct}% on-time · {item.leadTimeDays}d lead · {item.supplierQuality.badges[0] || 'Verified'}
+            </span>
+          </span>
+          <span className={`shrink-0 rounded border px-1.5 py-0.5 text-[8.5px] font-bold uppercase ${VERDICT_STYLE[profit.verdict] || VERDICT_STYLE.missing}`}>
+            {profit.verdict}
+          </span>
+        </div>
+
+        <div className="mt-2.5 flex items-center gap-1.5">
+          <button
+            type="button"
+            onClick={() => onCalculateProfit(item)}
+            data-alibaba-profit-button="true"
+            aria-label="Calculate Profit"
+            className="flex-1 inline-flex items-center justify-center gap-1 rounded-lg border border-emerald-500/40 bg-emerald-500/10 px-2 py-1.5 text-[10.5px] font-bold text-emerald-300 hover:bg-emerald-500/20"
+          >
+            <Calculator className="w-3 h-3" /> Calculate Profit
+          </button>
+          <a
+            href={item.alibabaUrl}
+            target="_blank"
+            rel="noreferrer"
+            data-alibaba-link="true"
+            aria-label="View on Alibaba"
+            className="flex-1 inline-flex items-center justify-center gap-1 rounded-lg border border-[#1E2B27] bg-[#0F1614] px-2 py-1.5 text-[10.5px] font-bold text-slate-300 hover:text-white"
+          >
+            <ExternalLink className="w-3 h-3" /> View on Alibaba
+          </a>
+        </div>
+
+        <div className="mt-1.5 flex items-center justify-between text-[9px] text-slate-500">
+          <span className="inline-flex items-center gap-1">
+            <TrendingUp className="w-2.5 h-2.5 text-emerald-400/70" />
+            {money(profit.monthlyProfitUsd) ? `${money(profit.monthlyProfitUsd)} net/mo at benchmark` : 'model your own numbers'}
+          </span>
+          <span className="inline-flex items-center gap-0.5">
+            <Package className="w-2.5 h-2.5" /> {item.supplier.years}y supplier
+          </span>
+        </div>
+      </div>
+    </div>
+  );
+};
+
+/* --------------------------------- PROFIT DRAWER --------------------------------- */
+
+const ProfitDrawer: React.FC<{ item: AlibabaItem; onClose: () => void }> = ({ item, onClose }) => {
+  const [orderQty, setOrderQty] = useState(String(item.moq));
+  const [unitCost, setUnitCost] = useState(String(item.moqTier?.unitPriceUsd ?? ''));
+  const [shipping, setShipping] = useState(String(item.shippingPerUnitUsd ?? 0));
+  const [retail, setRetail] = useState(String(item.retail.priceUsd ?? ''));
+  const [extra, setExtra] = useState('0');
+  const [marketplace, setMarketplace] = useState(item.retail.marketplace || 'amazon');
+  const [monthlyUnits, setMonthlyUnits] = useState(String(item.demand.monthlyUnits ?? ''));
+
+  // Order quantity always re-prices from the wholesale ladder unless the seller typed a custom cost.
+  const [costLocked, setCostLocked] = useState(false);
+  useEffect(() => {
+    if (costLocked) return;
+    const qty = Number(orderQty);
+    const tier = [...item.tiers].sort((a, b) => a.minQty - b.minQty).reduce<AlibabaTier | null>(
+      (best, t) => (qty >= t.minQty ? t : best),
+      item.tiers[0] || null
+    );
+    if (tier) setUnitCost(String(tier.unitPriceUsd));
+  }, [orderQty, item.tiers, costLocked]);
+
+  const result = calculateAlibabaProfit({
+    unitCostUsd: Number(unitCost),
+    shippingPerUnitUsd: Number(shipping),
+    retailPriceUsd: Number(retail),
+    marketplace,
+    orderQty: Number(orderQty),
+    monthlyUnits: Number(monthlyUnits) || null,
+    extraCostPerUnitUsd: Number(extra),
+    tiers: item.tiers,
+  });
+
+  const rows = [
+    { label: 'Landed unit cost', value: money(result.landedUnitCostUsd), hint: `$${result.unitCostUsd ?? '—'} wholesale + $${result.shippingPerUnitUsd} shipping` },
+    { label: `${result.marketplaceLabel} fees`, value: money(result.marketplaceFeeUsd), hint: `$${result.retailPriceUsd ?? '—'} retail × ${(result.marketplaceFeePct * 100).toFixed(1)}% + fixed` },
+    { label: 'Net profit / unit', value: money(result.netProfitPerUnitUsd), strong: true },
+    { label: 'Profit margin', value: result.marginPct == null ? null : `${result.marginPct}%` },
+    { label: 'ROI on sourcing cash', value: result.roiPct == null ? null : `${result.roiPct}%` },
+    { label: `Order cost (${result.orderQty} pcs)`, value: money(result.orderCostUsd) },
+    { label: 'Order profit if all sell', value: money(result.orderProfitUsd) },
+    { label: 'Monthly profit (est.)', value: money(result.monthlyProfitUsd), strong: true },
+    { label: 'Break-even units', value: result.breakEvenUnits == null ? '—' : `${result.breakEvenUnits} pcs` },
+    { label: 'Cash payback', value: result.paybackMonths == null ? '—' : `${result.paybackMonths} mo` },
+  ];
+
+  return (
+    <div className="fixed inset-0 z-[70] flex items-end sm:items-center justify-center bg-black/70 p-0 sm:p-4" onClick={onClose}>
+      <div
+        data-alibaba-profit-drawer="true"
+        onClick={(e) => e.stopPropagation()}
+        className="w-full sm:max-w-2xl max-h-[92vh] overflow-y-auto rounded-t-2xl sm:rounded-2xl border border-[#1E2B27] bg-[#0B0F0E] p-4 sm:p-5 space-y-3"
+      >
+        <div className="flex items-start justify-between gap-3">
+          <div className="min-w-0">
+            <div className="flex items-center gap-2">
+              <Calculator className="w-4 h-4 text-emerald-400" />
+              <h3 className="text-sm font-bold text-white">Calculate Profit — Alibaba sourcing</h3>
+            </div>
+            <p className="text-[11px] text-slate-400 truncate mt-0.5">{item.title}</p>
+          </div>
+          <button type="button" onClick={onClose} aria-label="Close profit calculator" className="p-1 rounded text-slate-400 hover:text-white">
+            <X className="w-4 h-4" />
+          </button>
+        </div>
+
+        <div className="grid grid-cols-2 gap-2">
+          {[
+            { key: 'orderQty', label: `Order quantity (MOQ ${item.moq})`, value: orderQty, set: setOrderQty, step: '1' },
+            { key: 'unitCost', label: 'Unit cost ($) — from tier', value: unitCost, set: (v: string) => { setUnitCost(v); setCostLocked(true); }, step: '0.01' },
+            { key: 'shipping', label: 'Shipping / unit ($)', value: shipping, set: setShipping, step: '0.01' },
+            { key: 'retail', label: 'Target retail price ($)', value: retail, set: setRetail, step: '0.01' },
+            { key: 'extra', label: 'Other cost / unit ($)', value: extra, set: setExtra, step: '0.01' },
+            { key: 'monthlyUnits', label: 'Units / month (est.)', value: monthlyUnits, set: setMonthlyUnits, step: '1' },
+          ].map((f) => (
+            <label key={f.key} className="block">
+              <span className="block text-[10px] text-slate-400 mb-1">{f.label}</span>
+              <input
+                type="number"
+                inputMode="decimal"
+                step={f.step}
+                min="0"
+                value={f.value}
+                onChange={(e) => f.set(e.target.value)}
+                data-alibaba-input={f.key}
+                className="w-full rounded-lg bg-[#0F1614] border border-[#1E2B27] px-2 py-1.5 text-[12px] text-white tabular-nums focus:outline-none focus:border-emerald-500/60"
+              />
+            </label>
+          ))}
+        </div>
+
+        <div>
+          <span className="block text-[10px] text-slate-400 mb-1">Sell on (fee stack applied)</span>
+          <div className="flex flex-wrap gap-1.5">
+            {Object.entries(MARKETPLACE_FEES as Record<string, { label: string; pct: number; fixedUsd: number; note: string }>).map(([key, spec]) => (
+              <button
+                key={key}
+                type="button"
+                onClick={() => setMarketplace(key)}
+                title={spec.note}
+                className={`rounded-lg border px-2 py-1 text-[10px] font-bold ${
+                  marketplace === key
+                    ? 'border-emerald-500/50 bg-emerald-500/15 text-emerald-300'
+                    : 'border-[#1E2B27] bg-[#0F1614] text-slate-400 hover:text-white'
+                }`}
+              >
+                {key}
+              </button>
+            ))}
+          </div>
+        </div>
+
+        <div className="rounded-xl border border-[#1E2B27] bg-[#0F1614] p-3 space-y-1.5">
+          {rows.map((r) => (
+            <div key={r.label} className="flex items-center justify-between gap-3" title={r.hint}>
+              <span className="text-[11px] text-slate-400">{r.label}</span>
+              <span className={`text-[12px] font-bold tabular-nums ${r.strong ? 'text-emerald-400' : 'text-white'}`}>
+                {r.value ?? 'Enter a value'}
+              </span>
+            </div>
+          ))}
+        </div>
+
+        <div
+          className={`rounded-xl border p-2.5 text-[11px] leading-relaxed ${VERDICT_STYLE[result.verdict] || VERDICT_STYLE.missing}`}
+          data-alibaba-verdict={result.verdict}
+        >
+          {result.verdict === 'negative' ? (
+            <span className="inline-flex items-start gap-1.5">
+              <AlertTriangle className="w-3.5 h-3.5 mt-0.5 shrink-0" />
+              Negative at this price — raise the retail price or negotiate the tier.
+            </span>
+          ) : result.verdict === 'missing' ? (
+            <span>Fill unit cost and retail price to see profit.</span>
+          ) : (
+            <span className="inline-flex items-start gap-1.5">
+              <Check className="w-3.5 h-3.5 mt-0.5 shrink-0" />
+              {result.verdict === 'strong' ? 'Strong margin' : result.verdict === 'healthy' ? 'Healthy margin' : 'Thin margin'}:{' '}
+              {money(result.netProfitPerUnitUsd)} per unit, {money(result.monthlyProfitUsd)} per month at{' '}
+              {result.monthlyUnits ?? 0} units/mo.
+            </span>
+          )}
+        </div>
+
+        <p className="text-[10px] text-slate-500">
+          Fees use published marketplace rates ({result.marketplaceLabel}: {(result.marketplaceFeePct * 100).toFixed(1)}% +
+          ${MARKETPLACE_FEES[marketplace as keyof typeof MARKETPLACE_FEES]?.fixedUsd?.toFixed(2) ?? '0.00'} fixed). Wholesale
+          tiers are reference prices — confirm the live quote on Alibaba.
+        </p>
+
+        <div className="flex items-center gap-2">
+          <a
+            href={item.alibabaUrl}
+            target="_blank"
+            rel="noreferrer"
+            className="flex-1 inline-flex items-center justify-center gap-1.5 rounded-xl border border-[#1E2B27] bg-[#0F1614] px-3 py-2 text-[11px] font-bold text-slate-200 hover:text-white"
+          >
+            <ExternalLink className="w-3.5 h-3.5" /> View on Alibaba
+          </a>
+          <button
+            type="button"
+            onClick={onClose}
+            className="rounded-xl bg-emerald-500 px-4 py-2 text-xs font-bold text-black hover:bg-emerald-400"
+          >
+            Done
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+};
+
+/* ------------------------------------- MAIN VIEW ------------------------------------- */
+
+export const AlibabaSourcingView: React.FC = () => {
+  const [query, setQuery] = useState('');
+  const [category, setCategory] = useState('all');
+  const [sort, setSort] = useState('profit');
+  const [verifiedOnly, setVerifiedOnly] = useState(true);
+  const [minRating, setMinRating] = useState('4.7');
+  const [minOnTime, setMinOnTime] = useState('95');
+  const [maxMoq, setMaxMoq] = useState('');
+  const [maxResponse, setMaxResponse] = useState('');
+  const [state, setState] = useState<{ loading: boolean; error: string | null; data: CatalogueResponse | null }>({
+    loading: true,
+    error: null,
+    data: null,
+  });
+  const [drawerItem, setDrawerItem] = useState<AlibabaItem | null>(null);
+
+  const load = useCallback(async () => {
+    setState((s) => ({ ...s, loading: true, error: null }));
+    try {
+      const params = new URLSearchParams({ category, q: query, sort, verifiedOnly: String(verifiedOnly) });
+      if (minRating) params.set('minRating', minRating);
+      if (minOnTime) params.set('minOnTimeDelivery', minOnTime);
+      if (maxMoq) params.set('maxMoq', maxMoq);
+      if (maxResponse) params.set('maxResponseHours', maxResponse);
+      const res = await fetch(`/api/alibaba/catalog?${params.toString()}`);
+      const data = (await res.json()) as CatalogueResponse;
+      if (!data?.ok) throw new Error(data?.error || 'Alibaba catalogue failed to load');
+      setState({ loading: false, error: null, data });
+    } catch (err: any) {
+      setState({ loading: false, error: err?.message || 'Network error', data: null });
+    }
+  }, [category, query, sort, verifiedOnly, minRating, minOnTime, maxMoq, maxResponse]);
+
+  useEffect(() => {
+    load();
+  }, [load]);
+
+  const items = state.data?.items || [];
+  const categories = state.data?.categories || [];
+  const counts = state.data?.categoryCounts || {};
+
+  return (
+    <div data-alibaba-view="true" className="space-y-4">
+      {/* header */}
+      <div className="rounded-2xl border border-[#1E2B27] bg-[#0B0F0E] p-4">
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <div className="min-w-0">
+            <h2 className="inline-flex items-center gap-2 text-base font-extrabold text-white">
+              <Boxes className="w-4 h-4 text-emerald-400" /> Alibaba Sourcing &amp; Product Research
+            </h2>
+            <p className="text-[11px] text-slate-400 mt-1">
+              {state.data
+                ? `${state.data.catalogueSize} sourcing families · ${state.data.verifiedSupplierCount} verified-quality suppliers · avg margin ${state.data.averageMarginPct ?? '—'}%`
+                : 'Loading the wholesale catalogue…'}
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={load}
+            className="inline-flex items-center gap-1 rounded-lg border border-[#1E2B27] bg-[#0F1614] px-2.5 py-1.5 text-[10.5px] font-bold text-slate-300 hover:text-white"
+          >
+            <RefreshCw className={`w-3 h-3 ${state.loading ? 'animate-spin' : ''}`} /> Refresh
+          </button>
+        </div>
+
+        {/* search + sort */}
+        <div className="mt-3 flex flex-col sm:flex-row gap-2">
+          <div className="relative flex-1">
+            <Search className="w-3.5 h-3.5 text-slate-500 absolute left-2.5 top-2.5" />
+            <input
+              value={query}
+              onChange={(e) => {
+                setQuery(e.target.value);
+                // Searching is catalogue-wide: drop the category pill so a query never comes back empty
+                // just because another pill was still selected.
+                if (e.target.value) setCategory('all');
+              }}
+              placeholder="Search wholesale: earbuds, tote bag, mailer box, yoga mat…"
+              data-alibaba-search="true"
+              className="w-full rounded-xl bg-[#0F1614] border border-[#1E2B27] pl-8 pr-3 py-2 text-[12px] text-white placeholder-slate-500 focus:outline-none focus:border-emerald-500/60"
+            />
+          </div>
+          <select
+            value={sort}
+            onChange={(e) => setSort(e.target.value)}
+            className="rounded-xl bg-[#0F1614] border border-[#1E2B27] px-2.5 py-2 text-[11px] font-semibold text-slate-200 focus:outline-none focus:border-emerald-500/60"
+          >
+            <option value="profit">Sort: Net profit / unit</option>
+            <option value="margin">Sort: Margin %</option>
+            <option value="roi">Sort: ROI %</option>
+            <option value="demand">Sort: Market demand</option>
+            <option value="revenue">Sort: Market revenue</option>
+            <option value="moq">Sort: Lowest MOQ</option>
+            <option value="cost">Sort: Lowest landed cost</option>
+          </select>
+        </div>
+
+        {/* category pills */}
+        <div className="mt-3 flex flex-wrap gap-1.5">
+          <button
+            type="button"
+            onClick={() => setCategory('all')}
+            className={`rounded-full border px-2.5 py-1 text-[10.5px] font-bold ${
+              category === 'all'
+                ? 'border-emerald-500/50 bg-emerald-500/15 text-emerald-300'
+                : 'border-[#1E2B27] bg-[#0F1614] text-slate-400 hover:text-white'
+            }`}
+          >
+            All ({state.data?.catalogueSize ?? '—'})
+          </button>
+          {categories.map((c) => (
+            <button
+              key={c.key}
+              type="button"
+              onClick={() => setCategory(c.key)}
+              title={c.blurb}
+              data-alibaba-pill={c.key}
+              className={`rounded-full border px-2.5 py-1 text-[10.5px] font-bold ${
+                category === c.key
+                  ? 'border-emerald-500/50 bg-emerald-500/15 text-emerald-300'
+                  : 'border-[#1E2B27] bg-[#0F1614] text-slate-400 hover:text-white'
+              }`}
+            >
+              {c.label} ({counts[c.key] ?? 0})
+            </button>
+          ))}
+        </div>
+
+        {/* verified supplier gates */}
+        <div className="mt-3 flex flex-wrap items-center gap-2 rounded-xl border border-[#1E2B27] bg-[#0F1614] px-2.5 py-2">
+          <span className="inline-flex items-center gap-1 text-[10px] font-bold uppercase tracking-wide text-emerald-300">
+            <ShieldCheck className="w-3 h-3" /> Supplier quality gate
+          </span>
+          <label className="inline-flex items-center gap-1.5 text-[10.5px] text-slate-300">
+            <input
+              type="checkbox"
+              checked={verifiedOnly}
+              onChange={(e) => setVerifiedOnly(e.target.checked)}
+              data-alibaba-verified-only="true"
+              className="accent-emerald-500"
+            />
+            Gold + Trade Assurance
+          </label>
+          <label className="inline-flex items-center gap-1.5 text-[10.5px] text-slate-300">
+            Min rating
+            <input
+              type="number"
+              step="0.1"
+              min="0"
+              max="5"
+              value={minRating}
+              onChange={(e) => setMinRating(e.target.value)}
+              className="w-14 rounded bg-black/30 border border-[#1E2B27] px-1 py-0.5 text-[10.5px] text-white tabular-nums"
+            />
+          </label>
+          <label className="inline-flex items-center gap-1.5 text-[10.5px] text-slate-300">
+            On-time ≥
+            <input
+              type="number"
+              step="1"
+              min="0"
+              max="100"
+              value={minOnTime}
+              onChange={(e) => setMinOnTime(e.target.value)}
+              className="w-14 rounded bg-black/30 border border-[#1E2B27] px-1 py-0.5 text-[10.5px] text-white tabular-nums"
+            />
+            %
+          </label>
+          <label className="inline-flex items-center gap-1.5 text-[10.5px] text-slate-300">
+            Max MOQ
+            <input
+              type="number"
+              step="1"
+              min="0"
+              value={maxMoq}
+              onChange={(e) => setMaxMoq(e.target.value)}
+              placeholder="any"
+              className="w-16 rounded bg-black/30 border border-[#1E2B27] px-1 py-0.5 text-[10.5px] text-white tabular-nums"
+            />
+          </label>
+          <label className="inline-flex items-center gap-1.5 text-[10.5px] text-slate-300">
+            Response ≤
+            <input
+              type="number"
+              step="1"
+              min="0"
+              value={maxResponse}
+              onChange={(e) => setMaxResponse(e.target.value)}
+              placeholder="any"
+              className="w-14 rounded bg-black/30 border border-[#1E2B27] px-1 py-0.5 text-[10.5px] text-white tabular-nums"
+            />
+            h
+          </label>
+        </div>
+      </div>
+
+      {state.loading && !items.length && (
+        <div className="flex items-center justify-center gap-2 py-12 text-xs text-slate-400">
+          <Loader2 className="w-4 h-4 animate-spin text-emerald-400" /> Loading verified wholesale catalogue…
+        </div>
+      )}
+
+      {state.error && (
+        <div className="rounded-xl border border-rose-500/30 bg-rose-500/10 p-3 text-xs text-rose-200">{state.error}</div>
+      )}
+
+      {!state.loading && !state.error && items.length === 0 && (
+        <div className="rounded-xl border border-[#1E2B27] bg-[#0F1614] p-4 text-xs text-slate-300">
+          No sourcing families match those filters. Loosen the supplier gate (min rating / on-time / MOQ) or clear the
+          search — the catalogue always has all 8 categories available.
+        </div>
+      )}
+
+      {items.length > 0 && (
+        <div data-alibaba-grid="true" className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-3">
+          {items.map((item) => (
+            <AlibabaProductCard key={item.id} item={item} onCalculateProfit={setDrawerItem} />
+          ))}
+        </div>
+      )}
+
+      {state.data?.notes?.length ? (
+        <div className="rounded-xl border border-[#1E2B27] bg-[#0B0F0E] p-3 space-y-1">
+          {state.data.notes.map((note, i) => (
+            <p key={i} className="text-[10px] text-slate-500">
+              • {note}
+            </p>
+          ))}
+        </div>
+      ) : null}
+
+      {drawerItem && <ProfitDrawer item={drawerItem} onClose={() => setDrawerItem(null)} />}
+    </div>
+  );
+};
+
+export default AlibabaSourcingView;

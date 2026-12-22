@@ -1,0 +1,21 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 600" width="800" height="600" role="img" aria-label="Kraft corrugated mailer box on white">
+  <defs>
+    <linearGradient id="kraft" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#e5c79b"/><stop offset=".55" stop-color="#d3ab74"/><stop offset="1" stop-color="#c39a63"/>
+    </linearGradient>
+    <linearGradient id="kraftTop" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#f0d9b4"/><stop offset="1" stop-color="#dfc095"/>
+    </linearGradient>
+    <filter id="soft3"><feGaussianBlur stdDeviation="8"/></filter>
+  </defs>
+  <rect width="800" height="600" fill="#ffffff"/>
+  <ellipse cx="400" cy="480" rx="230" ry="40" fill="#000" opacity=".12" filter="url(#soft3)"/>
+  <path d="M250 250 L400 195 L550 250 L550 430 L400 485 L250 430 Z" fill="url(#kraft)" stroke="#b9884f" stroke-width="2"/>
+  <path d="M250 250 L400 305 L550 250 L400 195 Z" fill="url(#kraftTop)" stroke="#b9884f" stroke-width="2"/>
+  <path d="M400 305 L400 485" stroke="#b9884f" stroke-width="2"/>
+  <g stroke="#c79a63" stroke-width="2" opacity=".7">
+    <path d="M268 262 L268 424"/><path d="M286 269 L286 431"/>
+  </g>
+  <rect x="352" y="352" width="96" height="56" rx="6" fill="#ffffff" stroke="#d9caae" stroke-width="2"/>
+  <path d="M366 380 h68 M366 394 h44" stroke="#d9caae" stroke-width="4" stroke-linecap="round"/>
+</svg>

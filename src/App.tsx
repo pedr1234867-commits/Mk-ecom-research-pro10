@@ -5,6 +5,7 @@ import {
   Barcode,
   Bookmark,
   Calculator,
+  Container,
   Crown,
   GitCompare,
   KeyRound,
@@ -91,6 +92,7 @@ type Tab =
   | 'etsy'
   | 'tiktok'
   | 'ebay'
+  | 'alibaba'
   | 'blackbox'
   | 'stores'
   | 'calculator'
@@ -137,6 +139,9 @@ const TrendingStoresView = lazy(() =>
 // Etsy Research ships as its own chunk — additive module, never blocks first paint.
 const EtsyResearchView = lazy(() =>
   import('./components/EtsyResearchView').then((m) => ({ default: m.EtsyResearchView })),
+);
+const AlibabaSourcingView = lazy(() =>
+  import('./components/AlibabaSourcingView').then((m) => ({ default: m.AlibabaSourcingView })),
 );
 const AnalyzerView = lazy(() => import('./components/AnalyzerView').then((m) => ({ default: m.AnalyzerView })));
 const CompareView = lazy(() => import('./components/CompareView').then((m) => ({ default: m.CompareView })));
@@ -1854,6 +1859,7 @@ export default function App() {
     { id: 'etsy', label: 'Etsy Research', Icon: Sparkles, accent: 'text-emerald-400' },
     { id: 'tiktok', label: 'TikTok Shop', Icon: Music2, badge: tiktokCount, accent: 'text-fuchsia-400' },
     { id: 'ebay', label: 'eBay Live', Icon: Tag, badge: ebayCount, accent: 'text-amber-400' },
+    { id: 'alibaba', label: 'Alibaba Sourcing', Icon: Container, accent: 'text-orange-400' },
     { id: 'blackbox', label: 'Black Box Finder', Icon: SlidersHorizontal, badge: allCatalog.length, accent: 'text-cyan-400', proOnly: true },
     { id: 'stores', label: 'Trending Stores', Icon: TrendingUp, badge: (liveFeedMeta?.storesSucceeded || 22) + (meta?.customShopifyStores?.length || 0), accent: 'text-violet-400' },
     { id: 'calculator', label: 'Calculator', Icon: Calculator, accent: 'text-sky-400' },
@@ -3432,6 +3438,15 @@ export default function App() {
                 <ErrorBoundary sectionName="Etsy Research">
                   <LazyView>
                     <EtsyResearchView currency={currency} rates={rates} meta={meta} />
+                  </LazyView>
+                </ErrorBoundary>
+              )}
+
+              {/* ==================== ALIBABA SOURCING & PRODUCT RESEARCH (additive) ==================== */}
+              {tab === 'alibaba' && (
+                <ErrorBoundary sectionName="Alibaba Sourcing">
+                  <LazyView>
+                    <AlibabaSourcingView />
                   </LazyView>
                 </ErrorBoundary>
               )}

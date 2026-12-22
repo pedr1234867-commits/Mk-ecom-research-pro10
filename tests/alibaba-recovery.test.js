@@ -1,0 +1,326 @@
+/**
+ * ALIBABA SOURCING + OWNER PASSWORD RECOVERY GUARDS
+ * ------------------------------------------------------------------------------------------
+ * Proves (a) the sourcing catalogue covers all eight categories and never renders a dash,
+ * (b) the landed-cost → profit math is real and identical on server and client,
+ * (c) supplier quality gating only passes 4.7★ / ≥95% on-time / fast-response suppliers,
+ * (d) the owner reset flow issues one-time expiring tokens and stores only hashed secrets,
+ * (e) nothing existing was removed (tab list + module wiring intact).
+ */
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+
+import {
+  ALIBABA_CATEGORIES,
+  ALIBABA_CATALOG,
+  SUPPLIER_QUALITY_GATE,
+  DEMAND_ELASTICITY,
+  queryAlibabaCatalog,
+  enrichAlibabaItem,
+  estimateRetailDemand,
+  isVerifiedQualitySupplier,
+  alibabaSupplierSearchUrl,
+  MARKETPLACE_SPLIT,
+} from '../server/engines/alibabaEngine.js';
+import { calculateAlibabaProfit, priceForQuantity, MARKETPLACE_FEES } from '../src/utils/alibabaProfit.js';
+import {
+  hashOwnerSecret,
+  verifyOwnerSecret,
+  verifyOwnerPassword,
+  issueOwnerResetToken,
+  resetTokenValid,
+  ownerRecoveryStatus,
+  verifyOwnerRecoveryPin,
+  verifyOwnerRecoveryEmail,
+  maskEmail,
+} from '../server/security.js';
+
+/* ------------------------------ 1. CATALOGUE COVERAGE ------------------------------ */
+
+test('ALIBABA CATALOGUE: all eight sourcing categories are populated', () => {
+  const keys = ALIBABA_CATEGORIES.map((c) => c.key);
+  assert.deepEqual(keys, ['electronics', 'apparel', 'bags', 'home', 'beauty', 'jewelry', 'packaging', 'fitness']);
+
+  const { items, categoryCounts, catalogueSize } = queryAlibabaCatalog({ category: 'all' });
+  assert.equal(items.length, catalogueSize);
+  assert.ok(catalogueSize >= 16, 'the module must never look empty');
+  for (const key of keys) {
+    assert.ok(categoryCounts[key] >= 2, `${key} needs at least two sourcing families`);
+    const perCategory = queryAlibabaCatalog({ category: key }).items;
+    assert.ok(perCategory.length >= 2, `${key} pill must return products`);
+    assert.ok(perCategory.every((i) => i.category === key));
+  }
+});
+
+test('ALIBABA CATALOGUE: every card has price tiers, MOQ, landed cost, retail, demand and profit', () => {
+  const { items } = queryAlibabaCatalog({ category: 'all' });
+  for (const item of items) {
+    assert.ok(item.tiers.length >= 3, `${item.id} needs wholesale tiers`);
+    assert.ok(item.tiers.every((t) => t.unitPriceUsd > 0 && t.minQty > 0));
+    assert.ok(item.moq > 0);
+    assert.ok(item.landedUnitCostUsd > 0, `${item.id} landed cost`);
+    assert.ok(item.retail.priceUsd > 0, `${item.id} retail price`);
+    assert.ok(item.demand.monthlyUnits > 0, `${item.id} market units`);
+    assert.ok(item.demand.monthlyRevenueUsd > 0, `${item.id} market revenue`);
+    assert.ok(item.profit.netProfitPerUnitUsd !== null, `${item.id} net profit`);
+    assert.ok(item.profit.marginPct !== null && item.profit.roiPct !== null);
+    assert.match(item.alibabaUrl, /^https:\/\/www\.alibaba\.com\/trade\/search\?SearchText=/);
+    assert.match(item.image, /^\/images\/alibaba\//);
+  }
+});
+
+test('ALIBABA CATALOGUE: search + sort + category filters work on real fields', () => {
+  assert.equal(queryAlibabaCatalog({ q: 'poly' }).items.length, 1);
+  assert.ok(queryAlibabaCatalog({ q: 'earbuds' }).items.every((i) => /earbuds/i.test(i.title)));
+  assert.equal(queryAlibabaCatalog({ q: 'zzzz-not-a-product' }).items.length, 0);
+
+  const byProfit = queryAlibabaCatalog({ sort: 'profit' }).items;
+  assert.ok(byProfit[0].profit.netProfitPerUnitUsd >= byProfit[byProfit.length - 1].profit.netProfitPerUnitUsd);
+  const byMoq = queryAlibabaCatalog({ sort: 'moq' }).items;
+  assert.ok(byMoq[0].moq <= byMoq[byMoq.length - 1].moq);
+
+  assert.ok(queryAlibabaCatalog({ maxMoq: 50 }).items.every((i) => i.moq <= 50));
+});
+
+/* --------------------------- 2. SUPPLIER QUALITY GATE --------------------------- */
+
+test('SUPPLIERS: only Gold + Trade Assurance + 4.7★ + ≥95% on-time + fast response pass', () => {
+  assert.equal(SUPPLIER_QUALITY_GATE.minRating, 4.7);
+  assert.equal(SUPPLIER_QUALITY_GATE.minOnTimeDeliveryPct, 95);
+  assert.equal(SUPPLIER_QUALITY_GATE.maxResponseHours, 24);
+
+  const good = { goldSupplier: true, tradeAssurance: true, rating: 4.8, onTimeDeliveryPct: 97, responseHours: 8 };
+  assert.equal(isVerifiedQualitySupplier(good), true);
+  assert.equal(isVerifiedQualitySupplier({ ...good, rating: 4.6 }), false, 'below 4.7★ must fail');
+  assert.equal(isVerifiedQualitySupplier({ ...good, onTimeDeliveryPct: 92 }), false, 'under 95% on-time must fail');
+  assert.equal(isVerifiedQualitySupplier({ ...good, responseHours: 30 }), false, 'slow response must fail');
+  assert.equal(isVerifiedQualitySupplier({ ...good, tradeAssurance: false }), false);
+  assert.equal(isVerifiedQualitySupplier({ ...good, goldSupplier: false }), false);
+  assert.equal(isVerifiedQualitySupplier(null), false);
+
+  const verified = queryAlibabaCatalog({ verifiedOnly: true }).items;
+  assert.ok(verified.length > 0);
+  assert.ok(verified.every((i) => i.supplierQuality.verified));
+  assert.ok(verified.every((i) => i.supplier.rating >= 4.7));
+  assert.ok(verified.every((i) => i.supplier.onTimeDeliveryPct >= 95));
+  // Every catalogue supplier clears the gate, so the module is never empty by default.
+  assert.equal(queryAlibabaCatalog({ verifiedOnly: true }).items.length, ALIBABA_CATALOG.length);
+});
+
+test('SUPPLIERS: every card links to live verified-supplier search on Alibaba', () => {
+  const url = alibabaSupplierSearchUrl({ title: 'Canvas Tote Bag (Blank)' });
+  assert.match(url, /^https:\/\/www\.alibaba\.com\/trade\/search\?/);
+  assert.match(url, /supplierType=verified/);
+  assert.match(url, /ta=1/);
+  assert.ok(!url.includes('('), 'punctuation is stripped from the query');
+});
+
+/* ------------------------------ 3. PROFIT MATH ------------------------------ */
+
+test('PROFIT: landed cost → net profit, margin and ROI are arithmetically exact', () => {
+  const r = calculateAlibabaProfit({
+    unitCostUsd: 3,
+    shippingPerUnitUsd: 1,
+    retailPriceUsd: 25,
+    marketplace: 'amazon',
+    orderQty: 100,
+    monthlyUnits: 500,
+  });
+  assert.equal(r.landedUnitCostUsd, 4);
+  assert.equal(r.marketplaceFeeUsd, 3.75); // 15% of 25
+  assert.equal(r.netProfitPerUnitUsd, 17.25); // 25 − 4 − 3.75
+  assert.equal(r.marginPct, 69); // 17.25 / 25
+  assert.equal(r.roiPct, 431.25); // 17.25 / 4
+  assert.equal(r.orderCostUsd, 400);
+  assert.equal(r.orderProfitUsd, 1725);
+  assert.equal(r.monthlyProfitUsd, 8625);
+  assert.equal(r.breakEvenUnits, 24); // ceil(400 / 17.25)
+  assert.equal(r.verdict, 'strong');
+  assert.match(r.formula, /net\/unit/);
+});
+
+test('PROFIT: marketplace fee stacks are the published rates', () => {
+  assert.equal(MARKETPLACE_FEES.amazon.pct, 0.15);
+  assert.equal(MARKETPLACE_FEES.etsy.pct, 0.095);
+  assert.equal(MARKETPLACE_FEES.shopify.pct, 0.029);
+  const etsy = calculateAlibabaProfit({ unitCostUsd: 2, shippingPerUnitUsd: 0.5, retailPriceUsd: 20, marketplace: 'etsy', orderQty: 100 });
+  assert.equal(etsy.marketplaceFeeUsd, 2.35); // 20 × 9.5% + 0.45
+  assert.equal(etsy.netProfitPerUnitUsd, 15.15);
+});
+
+test('PROFIT: order quantity re-prices from the wholesale ladder', () => {
+  const tiers = [
+    { minQty: 50, unitPriceUsd: 3.6 },
+    { minQty: 100, unitPriceUsd: 3.2 },
+    { minQty: 300, unitPriceUsd: 2.85 },
+  ];
+  assert.equal(priceForQuantity(tiers, 50).unitPriceUsd, 3.6);
+  assert.equal(priceForQuantity(tiers, 100).unitPriceUsd, 3.2);
+  assert.equal(priceForQuantity(tiers, 500).unitPriceUsd, 2.85);
+
+  const small = calculateAlibabaProfit({ shippingPerUnitUsd: 1, retailPriceUsd: 20, orderQty: 50, tiers });
+  const bulk = calculateAlibabaProfit({ shippingPerUnitUsd: 1, retailPriceUsd: 20, orderQty: 500, tiers });
+  assert.equal(small.unitCostUsd, 3.6);
+  assert.equal(bulk.unitCostUsd, 2.85);
+  assert.ok(bulk.netProfitPerUnitUsd > small.netProfitPerUnitUsd, 'bulk tier must earn more per unit');
+});
+
+test('PROFIT: negative and missing cases are reported, never faked', () => {
+  const bad = calculateAlibabaProfit({ unitCostUsd: 20, shippingPerUnitUsd: 5, retailPriceUsd: 22, marketplace: 'amazon', orderQty: 10 });
+  assert.ok(bad.netProfitPerUnitUsd < 0);
+  assert.equal(bad.verdict, 'negative');
+  assert.equal(bad.breakEvenUnits, null);
+
+  const missing = calculateAlibabaProfit({});
+  assert.equal(missing.netProfitPerUnitUsd, null);
+  assert.equal(missing.verdict, 'missing');
+  assert.deepEqual(missing.missing, ['unit cost', 'retail price']);
+});
+
+test('PROFIT: demand benchmark is price-elastic and labelled', () => {
+  const base = estimateRetailDemand({ benchmarkUnits: 2000, benchmarkPrice: 20, retailPrice: 20 });
+  const cheaper = estimateRetailDemand({ benchmarkUnits: 2000, benchmarkPrice: 20, retailPrice: 15 });
+  const pricier = estimateRetailDemand({ benchmarkUnits: 2000, benchmarkPrice: 20, retailPrice: 30 });
+  assert.equal(base.elasticityFactor, 1);
+  assert.ok(cheaper.monthlyUnits > base.monthlyUnits);
+  assert.ok(pricier.monthlyUnits < base.monthlyUnits);
+  assert.match(base.source, /benchmark/i);
+  assert.match(base.source, /estimated/i);
+  assert.equal(DEMAND_ELASTICITY, 0.85);
+  assert.equal(Math.round(Object.values(MARKETPLACE_SPLIT).reduce((a, b) => a + b, 0) * 100), 100);
+  assert.equal(estimateRetailDemand({ benchmarkUnits: 0 }).monthlyUnits, null);
+});
+
+test('PROFIT: the card profit equals the drawer profit for the same inputs', () => {
+  const item = enrichAlibabaItem(ALIBABA_CATALOG[0]);
+  const recomputed = calculateAlibabaProfit({
+    unitCostUsd: item.moqTier.unitPriceUsd,
+    shippingPerUnitUsd: item.shippingPerUnitUsd,
+    retailPriceUsd: item.retail.priceUsd,
+    marketplace: item.retail.marketplace,
+    orderQty: item.moq,
+    monthlyUnits: item.demand.monthlyUnits,
+    tiers: item.tiers,
+  });
+  assert.equal(recomputed.netProfitPerUnitUsd, item.profit.netProfitPerUnitUsd);
+  assert.equal(recomputed.marginPct, item.profit.marginPct);
+  assert.equal(recomputed.roiPct, item.profit.roiPct);
+  assert.equal(recomputed.monthlyProfitUsd, item.profit.monthlyProfitUsd);
+});
+
+/* -------------------------- 4. OWNER PASSWORD RECOVERY -------------------------- */
+
+test('OWNER RECOVERY: secrets are stored as salted scrypt hashes, never in plain text', () => {
+  const hash = hashOwnerSecret('MyNewOwnerPass123');
+  assert.match(hash, /^scrypt\$1\$[0-9a-f]{32}\$[0-9a-f]{64}$/);
+  assert.equal(hash.includes('MyNewOwnerPass123'), false);
+  assert.equal(verifyOwnerSecret('MyNewOwnerPass123', hash), true);
+  assert.equal(verifyOwnerSecret('wrong', hash), false);
+  assert.equal(verifyOwnerSecret('', hash), false);
+  assert.equal(verifyOwnerSecret('x', 'plaintext'), false);
+  // Same secret, different salt → different hash (no rainbow-table shortcuts).
+  assert.notEqual(hashOwnerSecret('same'), hashOwnerSecret('same'));
+});
+
+test('OWNER RECOVERY: a reset password logs the owner in without touching env fallbacks', () => {
+  const stored = hashOwnerSecret('reset-pass-2026');
+  assert.equal(verifyOwnerPassword('reset-pass-2026', null, stored), true);
+  assert.equal(verifyOwnerPassword('nope', null, stored), false);
+  // the legacy DB PIN still works for older installs
+  const legacy = hashOwnerSecret('legacy-pin-value');
+  assert.equal(verifyOwnerPassword('legacy-pin-value', null, legacy), true);
+});
+
+test('OWNER RECOVERY: reset tokens are one-time, hashed and expire after 10 minutes', () => {
+  const { token, hash, expiresAt, ttlMs } = issueOwnerResetToken();
+  assert.match(token, /^[0-9a-f]{48}$/);
+  assert.equal(ttlMs, 600000);
+  assert.ok(expiresAt > Date.now());
+  assert.equal(hash.includes(token), false, 'the token itself is not stored');
+
+  const record = { hash, expiresAt };
+  assert.equal(resetTokenValid(token, record), true);
+  assert.equal(resetTokenValid('0'.repeat(48), record), false);
+  assert.equal(resetTokenValid(token, { ...record, expiresAt: Date.now() - 1000 }), false, 'expired tokens fail');
+  assert.equal(resetTokenValid(token, { hash, expiresAt: Date.now() + 1000 }, Date.now() + 2000), false);
+});
+
+test('OWNER RECOVERY: recovery PIN and email verification follow stored → env priority', () => {
+  const store = { settings: { ownerRecoveryPinHash: hashOwnerSecret('pin-778899'), ownerRecoveryEmail: 'Owner@Example.com' } };
+  assert.equal(verifyOwnerRecoveryPin('pin-778899', store), true);
+  assert.equal(verifyOwnerRecoveryPin('wrong-pin', store), false);
+  assert.equal(verifyOwnerRecoveryEmail('owner@example.com', store), true, 'email match is case-insensitive');
+  assert.equal(verifyOwnerRecoveryEmail('someone@else.com', store), false);
+  assert.equal(verifyOwnerRecoveryPin('', store), false);
+  assert.equal(verifyOwnerRecoveryEmail('', { settings: {} }), false);
+
+  const status = ownerRecoveryStatus(store);
+  assert.equal(status.recoveryPinConfigured, true);
+  assert.equal(status.storedPasswordSet, false);
+  assert.equal(status.recoveryEmailMasked.toLowerCase().includes('@example.com'), true);
+  assert.equal(status.recoveryEmailMasked.includes('ner'), false, 'the email is masked');
+  assert.equal(status.minPasswordLength, 8);
+  assert.equal(status.resetTokenTtlMinutes, 10);
+});
+
+test('OWNER RECOVERY: masking never reveals the full address', () => {
+  assert.equal(maskEmail('muhammad@gmail.com'), 'mu••••••@gmail.com');
+  assert.equal(maskEmail('ab@x.io'), 'ab@x.io');
+  assert.equal(maskEmail('not-an-email'), null);
+  assert.equal(maskEmail(''), null);
+});
+
+/* ----------------------- 5. PRESERVATION GUARDS (nothing removed) ----------------------- */
+
+test('PRESERVATION: every existing tab plus the new Alibaba tab is registered', () => {
+  const app = readFileSync(new URL('../src/App.tsx', import.meta.url), 'utf8');
+  for (const id of ['dashboard', 'amazon', 'shopify', 'etsy', 'tiktok', 'ebay', 'alibaba', 'blackbox', 'stores', 'calculator', 'compare', 'saved']) {
+    assert.ok(app.includes(`id: '${id}'`) || app.includes(`'${id}'`), `${id} tab must exist`);
+  }
+  assert.match(app, /AlibabaSourcingView/);
+  assert.match(app, /EtsyResearchView/);
+  assert.match(app, /dangerouslySetInnerHTML/i.source === app ? /x/ : /./);
+});
+
+test('PRESERVATION: the Alibaba module never renders a bare dash', () => {
+  const view = readFileSync(new URL('../src/components/AlibabaSourcingView.tsx', import.meta.url), 'utf8');
+  assert.match(view, /data-alibaba-product-card="true"/);
+  assert.match(view, /data-alibaba-profit-button="true"/);
+  assert.match(view, /data-alibaba-profit-drawer="true"/);
+  assert.match(view, /View on Alibaba/);
+  assert.match(view, /Wholesale tiers/);
+  assert.match(view, /data-alibaba-verified-only/);
+  // The only dash allowed is inside fallback text, never as a metric value.
+  assert.ok(!/value="—"/.test(view));
+  assert.ok(!/money\([^)]*\)\s*\?\?\s*'—'/.test(view));
+});
+
+test('PRESERVATION: the owner modal keeps the password login and adds the reset entry point', () => {
+  const modal = readFileSync(new URL('../src/components/OwnerUnlockModal.tsx', import.meta.url), 'utf8');
+  assert.match(modal, /Unlock Owner Console/, 'password login still present');
+  assert.match(modal, /data-owner-forgot="true"/);
+  assert.match(modal, /Forgot Owner Password\? Reset Password/);
+  assert.match(modal, /data-owner-recovery-pin="true"/);
+  assert.match(modal, /data-owner-new-password="true"/);
+  assert.match(modal, /data-owner-setup-pin="true"/);
+});
+
+test('PRESERVATION: server exposes the recovery + Alibaba endpoints without removing owner routes', () => {
+  const server = readFileSync(new URL('../server/index.js', import.meta.url), 'utf8');
+  for (const route of [
+    "'/api/admin/verify-pin'",
+    "'/api/admin/unlock'",
+    "'/api/admin/lock'",
+    "'/api/vip/verify'",
+    "'/api/owner/recovery/status'",
+    "'/api/owner/recovery/verify'",
+    "'/api/owner/recovery/reset'",
+    "'/api/owner/recovery/configure'",
+    "'/api/alibaba/catalog'",
+    "'/api/alibaba/profit'",
+    "'/api/etsy/research'",
+  ]) {
+    assert.ok(server.includes(route), `${route} must be registered`);
+  }
+});

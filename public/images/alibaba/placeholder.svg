@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 600" width="800" height="600" role="img" aria-label="Wholesale sourcing placeholder">
+  <rect width="800" height="600" fill="#0F1614"/>
+  <g fill="none" stroke="#22c55e" stroke-opacity=".55" stroke-width="10" stroke-linejoin="round">
+    <path d="M330 250 L400 215 L470 250 L470 350 L400 385 L330 350 Z"/>
+    <path d="M330 250 L400 285 L470 250"/>
+    <path d="M400 285 L400 385"/>
+  </g>
+  <text x="400" y="450" text-anchor="middle" font-family="system-ui,sans-serif" font-size="26" letter-spacing="4" fill="#E2E8E5">ALIBABA SOURCING</text>
+  <text x="400" y="486" text-anchor="middle" font-family="system-ui,sans-serif" font-size="18" fill="#7C8B85">open the live listing for photos</text>
+</svg>

@@ -57,10 +57,24 @@ import {
   computeEtsyIndexMomentum,
   POD_BASE_COSTS as ETSY_POD_BASE_COSTS,
 } from './engines/etsyEngine.js';
+import { ALIBABA_CATEGORIES, ALIBABA_CATALOG, SUPPLIER_QUALITY_GATE, queryAlibabaCatalog, enrichAlibabaItem } from './engines/alibabaEngine.js';
+import { calculateAlibabaProfit } from '../src/utils/alibabaProfit.js';
 import { probeEtsyFreeSources } from './engines/etsyIndexProbe.js';
 import { REFERENCE_CATALOG } from '../api/_data/catalog.js';
 import { SEED_PRODUCTS, SEED_COUNTS } from '../api/_data/seedCatalog.js';
-import { verifyOwnerPassword, ownerPasswordConfigured, getServerScraperKeys, envProviderKeysPresent } from './security.js';
+import {
+  verifyOwnerPassword,
+  ownerPasswordConfigured,
+  getServerScraperKeys,
+  envProviderKeysPresent,
+  hashOwnerSecret,
+  verifyOwnerRecoveryPin,
+  verifyOwnerRecoveryEmail,
+  ownerRecoveryStatus,
+  maskEmail,
+  issueOwnerResetToken,
+  resetTokenValid,
+} from './security.js';
 import { createRateLimiter, startRateLimitJanitor } from './rateLimit.js';
 import { flushNow, persistStatus, waitForPendingWrites, loadRemoteStore, saveRemoteStore } from './persist.js';
 import {
@@ -1635,7 +1649,7 @@ export function createApp() {
   const unlockOwner = (req, res, rawPin) => {
     const pin = String(rawPin || '').trim();
     const dbPin = readStore().settings?.adminPin;
-    if (!verifyAdminPin(pin) && !verifyOwnerPassword(pin, dbPin)) {
+    if (!verifyAdminPin(pin) && !verifyOwnerPassword(pin, dbPin, readStore().settings?.ownerPasswordHash)) {
       return res.status(401).json({ verified: false, error: 'Incorrect Owner PIN.' });
     }
     // If owner is logged into an account, permanently mark that account Pro (Free Forever for owner!)
@@ -1679,7 +1693,7 @@ export function createApp() {
   const checkVipPassword = (req) => {
     const input = req.body?.password ?? req.query?.password ?? req.query?.pin ?? '';
     const store = readStore();
-    return verifyOwnerPassword(input, store.settings?.adminPin);
+    return verifyOwnerPassword(input, store.settings?.adminPin, store.settings?.ownerPasswordHash);
   };
 
   // JSON API (used by the VIP modal)
@@ -1725,7 +1739,10 @@ export function createApp() {
   app.get('/api/admin/unlock', (req, res) => {
     const wantsRedirect = req.query?.redirect !== undefined || !req.headers.accept?.includes('application/json');
     const pin = req.query?.pin || req.query?.owner;
-    if (verifyAdminPin(String(pin || '').trim()) || verifyOwnerPassword(String(pin || '').trim(), readStore().settings?.adminPin)) {
+    if (
+      verifyAdminPin(String(pin || '').trim()) ||
+      verifyOwnerPassword(String(pin || '').trim(), readStore().settings?.adminPin, readStore().settings?.ownerPasswordHash)
+    ) {
       // register device session + cookie, then send the browser back to the app
       const session = registerOwnerDevice(req, 365 * 24 * 60 * 60 * 1000);
       const cid = session.key;
@@ -1775,6 +1792,177 @@ export function createApp() {
       : 'Path=/; Max-Age=0; HttpOnly; SameSite=Lax';
     res.setHeader('Set-Cookie', `ecom_owner=; ${cookieAttrs}`);
     res.json({ locked: true });
+  });
+
+  // ==================== OWNER PASSWORD RECOVERY / RESET ====================
+  // Three steps, all server-side and rate-limited:
+  //   1. GET  /api/owner/recovery/status  → which recovery methods are live (nothing secret)
+  //   2. POST /api/owner/recovery/verify  → recovery PIN (or recovery email) → one-time reset token
+  //   3. POST /api/owner/recovery/reset   → new owner password (scrypt-hashed) + immediate unlock
+  // Plus POST /api/owner/recovery/configure, which is only allowed for an already-unlocked owner:
+  // it stores the recovery PIN / email so a forgotten password is never a lock-out.
+  const ownerResetAttempts = new Map(); // ip → { count, firstAt }
+  const OWNER_RESET_WINDOW_MS = 15 * 60 * 1000;
+  const OWNER_RESET_MAX_ATTEMPTS = 6;
+  const ownerResetTokens = new Map(); // tokenId → { hash, expiresAt, ip }
+
+  const resetAttemptState = (ip) => {
+    const key = String(ip || 'unknown');
+    const now = Date.now();
+    const entry = ownerResetAttempts.get(key);
+    if (!entry || now - entry.firstAt > OWNER_RESET_WINDOW_MS) {
+      const fresh = { count: 0, firstAt: now };
+      ownerResetAttempts.set(key, fresh);
+      return { key, entry: fresh };
+    }
+    return { key, entry };
+  };
+
+  const isOwnerRequest = (req) => {
+    const sid = currentOwnerSessionId(req);
+    if (!sid) return false;
+    try {
+      const session = listOwnerSessions().find((x) => x.session_id === sid && !x.revoked);
+      return Boolean(session && Number(session.expires_at || 0) > Date.now());
+    } catch {
+      return false;
+    }
+  };
+
+  app.get('/api/owner/recovery/status', (req, res) => {
+    res.json({ ok: true, ...ownerRecoveryStatus(readStore()), unlocked: isOwnerRequest(req) });
+  });
+
+  app.post('/api/owner/recovery/verify', (req, res) => {
+    const ip = getRequestIp(req);
+    const { entry } = resetAttemptState(ip);
+    if (entry.count >= OWNER_RESET_MAX_ATTEMPTS) {
+      return res.status(429).json({
+        ok: false,
+        error: 'Too many recovery attempts. Wait 15 minutes, then try again.',
+      });
+    }
+    entry.count += 1;
+    const store = readStore();
+    const status = ownerRecoveryStatus(store);
+    const pin = String(req.body?.recoveryPin || '').trim();
+    const email = String(req.body?.email || '').trim();
+
+    if (!status.recoveryPinConfigured && !status.recoveryEmail) {
+      return res.status(400).json({
+        ok: false,
+        code: 'no_recovery_method',
+        error:
+          'No recovery method is configured yet. Sign in with the owner password once and set a recovery PIN, or set OWNER_RECOVERY_PIN / OWNER_EMAIL in the server environment.',
+        status,
+      });
+    }
+
+    const pinOk = pin && verifyOwnerRecoveryPin(pin, store);
+    const emailOk = email && verifyOwnerRecoveryEmail(email, store);
+    // Both factors when both are configured; one factor when that is all the owner has set up.
+    const ok = status.recoveryPinConfigured && status.recoveryEmail ? pinOk && emailOk : pinOk || emailOk;
+
+    if (!ok) {
+      return res.status(401).json({ ok: false, error: 'Recovery details did not match. Check the PIN and email.' });
+    }
+
+    const { token, hash, expiresAt, ttlMs } = issueOwnerResetToken();
+    ownerResetTokens.set(token.slice(0, 12), { hash, expiresAt, ip });
+    if (ownerResetTokens.size > 30) ownerResetTokens.delete(ownerResetTokens.keys().next().value);
+    return res.json({
+      ok: true,
+      resetToken: token,
+      expiresInMinutes: ttlMs / 60000,
+      message: 'Verified. Set a new owner password now.',
+    });
+  });
+
+  app.post('/api/owner/recovery/reset', (req, res) => {
+    const { resetToken = '', newPassword = '', recoveryPin = '', recoveryEmail = '' } = req.body || {};
+    const record = ownerResetTokens.get(String(resetToken).slice(0, 12));
+    if (!record || !resetTokenValid(resetToken, record)) {
+      return res.status(401).json({ ok: false, error: 'This reset link expired. Start the recovery again.' });
+    }
+    const password = String(newPassword || '');
+    if (password.trim().length < 8) {
+      return res.status(400).json({ ok: false, error: 'Choose a password with at least 8 characters.' });
+    }
+    const store = readStore();
+    store.settings = store.settings || {};
+    store.settings.ownerPasswordHash = hashOwnerSecret(password);
+    store.settings.ownerPasswordUpdatedAt = new Date().toISOString();
+    // Optionally rotate the recovery credentials in the same step.
+    if (String(recoveryPin).trim().length >= 6) store.settings.ownerRecoveryPinHash = hashOwnerSecret(recoveryPin);
+    if (String(recoveryEmail).trim()) store.settings.ownerRecoveryEmail = String(recoveryEmail).trim();
+    writeStore(store);
+    ownerResetTokens.delete(String(resetToken).slice(0, 12));
+
+    // Immediately unlock this device so the owner is never stuck on the login screen.
+    const session = registerOwnerDevice(req, 30 * 24 * 60 * 60 * 1000);
+    const host = String(req.headers.host || '');
+    const isLocalhost = /^(127\.0\.0\.1|localhost)(:\d+)?$/i.test(host);
+    const isHttps = !isLocalhost || req.secure || req.headers['x-forwarded-proto'] === 'https';
+    const cookieAttrs = isHttps
+      ? 'Path=/; Max-Age=2592000; HttpOnly; SameSite=None; Secure; Partitioned'
+      : 'Path=/; Max-Age=2592000; HttpOnly; SameSite=Lax';
+    res.setHeader('Set-Cookie', `ecom_owner=${encodeURIComponent(signOwnerCookieToken(session.session_id))}; ${cookieAttrs}`);
+    console.log(`[owner-recovery] password reset + auto-unlock ip=${getRequestIp(req)}`);
+    res.json({
+      verified: true,
+      ownerUnlimited: true,
+      status: ownerRecoveryStatus(readStore()),
+      message: 'Owner password updated. This device is now unlocked.',
+    });
+  });
+
+  // Set or rotate the recovery PIN / email — requires an unlocked owner session, or the current
+  // owner password (so it works straight after an environment-password login too).
+  app.post('/api/owner/recovery/configure', (req, res) => {
+    const store = readStore();
+    const currentPassword = String(req.body?.currentPassword || '');
+    const passwordOk =
+      currentPassword &&
+      verifyOwnerPassword(currentPassword, store.settings?.adminPin, store.settings?.ownerPasswordHash);
+    if (!isOwnerRequest(req) && !passwordOk) {
+      return res.status(403).json({
+        ok: false,
+        error: 'Unlock Owner Mode first (or confirm the current owner password) to set a recovery method.',
+      });
+    }
+    const recoveryPin = String(req.body?.recoveryPin || '').trim();
+    const email = String(req.body?.recoveryEmail || '').trim();
+    if (recoveryPin && recoveryPin.length < 6) {
+      return res.status(400).json({ ok: false, error: 'Recovery PIN needs at least 6 characters.' });
+    }
+    if (email && !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) {
+      return res.status(400).json({ ok: false, error: 'Enter a valid recovery email address.' });
+    }
+    if (!recoveryPin && !email) {
+      return res.status(400).json({ ok: false, error: 'Enter a recovery PIN and/or a recovery email.' });
+    }
+    store.settings = store.settings || {};
+    if (recoveryPin) store.settings.ownerRecoveryPinHash = hashOwnerSecret(recoveryPin);
+    if (email) store.settings.ownerRecoveryEmail = email;
+    store.settings.ownerRecoveryUpdatedAt = new Date().toISOString();
+    writeStore(store);
+    const status = ownerRecoveryStatus(readStore());
+    res.json({
+      ok: true,
+      status,
+      message: `Recovery ${recoveryPin ? 'PIN' : 'email'} saved${email && recoveryPin ? ' and email saved' : ''}. You can now reset a forgotten owner password${
+        email ? ` (${maskEmail(email)})` : ''
+      }.`,
+    });
+  });
+
+  // View-only: confirms which owner password source is live (never reveals the password itself).
+  app.get('/api/owner/password/status', (req, res) => {
+    const store = readStore();
+    if (!isOwnerRequest(req)) {
+      return res.status(403).json({ ok: false, error: 'Owner Mode must be unlocked first.' });
+    }
+    res.json({ ok: true, ...ownerRecoveryStatus(store) });
   });
 
   // Search unified catalog (Real Live Shopify Stores + Custom Imported Shopify Stores + Real Amazon Catalog + Per-User Saved)
@@ -3081,6 +3269,68 @@ export function createApp() {
       });
     } catch (err) {
       res.status(400).json({ error: err.message || 'Marketplace search failed.' });
+    }
+  });
+
+  // ============================================================================
+  //   ALIBABA SOURCING & PRODUCT RESEARCH  (additive module)
+  //   GET  /api/alibaba/catalog  → 8-category wholesale catalogue + demand benchmark
+  //   POST /api/alibaba/profit   → landed cost → net profit / margin / ROI / monthly profit
+  //   Data: curated sourcing reference catalogue (tiers/MOQ are typical published ranges) and
+  //   a labelled Amazon/Etsy/Shopify demand benchmark. Every item links to live Alibaba search.
+  // ============================================================================
+  app.get('/api/alibaba/catalog', (req, res) => {
+    try {
+      const payload = queryAlibabaCatalog({
+        category: req.query.category || req.query.cat || 'all',
+        q: req.query.q || req.query.query || '',
+        verifiedOnly: String(req.query.verifiedOnly ?? 'true') !== 'false',
+        minRating: req.query.minRating,
+        minOnTimeDelivery: req.query.minOnTimeDelivery,
+        maxResponseHours: req.query.maxResponseHours,
+        maxMoq: req.query.maxMoq,
+        sort: req.query.sort || 'profit',
+      });
+      res.json({
+        ok: true,
+        ...payload,
+        catalogueSize: ALIBABA_CATALOG.length,
+        categoryList: ALIBABA_CATEGORIES,
+        supplierGate: SUPPLIER_QUALITY_GATE,
+        fetchedAt: new Date().toISOString(),
+      });
+    } catch (err) {
+      res.status(500).json({ ok: false, error: err.message || 'Alibaba catalogue failed', items: [] });
+    }
+  });
+
+  app.post('/api/alibaba/profit', (req, res) => {
+    try {
+      const {
+        id = null,
+        unitCostUsd,
+        shippingPerUnitUsd,
+        retailPriceUsd,
+        marketplace,
+        orderQty,
+        monthlyUnits,
+        extraCostPerUnitUsd,
+      } = req.body || {};
+      const base = id ? ALIBABA_CATALOG.find((x) => x.id === id) : null;
+      const enriched = base ? enrichAlibabaItem(base) : null;
+      const result = calculateAlibabaProfit({
+        unitCostUsd: unitCostUsd ?? enriched?.moqTier?.unitPriceUsd ?? null,
+        shippingPerUnitUsd: shippingPerUnitUsd ?? enriched?.shippingPerUnitUsd ?? 0,
+        retailPriceUsd: retailPriceUsd ?? enriched?.retail?.priceUsd ?? null,
+        marketplace: marketplace || enriched?.retail?.marketplace || 'amazon',
+        orderQty: orderQty ?? enriched?.moq ?? 100,
+        monthlyUnits: monthlyUnits ?? enriched?.demand?.monthlyUnits ?? null,
+        extraCostPerUnitUsd: extraCostPerUnitUsd ?? 0,
+        tiers: enriched?.tiers || null,
+      });
+      res.json({ ok: true, result, item: enriched ? { id: enriched.id, title: enriched.title } : null });
+    } catch (err) {
+      res.status(500).json({ ok: false, error: err.message || 'Alibaba profit calculation failed' });
     }
   });
 
