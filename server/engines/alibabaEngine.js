@@ -98,7 +98,8 @@ const SUPPLIERS = [
   { label: "Wenzhou sunglasses manufacturer", city: "Wenzhou", category: "eyewear", years: 9, rating: 4.79, onTimeDeliveryPct: 96.5, responseHours: 7 },
   { label: "Shaoxing textile mill", city: "Shaoxing", category: "fabric_textiles", years: 15, rating: 4.88, onTimeDeliveryPct: 98.1, responseHours: 4 },
   { label: "Nantong fabric manufacturer", city: "Nantong", category: "fabric_textiles", years: 10, rating: 4.77, onTimeDeliveryPct: 96.1, responseHours: 9 },
-  { label: "Jinjiang shoe factory", city: "Jinjiang", category: "footwear", years: 14, rating: 4.87, onTimeDeliveryPct: 97.6, responseHours: 5 },
+  { label: "Jinjiang Footwear Manufacturer", city: "Jinjiang", category: "footwear", years: 14, rating: 4.87, onTimeDeliveryPct: 97.6, responseHours: 5 },
+  { label: "Wenzhou Shoe Factory", city: "Wenzhou", category: "footwear", years: 11, rating: 4.84, onTimeDeliveryPct: 96.9, responseHours: 6 },
   { label: "Dongguan footwear OEM", city: "Dongguan", category: "footwear", years: 9, rating: 4.78, onTimeDeliveryPct: 96.4, responseHours: 8 },
   { label: "Foshan furniture factory", city: "Foshan", category: "furniture_office", years: 16, rating: 4.85, onTimeDeliveryPct: 97.4, responseHours: 6 },
   { label: "Anji office chair manufacturer", city: "Anji", category: "furniture_office", years: 12, rating: 4.82, onTimeDeliveryPct: 96.9, responseHours: 7 },
@@ -231,6 +232,17 @@ export const FAMILY_IMAGE = {
   solarpanel: "solar-panel.jpg",
   drone: "drone-camera.jpg",
   officechair: "office-chair.jpg",
+  loafers: "footwear-loafers.jpg",
+  slippers: "footwear-slippers.jpg",
+  running: "footwear-running.jpg",
+  jacket: "apparel-jacket.jpg",
+  diaperbag: "baby-diaperbag.jpg",
+  phonecase: "phones-case.jpg",
+  guitar: "musical-guitar.jpg",
+  fabricroll: "fabric-roll.jpg",
+  buildinghardware: "building-hardware.jpg",
+  securitycam: "security-camera.jpg",
+  placeholder: "placeholder.svg",
 };
 
 /**
@@ -305,7 +317,7 @@ const CABINET = {
     ["Foldable Baby Play Mat (XPE, 200x150)", "babybath", 12.8, 1.6, 20, 54.99, 1400, "amazon", "baby play mat foldable xpe floor nursery"],
     ["Foldable Baby Bath Tub (Non-Slip)", "babybath", 9.4, 1.3, 25, 44.99, 1600, "amazon", "baby bath tub foldable non slip newborn"],
     ["Silicone Bib & Feeding Set (BPA-Free)", "babybath", 3.6, 0.3, 40, 22.99, 1900, "amazon", "silicone bib feeding set baby bpa free"],
-    ["Diaper Bag Backpack (Insulated, USB Port)", "backpack", 13.2, 0.9, 20, 54.99, 2000, "amazon", "diaper bag backpack insulated usb baby"],
+    ["Diaper Bag Backpack (Insulated, USB Port)", "diaperbag", 13.2, 0.9, 20, 54.99, 2000, "amazon", "diaper bag backpack insulated usb baby"],
   ],
   bags_travel: [
     ["12oz Cotton Canvas Tote Bag with Reinforced Handles", "tote", 1.95, 0.19, 50, 14.99, 2900, "etsy", "tote tote canvas bag shopper reusable"],
@@ -336,9 +348,9 @@ const CABINET = {
     ["Silicone Face Cleansing Brush (USB)", "brushes", 2.6, 0.12, 40, 21.99, 1500, "amazon", "facial cleansing brush silicone usb skincare"],
   ],
   building_materials: [
-    ["Stainless Steel Door Handle Set (Lever, Pair)", "toolset", 4.8, 0.62, 20, 29.99, 1200, "amazon", "door handle stainless lever hardware building"],
+    ["Stainless Steel Door Handle Set (Lever, Pair)", "buildinghardware", 4.8, 0.62, 20, 29.99, 1200, "amazon", "door handle stainless lever hardware building"],
     ["Heavy-Duty Mortise Lock Set with 3 Keys", "toolset", 6.2, 0.85, 20, 34.99, 900, "amazon", "mortise lock set keys door hardware security"],
-    ["Soft-Close Cabinet Hinges 35mm (10-pc)", "toolset", 3.1, 0.42, 50, 18.99, 1400, "amazon", "cabinet hinge soft close hardware kitchen"],
+    ["Soft-Close Cabinet Hinges 35mm (10-pc)", "buildinghardware", 3.1, 0.42, 50, 18.99, 1400, "amazon", "cabinet hinge soft close hardware kitchen"],
     ["Aluminium Drawer Pulls 128mm (10-pc)", "toolset", 2.6, 0.3, 50, 16.99, 1300, "amazon", "drawer pulls aluminium cabinet hardware handle"],
     ["Wall Anchor & Screw Kit (200-pc)", "screwdriverset", 2.9, 0.4, 40, 17.99, 1500, "amazon", "wall anchor screw kit hardware fasteners"],
     ["Tile Leveling System Clips (500-pc)", "toolset", 4.4, 0.55, 30, 22.99, 900, "amazon", "tile leveling clips system building construction"],
@@ -406,9 +418,9 @@ const CABINET = {
     ["Photochromic Sunglasses (Auto-Tint)", "sunglasses", 3.6, 0.09, 30, 27.99, 1200, "amazon", "photochromic sunglasses auto tint eyewear"],
   ],
   fabric_textiles: [
-    ["Cotton Jersey Fabric Roll 180gsm (per metre)", "tshirt", 1.9, 0.32, 100, 7.99, 1600, "etsy", "cotton jersey fabric roll textile material"],
+    ["Cotton Jersey Fabric Roll 180gsm (per metre)", "fabricroll", 1.9, 0.32, 100, 7.99, 1600, "etsy", "cotton jersey fabric roll textile material"],
     ["Organic Muslin Fabric Bolt 150cm Wide", "babyblanket", 3.4, 0.36, 50, 13.99, 1200, "etsy", "organic muslin fabric bolt textile woven"],
-    ["Heavy Canvas Fabric 12oz (Natural)", "tote", 2.6, 0.6, 50, 11.99, 1100, "etsy", "canvas fabric heavy cotton textile material"],
+    ["Heavy Canvas Fabric 12oz (Natural)", "fabricroll", 2.6, 0.6, 50, 11.99, 1100, "etsy", "canvas fabric heavy cotton textile material"],
     ["Anti-Pill Fleece Fabric Roll 300gsm", "hoodie", 3.1, 0.66, 40, 13.99, 1000, "etsy", "fleece fabric roll antipill textile warm"],
     ["2x1 Rib Knit Fabric (Cuffing)", "tshirt", 2.2, 0.38, 60, 9.99, 1100, "etsy", "rib knit fabric cuffing textile trim"],
     ["Quilted Padded Lining Fabric (per metre)", "hoodie", 2.8, 0.44, 50, 11.99, 900, "etsy", "quilted padded lining fabric textile warm"],
@@ -422,16 +434,16 @@ const CABINET = {
   footwear: [
     ["Chunky White Leather Sneakers (Unisex)", "sneakers", 11.8, 0.88, 20, 49.99, 2400, "amazon", "sneakers white leather chunky unisex shoes"],
     ["Retro Canvas Sneakers Low-Top (Custom Print)", "sneakers", 7.4, 0.62, 30, 32.99, 2200, "shopify", "canvas sneakers low top retro shoes print"],
-    ["Performance Running Shoes Mesh (Breathable)", "sneakers", 13.2, 0.72, 20, 54.99, 1900, "amazon", "running shoes mesh breathable sport sneakers"],
+    ["Performance Running Shoes Mesh (Breathable)", "running", 13.2, 0.72, 20, 54.99, 1900, "amazon", "running shoes mesh breathable sport sneakers"],
     ["Slip-On Knit Sneakers (Lightweight)", "sneakers", 8.6, 0.55, 25, 36.99, 1700, "shopify", "slip on knit sneakers lightweight shoes"],
-    ["Genuine Leather Penny Loafers", "boots", 14.6, 0.82, 20, 59.99, 1200, "amazon", "loafers leather penny formal shoes"],
+    ["Genuine Leather Penny Loafers", "loafers", 14.6, 0.82, 20, 59.99, 1200, "amazon", "loafers leather penny formal shoes"],
     ["Suede Chelsea Boots (Elastic Side)", "boots", 17.2, 1.05, 15, 69.99, 1100, "amazon", "chelsea boots suede elastic ankle shoes"],
     ["Waterproof Hiking Boots (Lace-Up)", "boots", 19.8, 1.25, 15, 79.99, 900, "amazon", "hiking boots waterproof lace up outdoor shoes"],
     ["Steel-Toe Ankle Work Boots (Safety)", "boots", 21.4, 1.4, 10, 84.99, 700, "amazon", "work boots steel toe safety ankle"],
     ["Minimal Leather Slide Sandals", "sandals", 6.2, 0.42, 30, 29.99, 1800, "shopify", "slide sandals leather minimal summer shoes"],
     ["Sport Sandals with Adjustable Straps", "sandals", 7.8, 0.52, 25, 34.99, 1500, "amazon", "sport sandals adjustable straps outdoor shoes"],
-    ["EVA Cloud Slippers (Anti-Slip, Unisex)", "sandals", 2.6, 0.28, 40, 16.99, 2600, "amazon", "eva slippers cloud anti slip home shoes"],
-    ["Memory Foam Fleece House Slippers", "sandals", 3.4, 0.32, 40, 19.99, 2200, "amazon", "memory foam slippers fleece house shoes"],
+    ["EVA Cloud Slippers (Anti-Slip, Unisex)", "slippers", 2.6, 0.28, 40, 16.99, 2600, "amazon", "eva slippers cloud anti slip home shoes"],
+    ["Memory Foam Fleece House Slippers", "slippers", 3.4, 0.32, 40, 19.99, 2200, "amazon", "memory foam slippers fleece house shoes"],
   ],
   furniture_office: [
     ["Ergonomic Mesh Office Chair with Headrest", "officechair", 42.0, 12.5, 10, 169.99, 900, "amazon", "office chair ergonomic mesh ergonomic desk"],
@@ -445,7 +457,7 @@ const CABINET = {
     ["Kitchen Bar Stool Set of 2 (Metal Legs)", "officechair", 32.0, 11.0, 10, 129.99, 600, "amazon", "bar stool set metal legs kitchen furniture"],
     ["Floating Wall Shelf Oak (3-tier)", "officechair", 9.8, 3.2, 20, 42.99, 700, "etsy", "wall shelf floating oak furniture decor"],
     ["Bedside Nightstand with Drawer (White)", "officechair", 21.0, 9.5, 15, 84.99, 550, "amazon", "nightstand bedside drawer furniture bedroom"],
-    ["Shoe Rack Organiser 4-tier (Bamboo)", "officechair", 8.4, 3.6, 20, 36.99, 800, "amazon", "shoe rack organiser bamboo entryway furniture"],
+    ["Shoe Rack Organiser 4-tier (Bamboo)", "sneakers", 8.4, 3.6, 20, 36.99, 800, "amazon", "shoe rack organiser bamboo entryway furniture"],
   ],
   gifts_crafts: [
     ["Scented Soy Candle Gift Box (3 Jars)", "candle", 5.4, 0.62, 25, 34.99, 1600, "etsy", "candle gift box soy scented set"],
@@ -569,7 +581,7 @@ const CABINET = {
     ["Pocket Guitar Headphone Amp (Rechargeable)", "powerbank", 5.4, 0.1, 40, 24.99, 1100, "amazon", "headphone amp guitar pocket rechargeable music"],
     ["Audio Cable Set XLR & 6.35mm (6-pc)", "polybag", 4.6, 0.42, 30, 22.99, 1000, "amazon", "audio cable set xlr jack music studio"],
     ["Instrument Stand Folding (Universal)", "multitool", 6.2, 1.1, 25, 27.99, 900, "amazon", "instrument stand folding guitar universal music"],
-    ["Guitar Capo & Pick Set (Aluminium)", "multitool", 1.9, 0.07, 60, 12.99, 1600, "amazon", "guitar capo pick set aluminium music"],
+    ["Guitar Capo & Pick Set (Aluminium)", "guitar", 1.9, 0.07, 60, 12.99, 1600, "amazon", "guitar capo pick set aluminium music"],
     ["Karaoke Microphone Bluetooth (LED)", "earbuds", 7.2, 0.28, 30, 32.99, 1700, "amazon", "karaoke microphone bluetooth led music party"],
     ["Music Stand Adjustable (Foldable Metal)", "officechair", 8.4, 1.4, 20, 34.99, 700, "amazon", "music stand adjustable foldable sheet music"],
   ],
@@ -616,8 +628,8 @@ const CABINET = {
     ["Interactive Dog Puzzle Toy (Slow Feeder)", "dog", 3.4, 0.32, 40, 21.99, 1500, "amazon", "dog puzzle toy interactive slow feeder pet"],
   ],
   phones_accessories: [
-    ["MagSafe Clear Phone Case (Anti-Yellow)", "powerbank", 2.4, 0.05, 50, 17.99, 2600, "amazon", "phone case magsafe clear iphone accessory"],
-    ["Tempered Glass Screen Protector (3-pack)", "powerbank", 1.1, 0.04, 100, 11.99, 3000, "amazon", "screen protector tempered glass phone accessory"],
+    ["MagSafe Clear Phone Case (Anti-Yellow)", "phonecase", 2.4, 0.05, 50, 17.99, 2600, "amazon", "phone case magsafe clear iphone accessory"],
+    ["Tempered Glass Screen Protector (3-pack)", "phonecase", 1.1, 0.04, 100, 11.99, 3000, "amazon", "screen protector tempered glass phone accessory"],
     ["20W USB-C Fast Charger (Compact)", "powerbank", 3.2, 0.07, 50, 19.99, 2400, "amazon", "usb-c charger 20w fast compact phone"],
     ["Braided USB-C Cable 2m (60W, 2-pack)", "polybag", 2.9, 0.14, 50, 18.99, 2300, "amazon", "usb-c cable braided 60w fast charge"],
     ["Magnetic Car Phone Holder (MagSafe Ring)", "carmount", 2.1, 0.09, 50, 16.99, 2000, "amazon", "car phone holder magnetic magsafe ring"],
@@ -630,8 +642,8 @@ const CABINET = {
     ["Phone Screen Cleaning Kit (5-pc)", "screwdriverset", 1.8, 0.1, 60, 12.99, 1600, "amazon", "phone screen cleaning kit accessory spray"],
   ],
   security_cctv: [
-    ["2K WiFi Security Camera (Indoor, Pan/Tilt)", "babymonitor", 12.6, 0.36, 20, 49.99, 1900, "amazon", "wifi security camera indoor pan tilt 2k cctv"],
-    ["4MP Outdoor CCTV Camera (IP66, Night Vision)", "babymonitor", 18.4, 0.62, 15, 69.99, 1400, "amazon", "outdoor cctv camera ip66 night vision 4mp"],
+    ["2K WiFi Security Camera (Indoor, Pan/Tilt)", "securitycam", 12.6, 0.36, 20, 49.99, 1900, "amazon", "wifi security camera indoor pan tilt 2k cctv"],
+    ["4MP Outdoor CCTV Camera (IP66, Night Vision)", "securitycam", 18.4, 0.62, 15, 69.99, 1400, "amazon", "outdoor cctv camera ip66 night vision 4mp"],
     ["Wireless NVR Kit 4-Channel + 2 Cameras", "babymonitor", 62.0, 3.2, 10, 219.99, 700, "amazon", "nvr kit wireless 4 channel cameras cctv"],
     ["Solar Security Camera (Wireless, 4G)", "babymonitor", 44.0, 1.4, 10, 159.99, 800, "amazon", "solar security camera wireless 4g cctv"],
     ["Video Doorbell 1080P (Two-Way Audio)", "babymonitor", 21.0, 0.42, 20, 79.99, 1300, "amazon", "video doorbell 1080p two way audio camera"],
@@ -910,6 +922,212 @@ const ENRICHED_BY_CATEGORY = ENRICHED.reduce((acc, item) => {
  * `page` is 1-based; `items` is the requested page, `hasMore` drives the "Load More" button.
  */
 /**
+ * SMART KEYWORD LAYER — spell-correction + category detection
+ * ------------------------------------------------------------------------------------------
+ * "shose", "babby", "watchs", "tshirt" and "bag" must land in the right vertical (and therefore
+ * show the right photography), never in a hashed fallback. Three steps:
+ *   1. SPELL_FIXES         — hand-mapped typos and shorthands (tshirt → t-shirt, shose → shoes …)
+ *   2. Levenshtein repair  — any remaining token within edit distance 1/2 of a lexicon word
+ *   3. LEXICON scoring     — every token votes for a category, longest/most specific word wins
+ */
+
+/** Hand-mapped typo / shorthand dictionary (highest confidence). */
+const SPELL_FIXES = {
+  shose: 'shoes', shoose: 'shoes', shoeses: 'shoes', shoez: 'shoes', shooes: 'shoes', shoses: 'shoes',
+  snekers: 'sneakers', snikers: 'sneakers', sneekers: 'sneakers', sneaker: 'sneakers',
+  bootz: 'boots', bots: 'boots', loafer: 'loafers', sandle: 'sandals', sandels: 'sandals',
+  sliper: 'slippers', slippers1: 'slippers', footwear1: 'footwear',
+  babby: 'baby', bably: 'baby', babe: 'baby', aby: 'baby', babby1: 'baby', infat: 'infant',
+  stroler: 'stroller', strollers1: 'stroller', pram1: 'pram', cribs1: 'crib', diaperbag: 'diaper',
+  watchs: 'watches', wath: 'watch', watch1: 'watch', watche: 'watch', jewlery: 'jewelry',
+  neckles: 'necklace', bracelette: 'bracelet', earings: 'earrings', ring1: 'ring',
+  tshirt: 't-shirt', tshirts: 't-shirts', tee1: 'tee', tshort: 't-shirt', hoody: 'hoodie',
+  hoodys: 'hoodies', hoodeis: 'hoodies', sweatShirt: 'sweatshirt', jaket: 'jacket', jackets1: 'jacket',
+  bag1: 'bags', bages: 'bags', handbag1: 'handbag', backpak: 'backpack', lugage: 'luggage',
+  suittcase: 'suitcase', wallett: 'wallet', totes1: 'tote',
+  earbud: 'earbuds', airbuds: 'earbuds', erabuds: 'earbuds', headfones: 'headphones',
+  powerbank: 'power bank', powerbanks: 'power bank', phonecase: 'phone case', charger1: 'charger',
+  labtop: 'laptop', camra: 'camera', camras: 'camera', drons: 'drones', dron: 'drone',
+  cosmatic: 'cosmetic', cosmatic: 'cosmetic', skinscare: 'skincare', serume: 'serum', lipstik: 'lipstick',
+  kithchen: 'kitchen', kitchan: 'kitchen', mug1: 'mug', cuttlery: 'cutlery', cookwear: 'cookware',
+  fittness: 'fitness', fitnes: 'fitness', dumbell: 'dumbbell', dumbells: 'dumbbells', yogamat: 'yoga mat',
+  pet1: 'pet', dog1: 'dog', cat1: 'cat', harnes: 'harness', leash1: 'leash',
+  packging: 'packaging', packagine: 'packaging', mialer: 'mailer', polibag: 'poly bag',
+  furnitre: 'furniture', chaire: 'chair', offce: 'office', desk1: 'desk',
+  solar1: 'solar', panle: 'panel', invertor: 'inverter', batery: 'battery', battry: 'battery',
+  secuirty: 'security', cctv1: 'cctv', camers: 'cameras', lock1: 'lock',
+  toyz: 'toys', plush1: 'plush', puzzel: 'puzzle', wooden1: 'wooden',
+  dril: 'drill', hamr: 'hammer', wrinch: 'wrench', screwdrivr: 'screwdriver', haummer: 'hammer',
+  shoees: 'shoes', shosees: 'shoes', shoess: 'shoes',
+};
+
+/** Category lexicons — every word here is a strong, unambiguous signal for that vertical. */
+const CATEGORY_LEXICON = {
+  footwear: ['shoe', 'shoes', 'sneaker', 'sneakers', 'trainer', 'trainers', 'running', 'runner', 'boot', 'boots', 'loafer', 'loafers', 'sandal', 'sandals', 'slipper', 'slippers', 'footwear', 'kicks', 'heel', 'heels', 'espadrille', 'derby', 'oxford', 'moccasin', 'clog', 'flip flop', 'flip flops'],
+  baby_maternity: ['baby', 'babies', 'infant', 'newborn', 'toddler', 'maternity', 'stroller', 'strollers', 'pram', 'pushchair', 'crib', 'cribs', 'cot', 'bassinet', 'carrier', 'baby carrier', 'diaper', 'diapers', 'nappy', 'pacifier', 'teether', 'baby bottle', 'swaddle', 'baby monitor', 'nursery', 'breast pump', 'bottle warmer'],
+  apparel: ['t-shirt', 't-shirts', 'tshirt', 'tshirts', 'tee', 'tees', 'shirt', 'shirts', 'hoodie', 'hoodies', 'sweatshirt', 'sweatshirts', 'crewneck', 'jacket', 'jackets', 'puffer', 'bomber', 'jeans', 'pants', 'trousers', 'dress', 'dresses', 'skirt', 'skort', 'legging', 'leggings', 'sock', 'socks', 'underwear', 'lingerie', 'apparel', 'clothing', 'streetwear', 'cap', 'caps', 'beanie', 'scarf', 'gloves', 'shorts', 'polo'],
+  bags_travel: ['bag', 'bags', 'tote', 'totes', 'handbag', 'purse', 'backpack', 'backpacks', 'luggage', 'suitcase', 'wallet', 'crossbody', 'duffel', 'pouch', 'sling', 'packing cube', 'packing cubes', 'travel bag', 'weekender', 'briefcase'],
+  electronics: ['electronics', 'electronic', 'crypto', 'crypto miner', 'miner', 'heatsink', 'chip', 'chipset', 'semiconductor', 'sensor', 'earbuds', 'earbud', 'headphones', 'headphone', 'speaker', 'speakers', 'power bank', 'charger', 'chargers', 'usb', 'cable', 'cables', 'tablet', 'laptop', 'projector', 'gadget', 'gadgets', 'smartwatch', 'smart watch', 'pcb', 'circuit', 'adapter', 'router', 'ssd', 'webcam', 'mouse', 'keyboard', 'gimbal'],
+  watches_jewelry: ['watch', 'watches', 'jewelry', 'jewellery', 'necklace', 'necklaces', 'ring', 'rings', 'earring', 'earrings', 'bracelet', 'bracelets', 'chain', 'chains', 'pendant', 'anklet', 'brooch', 'cuff', 'hoop', 'hoops', 'signet'],
+  beauty: ['beauty', 'skincare', 'serum', 'cosmetic', 'cosmetics', 'makeup', 'brush', 'brushes', 'lipstick', 'mascara', 'nail', 'lashes', 'hair', 'scrunchie', 'hair tie', 'claw clip', 'wig', 'brow', 'wax', 'shampoo', 'soap', 'essential oil', 'trimmer', 'razor', 'cream', 'lotion', 'perfume', 'fragrance', 'mirror', 'gua sha', 'jade roller'],
+  home_kitchen: ['kitchen', 'cookware', 'pan', 'pans', 'pot', 'pots', 'utensil', 'utensils', 'mug', 'mugs', 'cup', 'cups', 'plate', 'plates', 'bowl', 'bowls', 'bottle', 'bottles', 'flask', 'tumbler', 'knife', 'knives', 'cutlery', 'spork', 'tableware', 'cutting board', 'storage container', 'container', 'containers', 'organizer', 'candle', 'pillow', 'blanket', 'rug', 'vase', 'decor'],
+  home_appliances: ['appliance', 'appliances', 'air fryer', 'blender', 'kettle', 'toaster', 'vacuum', 'purifier', 'humidifier', 'mixer', 'steam iron', 'chopper', 'cooker', 'rice cooker', 'refrigerator', 'microwave', 'coffee machine', 'espresso', 'dishwasher'],
+  fitness: ['gym', 'fitness', 'yoga', 'dumbbell', 'dumbbells', 'resistance band', 'resistance bands', 'yoga mat', 'workout', 'exercise', 'sport', 'treadmill', 'kettlebell', 'barbell', 'training', 'foam roller', 'jump rope', 'suspension trainer', 'ab wheel'],
+  pets: ['pet', 'pets', 'dog', 'dogs', 'cat', 'cats', 'puppy', 'kitten', 'leash', 'harness', 'pet feeder', 'litter', 'aquarium', 'bird', 'fish tank', 'hamster', 'pet bed', 'cat tree', 'grooming glove'],
+  packaging: ['packaging', 'mailer', 'mailers', 'poly bag', 'polybag', 'poly mailer', 'box', 'boxes', 'carton', 'label', 'labels', 'sticker', 'stickers', 'tape', 'tissue', 'cardboard', 'envelope', 'envelopes', 'ribbon', 'gift wrap', 'wax seal'],
+  automotive: ['car', 'auto', 'automotive', 'vehicle', 'phone mount', 'car mount', 'dash cam', 'headlight', 'tire', 'tire inflator', 'gps', 'parking sensor', 'detailing', 'obd', 'steering wheel', 'seat cover', 'floor mat', 'air freshener'],
+  toys_baby: ['toy', 'toys', 'plush', 'teddy', 'teddy bear', 'doll', 'dolls', 'rattle', 'puzzle', 'puzzles', 'block', 'blocks', 'lego', 'kid', 'kids', 'child', 'children', 'hobby', 'craft kit', 'slime', 'play tent', 'balance bike', 'busy board'],
+  phones_accessories: ['phone case', 'phone cases', 'screen protector', 'magsafe', 'selfie stick', 'ring light', 'phone holder', 'pop socket', 'phone', 'iphone', 'samsung', 'sim card'],
+  drones_cameras: ['drone', 'drones', 'quadcopter', 'fpv', 'camera', 'cameras', 'action cam', 'action camera', 'gimbal stabilizer', 'camcorder', 'lens', 'tripod'],
+  solar_renewable: ['solar', 'solar panel', 'solar panels', 'photovoltaic', 'inverter', 'renewable', 'charge controller', 'power station', 'lifepo4', 'solar battery'],
+  lights_lighting: ['light', 'lights', 'lighting', 'lamp', 'lamps', 'led strip', 'chandelier', 'floodlight', 'lantern', 'downlight', 'torch', 'string light', 'string lights', 'neon sign'],
+  furniture_office: ['furniture', 'chair', 'chairs', 'office chair', 'desk', 'desks', 'table', 'tables', 'sofa', 'cabinet', 'shelf', 'shelves', 'stool', 'stools', 'mattress', 'bed frame', 'nightstand', 'bookshelf'],
+  musical_instruments: ['guitar', 'guitars', 'ukulele', 'piano', 'keyboard', 'drum', 'drums', 'violin', 'microphone', 'mixer', 'audio', 'tuner', 'metronome', 'capo', 'instrument', 'instruments', 'music', 'karaoke', 'iem', 'in-ear monitor'],
+  office_school: ['office', 'school', 'stationery', 'notebook', 'notebooks', 'pen', 'pens', 'pencil', 'pencils', 'marker', 'markers', 'highlighter', 'whiteboard', 'file', 'files', 'organiser', 'stapler', 'desk pad'],
+  gifts_crafts: ['gift', 'gifts', 'craft', 'crafts', 'resin', 'keychain', 'macrame', 'art print', 'photo frame', 'badge', 'pin', 'greeting card', 'thank you card', 'candle gift', 'bouquet'],
+  health_medical: ['medical', 'health', 'thermometer', 'oximeter', 'blood pressure', 'massage gun', 'brace', 'knee sleeve', 'first aid', 'nitrile', 'nebuliser', 'body scale', 'posture corrector', 'nebulizer'],
+  security_cctv: ['cctv', 'cctv camera', 'security camera', 'ip camera', 'dome camera', 'security cam', 'security', 'surveillance', 'nvr', 'dvr', 'doorbell', 'burglar alarm', 'smart lock', 'fingerprint lock', 'camera housing'],
+  vehicles_ebikes: ['ebike', 'e-bike', 'electric bike', 'scooter', 'e-scooter', 'motorcycle', 'moped', 'bicycle', 'bike', 'atv', 'go kart', 'bike rack', 'bike light'],
+  tools_hardware: ['tool', 'tools', 'drill', 'drills', 'wrench', 'screwdriver', 'hammer', 'pliers', 'socket', 'saw', 'hardware', 'clamp', 'measuring tape', 'laser measure', 'level', 'grinder', 'multitool', 'machinery', 'industrial', 'compressor'],
+  building_materials: ['building', 'door', 'doors', 'lock', 'locks', 'hinge', 'hinges', 'handle', 'handles', 'tile', 'tiles', 'anchor', 'screw', 'screws', 'fastener', 'sealant', 'balustrade', 'wall panel', 'cement', 'drywall', 'pipe', 'valve'],
+  electrical_equipment: ['electrical', 'multimeter', 'voltage tester', 'clamp meter', 'circuit breaker', 'mcb', 'surge protector', 'cable tie', 'heat shrink', 'soldering iron', 'extension reel', 'work light', 'distribution box'],
+  fabric_textiles: ['fabric', 'fabrics', 'textile', 'textiles', 'cloth', 'jersey', 'fleece', 'canvas', 'linen', 'velvet', 'muslin', 'knit', 'thread', 'elastic', 'trim', 'lace'],
+  eyewear: ['sunglasses', 'sunglass', 'eyewear', 'glasses', 'goggles', 'aviator', 'aviators', 'reading glasses', 'blue light', 'cat eye', 'frames'],
+  agriculture_food: ['food', 'grain', 'rice', 'tea', 'coffee', 'honey', 'spice', 'spices', 'olive oil', 'agriculture', 'farm', 'seed', 'flour', 'sugar', 'sauce', 'snack', 'snacks', 'beverage', 'nuts'],
+};
+
+
+/** Long-tail additions — keeps everyday shopping words out of the un-matched fallback. */
+const LEXICON_EXTRAS = {
+  electronics: ['headset', 'headsets', 'earphone', 'earphones', 'soundbar', 'gamepad', 'controller', 'mousepad', 'smart ring', 'bluetooth', 'tablet case', 'hdmi', 'docking station', 'smart speaker', 'voice recorder', 'digital photo frame'],
+  phones_accessories: ['phone ring', 'phone grip', 'car phone holder', 'charging dock', 'phone lanyard', 'camera lens protector'],
+  lights_lighting: ['led strip', 'led strips', 'bulb', 'bulbs', 'ceiling light', 'wall light', 'solar light', 'fairy lights', 'night light', 'puck light', 'mirror light'],
+  home_kitchen: ['grill', 'bbq', 'barbecue', 'smoker', 'dish rack', 'apron', 'trivet', 'oil bottle', 'jars', 'food container', 'lunch box', 'bento', 'peeler', 'grater', 'whisk', 'measuring cup'],
+  home_appliances: ['steam mop', 'air cooler', 'fan', 'heater', 'water filter', 'coffee grinder', 'milk frother', 'electric lunch box'],
+  office_school: ['planner', 'journal', 'binder', 'sticky notes', 'calculator', 'desk organizer', 'pen holder', 'clipboard', 'sticky note'],
+  furniture_office: ['gaming chair', 'standing desk', 'office desk', 'monitor stand', 'footrest', 'bean bag', 'recliner'],
+  fitness: ['gym bag', 'shaker', 'protein shaker', 'water bottle', 'treadmill', 'exercise bike', 'yoga block', 'ankle weights', 'grip strengthener', 'ab roller'],
+  toys_baby: ['rc car', 'toy car', 'robot', 'toy robot', 'playmat', 'play mat', 'kids toy', 'kids toys', 'baby toy', 'baby toys', 'dollhouse', 'toy kitchen', 'marble run'],
+  pets: ['cat litter', 'litter box', 'pet bowl', 'dog bowl', 'dog bed', 'cat toy', 'pet toy', 'fish tank', 'bird cage', 'pet shampoo', 'pet stroller'],
+  beauty: ['nail art', 'nail polish', 'press on nails', 'nail tips', 'hair extensions', 'makeup', 'body oil', 'headband', 'hair clip', 'hair clips', 'scrunchies', 'lash', 'brow gel', 'tanning', 'facial steamer'],
+  apparel: ['leggings', 'activewear', 'swimwear', 'bikini', 'bra', 'sports bra', 'uniform', 'pajama', 'pajamas', 'raincoat', 'vest', 'cardigan', 'sweater', 'joggers', 'track suit'],
+  bags_travel: ['fanny pack', 'laptop bag', 'school bag', 'diaper backpack', 'gym duffel', 'camera bag', 'makeup bag', 'pencil case'],
+  baby_maternity: ['high chair', 'baby gate', 'potty', 'wipes', 'baby wipes', 'play mat', 'teething', 'pacifier clip', 'baby food', 'nursing pillow', 'bottle brush'],
+  health_medical: ['vitamin', 'supplement', 'massager', 'massage', 'knee brace', 'wrist brace', 'heating pad', 'cold pack', 'pill box', 'compression sock', 'walking stick'],
+  automotive: ['car vacuum', 'car wash', 'jump starter', 'car cover', 'license plate', 'tire pressure', 'steering cover', 'dash mat', 'car charger'],
+  building_materials: ['faucet', 'shower head', 'tap', 'sink', 'towel bar', 'door knob', 'window', 'shower panel', 'floor drain'],
+  fabric_textiles: ['yarn', 'wool', 'cotton', 'polyester', 'denim', 'terry', 'ribbon', 'batting', 'interfacing'],
+  agriculture_food: ['grain', 'nuts', 'seeds', 'olive', 'olives', 'date', 'dates', 'dry fruit', 'dry fruits', 'honey jar', 'spice', 'coffee bean'],
+  solar_renewable: ['solar light', 'solar charger', 'charge controller', 'pv', 'solar kit', 'off grid'],
+  drones_cameras: ['gimbal stabilizer', 'selfie drone', 'fpv camera', 'action camera', 'dash camera'],
+  tools_hardware: ['garden hose', 'hose', 'sprinkler', 'pruner', 'lawn mower', 'ladder', 'wheelbarrow', 'rake', 'shovel', 'garden tool', 'garden tools', 'pressure washer', 'trowel'],
+  gifts_crafts: ['scented candle', 'photo album', 'gift box', 'gift bag', 'party favor', 'balloon', 'banner', 'cake topper', 'invitation'],
+  eyewear: ['reading glasses', 'blue light glasses', 'sports sunglasses', 'kids sunglasses', 'sunglass case'],
+  watches_jewelry: ['wristwatch', 'bracelet set', 'earring set', 'ring set', 'anklet', 'charm', 'locket', 'jewelry box', 'watch band'],
+  security_cctv: ['video doorbell', 'alarm system', 'motion sensor', 'smart door lock', 'camera system', 'poe camera'],
+  vehicles_ebikes: ['electric scooter', 'e scooter', 'bike helmet', 'bike pump', 'bike lock', 'bike seat', 'motorcycle cover', 'scooter tyre'],
+  electrical_equipment: ['multimeter', 'voltage tester', 'surge protector', 'extension cord', 'power strip', 'soldering iron', 'cable tie', 'distribution box'],
+  musical_instruments: ['keyboard piano', 'digital piano', 'drum pad', 'midi controller', 'violin', 'flute', 'harmonica', 'mic stand', 'guitar strap', 'guitar pick'],
+  packaging: ['shipping box', 'poly mailer', 'bubble mailer', 'thank you card', 'kraft box', 'wax seal', 'gift wrap', 'tape dispenser', 'thermal label'],
+};
+
+for (const [category, extra] of Object.entries(LEXICON_EXTRAS)) {
+  if (!CATEGORY_LEXICON[category]) continue;
+  for (const word of extra) {
+    if (!CATEGORY_LEXICON[category].includes(word)) CATEGORY_LEXICON[category].push(word);
+  }
+}
+
+/** Levenshtein distance (bounded, tiny alphabet — fast enough for a search box). */
+function levenshtein(a, b) {
+  const m = a.length; const n = b.length;
+  if (!m) return n; if (!n) return m;
+  if (Math.abs(m - n) > 2) return 3;
+  let prev = Array.from({ length: n + 1 }, (_, i) => i);
+  for (let i = 1; i <= m; i += 1) {
+    const cur = [i];
+    for (let j = 1; j <= n; j += 1) {
+      cur[j] = Math.min(prev[j] + 1, cur[j - 1] + 1, prev[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));
+    }
+    prev = cur;
+  }
+  return prev[n];
+}
+
+const LEXICON_WORD_SET = (() => {
+  const words = new Set();
+  for (const list of Object.values(CATEGORY_LEXICON)) for (const w of list) words.add(w);
+  return words;
+})();
+
+const LEXICON_WORDS = (() => {
+  const words = new Set();
+  for (const list of Object.values(CATEGORY_LEXICON)) for (const w of list) words.add(w);
+  for (const v of Object.values(SPELL_FIXES)) words.add(v);
+  return [...words];
+})();
+
+/** Normalise a raw query: lowercase, strip junk, repair typos, and report the corrections. */
+export function normalizeAlibabaQuery(raw) {
+  const cleaned = String(raw || '')
+    .toLowerCase()
+    .replace(/[_/|]+/g, ' ')
+    .replace(/[^a-z0-9\s-]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+  if (!cleaned) return { normalized: '', corrections: [], tokens: [] };
+
+  const corrections = [];
+  const tokens = cleaned.split(' ').map((token) => {
+    if (token.length < 3) return token;
+    // a word the lexicons already know is never "corrected" (case, mat, bag, tee …)
+    if (LEXICON_WORD_SET.has(token)) return token;
+    const direct = SPELL_FIXES[token] || SPELL_FIXES[token.replace(/-/g, '')];
+    if (direct && direct !== token) {
+      corrections.push([token, direct]);
+      return direct;
+    }
+    // fuzzy repair against the lexicon (word-level and joined-word level)
+    let best = null;
+    let bestDistance = 99;
+    for (const word of LEXICON_WORDS) {
+      if (Math.abs(word.length - token.length) > 2) continue;
+      const d = levenshtein(token, word);
+      if (d < bestDistance) { bestDistance = d; best = word; }
+    }
+    const budget = token.length <= 5 ? 1 : 2;
+    // only a same-first-letter repair counts as a typo (case→vase and mat→cat must not happen)
+    if (best && best[0] === token[0] && bestDistance > 0 && bestDistance <= budget) {
+      corrections.push([token, best]);
+      return best;
+    }
+    return token;
+  });
+
+  return { normalized: tokens.join(' '), corrections, tokens };
+}
+
+/** Score every category against the normalised tokens; the most specific match wins. */
+function scoreCategories(tokens) {
+  const scores = new Map();
+  const joined = tokens.join(' ');
+  for (const [category, words] of Object.entries(CATEGORY_LEXICON)) {
+    let score = 0;
+    for (const word of words) {
+      if (word.includes(' ')) {
+        if (joined.includes(word)) score += 4 + word.length / 12; // multi-word phrases are the strongest signal
+      } else if (tokens.includes(word)) {
+        score += 3 + Math.min(word.length, 12) / 12;
+      } else if (tokens.some((t) => t.endsWith('s') && t.slice(0, -1) === word)) {
+        score += 2.5;
+      }
+    }
+    if (score > 0) scores.set(category, score);
+  }
+  return [...scores.entries()].sort((a, b) => b[1] - a[1]);
+}
+
+/**
  * LIVE DYNAMIC SEARCH
  * ------------------------------------------------------------------------------------------
  * A wholesale keyword engine for everything the curated catalogue does not already cover.
@@ -1003,31 +1221,69 @@ function hashString(value) {
   return h;
 }
 
+const TITLE_ACRONYMS = { cctv: 'CCTV', usb: 'USB', led: 'LED', oem: 'OEM', odm: 'ODM', tv: 'TV', pc: 'PC', ip: 'IP', hd: 'HD', tpe: 'TPE', eva: 'EVA', bpa: 'BPA', rfid: 'RFID', gps: 'GPS', nvr: 'NVR', dvr: 'DVR', wifi: 'WiFi', tsa: 'TSA' };
+
 function titleCase(value) {
   return String(value)
     .split(/\s+/)
     .filter(Boolean)
-    .map((w) => (w.length <= 2 && w === w.toUpperCase() ? w : w.charAt(0).toUpperCase() + w.slice(1)))
+    .map((w) => {
+      const lower = w.toLowerCase();
+      if (TITLE_ACRONYMS[lower]) return TITLE_ACRONYMS[lower];
+      if (w.length <= 2 && w === w.toUpperCase()) return w;
+      return w.charAt(0).toUpperCase() + w.slice(1);
+    })
     .join(' ');
 }
 
 /** Which sourcing category does this keyword belong to? Deterministic, always answers. */
 export function inferAlibabaCategory(keyword, fallback = null) {
-  const needle = String(keyword || '').toLowerCase().trim();
-  if (!needle) return fallback || 'electronics';
-  // match plurals too: "earbuds" must route like "earbud", "sneakers" like "sneaker"
-  const singular = needle.replace(/\b([a-z]{3,})s\b/g, '$1');
-  const haystacks = singular === needle ? [needle] : [needle, singular];
+  const { normalized, tokens } = normalizeAlibabaQuery(keyword);
+  if (!normalized) return fallback || 'electronics';
+
+  // 1) LEXICON — deterministic, typo-tolerant, most specific word wins
+  const ranked = scoreCategories(tokens);
+  if (ranked.length) return ranked[0][0];
+
+  // 2) regex layer — catches phrasings the lexicon does not list verbatim
+  const singular = normalized.replace(/\b([a-z]{3,})s\b/g, '$1');
+  const haystacks = singular === normalized ? [normalized] : [normalized, singular];
   for (const [category, pattern] of SYNTH_KEYWORDS) {
     if (haystacks.some((h) => pattern.test(h))) return category;
   }
-  // no lexical match: hash into a category so the answer is stable and plausible
+
+  // 3) stable fallback
   const keys = ALIBABA_CATEGORIES.map((c) => c.key);
-  return keys[hashString(needle) % keys.length];
+  return keys[hashString(normalized) % keys.length];
+}
+
+/** Full interpretation of a query: category, remaining signals and any spell corrections. */
+export function interpretAlibabaQuery(keyword, category = null) {
+  const { normalized, corrections, tokens } = normalizeAlibabaQuery(keyword);
+  const ranked = scoreCategories(tokens);
+  const detected = category && category !== 'all' ? category : (ranked.length ? ranked[0][0] : inferAlibabaCategory(normalized));
+  return {
+    raw: String(keyword || '').trim(),
+    normalized,
+    corrections,
+    detectedCategory: detected,
+    confident: ranked.length > 0 || (category && category !== 'all') ? true : false,
+    lexiconHits: ranked.slice(0, 3).map(([key, score]) => ({ category: key, score: Math.round(score * 100) / 100 })),
+  };
 }
 
 /** Keyword → product-photo family, so a live quote shows the closest matching photo we ship. */
 const FAMILY_HINTS = [
+  ['loafers', /\b(loafer|loafers|derby|oxford|moccasin|penny)\b/],
+  ['slippers', /\b(slipper|slippers|clog|clogs|house shoe|house shoes)\b/],
+  ['running', /\b(running|runner|runners|jogging|marathon|trail shoe|trail shoes)\b/],
+  ['jacket', /\b(jacket|jackets|puffer|bomber|windbreaker|parka|coat|coats)\b/],
+  ['diaperbag', /\b(diaper bag|diaper bags|nappy bag|changing bag|mummy bag)\b/],
+  ['phonecase', /\b(phone case|phone cases|phone cover|screen protector|tempered glass)\b/],
+  ['guitar', /\b(guitar|guitars|ukulele|capo|bass guitar|acoustic)\b/],
+  ['fabricroll', /\b(fabric|fabrics|textile|textiles|jersey|canvas|linen|muslin|knit|cloth)\b/],
+  ['buildinghardware', /\b(door handle|door handles|hinge|hinges|lock set|door lock|handle|lever)\b/],
+  ['securitycam', /\b(cctv|security camera|surveillance|nvr|dvr|ip camera|dome camera)\b/],
   ['earbuds', /\b(earbud|earbuds|earphone|headphone|tws|in-ear)\b/],
   ['powerbank', /\b(power ?bank|battery|charger|charging|magsafe)\b/],
   ['smartwatch', /\b(watch|smartwatch|fitness tracker|strap)\b/],
@@ -1075,6 +1331,112 @@ function familyForKeyword(keyword, category, index, fallbackFamilies) {
   return fallbackFamilies.length ? fallbackFamilies[index % fallbackFamilies.length] : 'earbuds';
 }
 
+/** Which photo families are niche-accurate for each vertical (strict image matching). */
+const CATEGORY_FAMILIES = {
+  agriculture_food: ['storage', 'kitchen', 'mug'],
+  apparel: ['tshirt', 'hoodie', 'jacket'],
+  automotive: ['carmount'],
+  baby_maternity: ['stroller', 'babycrib', 'babycarrier', 'babybottle', 'diaperbag', 'babymonitor', 'babybath', 'babyblanket'],
+  bags_travel: ['luggage', 'backpack', 'tote', 'crossbody'],
+  beauty: ['serum', 'brushes', 'grooming'],
+  building_materials: ['buildinghardware', 'toolset'],
+  drones_cameras: ['drone'],
+  electrical_equipment: ['lasermeasure', 'drill', 'powerbank'],
+  electronics: ['earbuds', 'powerbank', 'smartwatch'],
+  eyewear: ['sunglasses'],
+  fabric_textiles: ['fabricroll'],
+  fitness: ['bands', 'yogamat'],
+  footwear: ['sneakers', 'running', 'loafers', 'boots', 'sandals', 'slippers'],
+  furniture_office: ['officechair'],
+  gifts_crafts: ['candle', 'woodentoy'],
+  health_medical: ['grooming', 'lasermeasure'],
+  home_kitchen: ['kitchen', 'mug', 'storage', 'candle'],
+  home_appliances: ['kitchen', 'storage'],
+  lights_lighting: ['solarpanel'],
+  mother_kids: ['stroller', 'babycrib', 'babycarrier', 'diaperbag', 'babyblanket', 'plush', 'woodentoy'],
+  musical_instruments: ['guitar'],
+  office_school: ['backpack', 'storage'],
+  packaging: ['mailer', 'polybag'],
+  pets: ['dog', 'cat'],
+  phones_accessories: ['phonecase'],
+  security_cctv: ['securitycam'],
+  solar_renewable: ['solarpanel'],
+  tools_hardware: ['drill', 'toolset', 'multitool', 'screwdriverset', 'lasermeasure'],
+  toys_baby: ['woodentoy', 'plush', 'babyblanket', 'babybottle'],
+  vehicles_ebikes: ['carmount'],
+  watches_jewelry: ['smartwatch', 'necklace', 'rings'],
+};
+
+/** Realistic niche model names, used when the query is a generic vertical term (e.g. "shoes"). */
+const CATEGORY_LISTING_NAMES = {
+  footwear: [
+    "Men's Breathable Running Sneakers (Mesh Upper)", "Custom Logo Canvas Low-Top Shoes", "Chunky Sole Streetwear Trainers",
+    "Genuine Leather Slip-On Loafers", "Kids Lightweight Mesh Sports Shoes", "Women's Platform Slide Sandals",
+    "Waterproof Hiking Boots (OEM Logo)", "Memory Foam House Slippers", "High-Top Basketball Sneakers",
+    "Suede Chelsea Boots with Elastic Panel", "EVA Cloud Slides (Unisex)", "Vegan Leather Derby Dress Shoes",
+  ],
+  baby_maternity: [
+    "Compact One-Hand-Fold Baby Stroller", "Convertible 4-in-1 Wooden Baby Crib", "Ergonomic Hipseat Baby Carrier",
+    "Anti-Colic Feeding Bottle Set (BPA-Free)", "Insulated Diaper Bag Backpack", "5-inch Video Baby Monitor with Night Vision",
+    "Muslin Swaddle Blanket 3-Pack", "Foldable Baby Bath Tub (Non-Slip)", "Bedside Bassinet with Wheels",
+    "Baby Bottle Warmer & Steriliser", "Mesh Baby Wrap Sling (Breathable)", "Toddler Hiking Carrier with Frame",
+  ],
+  apparel: [
+    "Heavyweight 240gsm Cotton T-Shirt (Blank)", "Oversized Boxy Drop-Shoulder Hoodie", "Quilted Puffer Jacket (Unisex)",
+    "Garment-Dyed Crewneck Sweatshirt", "Custom Print Streetwear Tee (DTG Ready)", "Fleece Zip Hoodie 400gsm",
+    "Relaxed Fit Cargo Pants", "Ribbed Cropped Tee (Women)", "Half-Zip Fleece Pullover",
+    "Long-Sleeve Heavyweight Tee", "Distressed Denim Jacket", "Matching Hoodie & Jogger Set",
+  ],
+  bags_travel: [
+    "Heavy Canvas Tote Bag with Reinforced Handles", "Anti-Theft Laptop Backpack (USB Port)", "Hard-Shell Carry-On Spinner",
+    "Vegan Leather Crossbody Bag", "Quilted Puffer Shoulder Bag", "Travel Packing Cube Set (6-pc)",
+    "Water-Resistant Nylon Sling Bag", "Weekender Duffel with Shoe Compartment", "RFID Card Holder Wallet",
+    "Mini Chain-Strap Crossbody", "School Backpack 25L with Laptop Sleeve", "3-Piece Hardshell Luggage Set",
+  ],
+  electronics: [
+    "TWS Wireless Earbuds with ANC Case", "20000mAh Fast-Charge Power Bank", "GaN 65W 3-Port USB-C Charger",
+    "Bluetooth 5.3 Audio Transmitter", "Magnetic Wireless Power Bank 10000mAh", "Open-Ear Clip Earbuds",
+    "Portable Bluetooth Speaker 10W (IPX6)", "Smart Watch 1.9\" AMOLED Fitness Tracker", "Braided USB-C Cable 2m (60W)",
+    "Mini Projector 1080P Supported", "Slim 10000mAh Power Bank PD 20W", "Sport Earbuds with Ear Hooks (IPX7)",
+  ],
+  beauty: [
+    "Frosted Glass Serum Dropper Bottle 30ml", "5-Piece Rose Gold Makeup Brush Set", "Cordless Beard Trimmer (USB-C)",
+    "Silicone Facial Cleansing Brush", "Frosted Glass Cream Jar 50ml", "Hyaluronic Acid Serum Bottle (Empty)",
+    "10-Piece Makeup Brush Set with Case", "Cordless Hair Clipper Kit", "Jade Roller & Gua Sha Set",
+    "Matte Liquid Lipstick (Private Label)", "Scalp Massager Brush (Silicone)", "Amber Glass Pump Bottle 100ml",
+  ],
+  home_kitchen: [
+    "Matte Ceramic Coffee Mug with Bamboo Lid", "Silicone Kitchen Utensil Set (12-pc)", "Stackable Pantry Containers (3-pc)",
+    "Amber Glass Soy Candle Jar 8oz", "Stainless Steel Kitchen Utensil Set (5-pc)", "Air-Tight Cereal Containers (4-pc)",
+    "Double-Wall Insulated Mug 12oz", "Bamboo Cutting Board with Juice Groove", "Silicone Spatula Set (Heat Resistant)",
+    "Ceramic Rice Bowl Set (4-pc)", "Spice Jar Set 12-pc with Rack", "Soy Candle Gift Set (3 Jars)",
+  ],
+  fitness: [
+    "Resistance Band Set (5 Bands + Pouch)", "TPE Yoga Mat 6mm Non-Slip", "High-Density Foam Roller 45cm",
+    "Fabric Resistance Bands (Non-Slip, 3-pc)", "Adjustable Dumbbell Set 20kg (Pair)", "Suspension Trainer Straps",
+    "Mini Loop Resistance Bands (5-pc)", "Cork Yoga Mat 4mm with Strap", "Jump Rope with Ball Bearings",
+    "Massage Gun Percussion (6 Heads)", "Resistance Bands with Handles & Door Anchor", "Yoga Mat + Carry Bag Bundle",
+  ],
+  pets: [
+    "Padded Dog Harness with Matching Leash", "Round Felt Cat Bed with Cushion", "Automatic Pet Feeder 4L (Smart Timer)",
+    "No-Pull Dog Harness (Front Clip)", "Reflective Dog Harness (Night Safety)", "Cat Bed with Removable Cover",
+    "Interactive Dog Puzzle Toy", "Padded Dog Collar & Leash Set", "Cordless Pet Grooming Brush",
+    "Cat Cave Bed (Wool Felt)", "Dog Training Treat Pouch", "Machine-Washable Cat Cushion Bed",
+  ],
+  watches_jewelry: [
+    "18k Gold-Plated Stainless Chain Necklace", "Minimalist Stacking Ring Set (3-pc)", "Slim Quartz Watch with Mesh Strap",
+    "Sterling Silver Hoop Earrings (20mm)", "Layered Chain Necklace Set", "Stainless Steel Cuff Bracelet (Matte)",
+    "Smart Watch with Metal Strap & BT Calling", "Adjustable Signet Ring (Steel)", "Coin Pendant Chain Necklace",
+    "Gold-Plated Layered Bracelet Set", "Mixed-Metal Stacking Rings (5-pc)", "Fitness Tracker Band with SpO2",
+  ],
+  toys_baby: [
+    "Soft Plush Teddy Bear 30cm (Custom Tag)", "Montessori Wooden Stacking Toy (Beech)", "Wooden Building Blocks 100-pc",
+    "Jumbo Plush Bear 60cm (Gift Ready)", "Wooden Shape Sorter Cube (12 Blocks)", "Montessori Busy Board (Toddler)",
+    "Plush Animal Party Favour Assortment", "Wooden Balance Bike (12-24 months)", "Foam Bath Toy Set (12-pc)",
+    "Wooden Alphabet & Number Puzzle", "Personalised Plush Bear with T-Shirt", "Kids Play Tent (Pop-Up, Indoor)",
+  ],
+};
+
 /** The live-generated wholesale listing templates (each keeps the keyword verbatim). */
 const SYNTH_TEMPLATES = [
   { suffix: 'OEM/ODM Wholesale', cost: 1.0, moq: 1, weight: 1.0, marketplace: 'amazon' },
@@ -1095,18 +1457,66 @@ const SYNTH_TEMPLATES = [
  * Build live, category-matched wholesale listings for ANY keyword.
  * @returns {Array} catalogue-shaped rows (NOT yet enriched) ready for `enrichAlibabaItem`.
  */
-export function buildLiveAlibabaListings(keyword, { category = null, limit = 12 } = {}) {
+/** Resolve the niche-accurate photo families for a query inside a vertical. */
+function familiesForQuery(normalized, cat) {
+  const allowed = (CATEGORY_FAMILIES[cat] || []).filter((fam) => FAMILY_IMAGE[fam]);
+  const text = String(normalized || '');
+  const hinted = FAMILY_HINTS.filter(([, pattern]) => pattern.test(text)).map(([fam]) => fam)
+    .filter((fam) => FAMILY_IMAGE[fam]);
+  const strict = hinted.filter((fam) => allowed.includes(fam));
+  const preferred = strict.length ? strict : (hinted.length && !allowed.length ? hinted : allowed);
+  const fallback = preferred.length ? preferred : ['earbuds'];
+  return { allowed: allowed.length ? allowed : fallback, preferred: fallback, hinted: strict };
+}
+
+export function buildLiveAlibabaListings(keyword, { category = null, limit = 12, confident = true } = {}) {
   const clean = String(keyword || '').trim().replace(/\s+/g, ' ');
+  const { normalized } = normalizeAlibabaQuery(clean);
   const cat = category && SYNTH_BASELINE[category] ? category : inferAlibabaCategory(clean);
   const base = SYNTH_BASELINE[cat] || SYNTH_BASELINE.electronics;
-  const seed = hashString(clean.toLowerCase());
+  const seed = hashString((normalized || clean).toLowerCase());
   const pool = SUPPLIERS.filter((sup) => sup.category === cat);
   const suppliers = pool.length ? pool : SUPPLIERS;
-  const families = Object.keys(FAMILY_IMAGE).filter((fam) => ALIBABA_CATALOG.some((item) => item.family === fam && item.category === cat));
+  const resolved = familiesForQuery(normalized || clean, cat);
+  const preferred = confident === false && !resolved.hinted.length ? ['placeholder'] : resolved.preferred;
   const categoryLabel = ALIBABA_CATEGORIES.find((c) => c.key === cat)?.short || 'Wholesale';
   const label = /[a-z]/i.test(clean) ? titleCase(clean) : `Custom ${categoryLabel} Product`;
   const slug = clean.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 40) || 'product';
-  const count = Math.max(4, Math.min(SYNTH_TEMPLATES.length, Number(limit) || 12));
+  const count = Math.max(12, Math.min(24, Number(limit) || 12));
+
+  // real niche model names, rotated per keyword so every search gets a distinct catalogue
+  const stem = (normalized || clean).replace(/[^a-z ]/g, '').trim();
+  const stemSingular = stem.replace(/s$/, '');
+  const nicheNames = CATEGORY_LISTING_NAMES[cat] || [];
+  const matched = nicheNames.filter((n) => {
+    const lower = n.toLowerCase();
+    return stemSingular.length > 2 && (lower.includes(stemSingular) || lower.includes(stem));
+  });
+  const hintedFamilies = FAMILY_HINTS.filter(([, pattern]) => pattern.test(normalized || clean)).map(([fam]) => fam);
+  const strictHint = hintedFamilies.filter((fam) => preferred.includes(fam));
+  // A specific search ("loafers", "jacket", "guitar") keeps its own model names so the title always
+  // matches the photograph; generic verticals ("shoes", "bag") rotate the whole niche name pool.
+  const titledPool = strictHint.length
+    ? (matched.length ? matched : [`${titleCase(stemSingular || clean)}`])
+    : (matched.length >= 4 ? [...matched, ...nicheNames.filter((n) => !matched.includes(n))] : [...nicheNames]);
+  const TITLE_MODIFIERS = [
+    'Wholesale Lot', 'Bulk Order', 'OEM Logo', 'Private Label', 'Premium Grade', 'Export Quality',
+    'Custom Packaging', 'Sample Ready', 'Best Seller', 'Low MOQ', 'Fast Lead Time', 'Factory Direct',
+    'MOQ 10 pcs', 'Trade Assurance', 'DDP Shipping', 'New Arrival', 'Heavy Duty', 'Eco Friendly',
+    'Retail Ready', 'Gift Boxed', 'Bulk Carton', 'Verified Supplier', 'In Stock', 'Custom Colour',
+  ];
+  // A generic vertical search ("shoes", "baby", "bags") or a keyword that a niche model name already
+  // contains gets the real niche model names; any other long-tail phrase keeps the keyword in the
+  // title so the result always reads as an answer to that exact search.
+  const GENERIC_TERMS = new Set(['shoes', 'shoe', 'footwear', 'sneakers', 'sneaker', 'trainers', 'boots', 'loafers', 'slippers', 'sandals',
+    'baby', 'babies', 'stroller', 'crib', 'bags', 'bag', 'tote', 'backpack', 'luggage', 'hoodie', 'hoodies', 'tshirt', 't-shirts', 't-shirt',
+    'jacket', 'jackets', 'apparel', 'clothing', 'watches', 'watch', 'jewelry', 'jewellery', 'necklace', 'rings', 'beauty', 'makeup',
+    'cosmetics', 'toys', 'toy', 'plush', 'pets', 'pet', 'fitness', 'gym', 'electronics', 'earbuds', 'powerbank', 'kitchen', 'mug',
+    'candle', 'guitar', 'hinge', 'fabric', 'cctv', 'solar', 'office', 'chair', 'drill', 'toolset', 'sunglasses', 'yoga', 'bands',
+    'lipstick', 'serum', 'brushes', 'grooming', 'phonecase', 'securitycam', 'diaperbag', 'jacket']);
+  const singleTokens = (normalized || clean).toLowerCase().split(' ').filter(Boolean);
+  const genericQuery = singleTokens.length === 1 && GENERIC_TERMS.has(singleTokens[0]);
+  const orderedNames = confident === false ? [] : (genericQuery || matched.length ? titledPool : []);
 
   return SYNTH_TEMPLATES.slice(0, count).map((tpl, index) => {
     const jitter = ((seed + index * 977) % 100) / 100; // 0–0.99, stable per keyword+index
@@ -1116,10 +1526,17 @@ export function buildLiveAlibabaListings(keyword, { category = null, limit = 12 
     const moq = Math.max(5, Math.round((base.moq * tpl.moq) / 5) * 5);
     const benchmark = Math.round((base.benchmark * (0.7 + jitter * 0.7)) / 50) * 50;
     const supplier = suppliers[(index + seed) % suppliers.length];
-    const family = familyForKeyword(clean, cat, index, families);
+    // STRICT: every generated row uses a niche-accurate family — never a neighbouring vertical's photo
+    const family = preferred[index % preferred.length];
+    const nicheTitle = orderedNames.length
+      ? orderedNames[index % orderedNames.length]
+      : `${label} — ${tpl.suffix}`;
+    const suffix = !orderedNames.length
+      ? ''
+      : (index >= orderedNames.length ? ` — ${TITLE_MODIFIERS[(index + seed) % TITLE_MODIFIERS.length]}` : '');
     return {
       id: `ali-live-${slug}-${index + 1}`,
-      title: `${label} — ${tpl.suffix}`,
+      title: `${nicheTitle}${suffix}`,
       category: cat,
       family,
       image: `/images/alibaba/${FAMILY_IMAGE[family]}`,
@@ -1135,7 +1552,7 @@ export function buildLiveAlibabaListings(keyword, { category = null, limit = 12 
         country: 'CN',
       },
       retail: { priceUsd: retail, marketplace: tpl.marketplace, benchmarkUnits: benchmark, benchmarkPrice: retail },
-      keywords: clean.toLowerCase().split(' ').filter(Boolean),
+      keywords: [clean.toLowerCase(), ...(normalized || '').split(' ')].filter(Boolean).slice(0, 8),
       unitLabel: 'per unit',
       liveGenerated: true,
       generatedFor: clean,
@@ -1168,23 +1585,39 @@ export function queryAlibabaCatalog({
   pageSize = 24,
 } = {}) {
   const needle = String(q || '').trim().toLowerCase();
+  const interpretation = interpretAlibabaQuery(category && category !== 'all' ? '' : needle, category);
   let items = ENRICHED;
 
-  if (category && category !== 'all') items = items.filter((i) => i.category === category);
+  // THE EXACT CATEGORY WINS — "shose" is Footwear, never Consumer Electronics.
+  const searchCategory = category && category !== 'all'
+    ? category
+    : (needle && interpretation.confident ? interpretation.detectedCategory : null);
+  if (searchCategory) items = items.filter((i) => i.category === searchCategory);
+
+  // STRICT NICHE IMAGES — inside a search, only photo families that belong to that niche survive.
+  let preferredFamilies = [];
+  if (needle && searchCategory) {
+    const fams = familiesForQuery(interpretation.normalized, searchCategory);
+    preferredFamilies = fams.preferred;
+    const allowed = new Set(fams.allowed);
+    const exact = items.filter((i) => allowed.has(i.family));
+    items = exact;
+  }
+
   if (needle) {
-    const terms = needle.split(/\s+/).filter(Boolean);
+    const terms = (interpretation.normalized || needle).split(/\s+/).filter(Boolean);
     items = items.filter((i) => {
       const haystack = [i.title, i.categoryLabel, i.family || '', ...(i.keywords || []), i.supplier.label].join(' ').toLowerCase();
       return terms.every((t) => haystack.includes(t));
     });
   }
-  // LIVE DYNAMIC SEARCH — a keyword search may never come back empty.
+  // LIVE DYNAMIC SEARCH — a keyword search may never come back empty, and never mixes niches.
   let liveGeneratedCount = 0;
   let liveCategory = null;
   if (needle && items.length < 12) {
-    const catForLive = category && category !== 'all' ? category : inferAlibabaCategory(needle);
+    const catForLive = searchCategory || inferAlibabaCategory(needle);
     liveCategory = catForLive;
-    const live = buildLiveAlibabaListings(needle, { category: catForLive, limit: 12 }).map(enrichLiveListing);
+    const live = buildLiveAlibabaListings(needle, { category: catForLive, limit: 12, confident: interpretation.confident }).map(enrichLiveListing);
     const seenIds = new Set(items.map((i) => i.id));
     const seenTitles = new Set(items.map((i) => i.title.toLowerCase()));
     for (const candidate of live) {
@@ -1236,6 +1669,14 @@ export function queryAlibabaCatalog({
     liveSearch: liveGeneratedCount > 0,
     liveGeneratedCount,
     liveCategory,
+    detectedCategory: searchCategory,
+    normalizedQuery: interpretation.normalized || needle || null,
+    spellCorrections: interpretation.corrections.map(([from, to]) => ({ from, to })),
+    strictFamilies: preferredFamilies,
+    approximatePhoto: Boolean(needle && !interpretation.confident),
+    liveResultsUrl: needle
+      ? `https://www.alibaba.com/trade/search?SearchText=${encodeURIComponent(interpretation.normalized || needle)}&supplierType=verified&ta=1`
+      : null,
     categoryCounts: ALIBABA_CATEGORIES.reduce((acc, cat) => {
       acc[cat.key] = (ENRICHED_BY_CATEGORY[cat.key] || []).length;
       return acc;

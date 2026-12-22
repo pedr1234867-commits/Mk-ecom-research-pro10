@@ -27,6 +27,9 @@ import {
   estimateDdpShipping,
   inferAlibabaCategory,
   buildLiveAlibabaListings,
+  interpretAlibabaQuery,
+  normalizeAlibabaQuery,
+  FAMILY_IMAGE,
 } from '../server/engines/alibabaEngine.js';
 import { calculateAlibabaProfit, priceForQuantity, MARKETPLACE_FEES } from '../src/utils/alibabaProfit.js';
 import {
@@ -482,4 +485,164 @@ test('PRESERVATION: server exposes the recovery + Alibaba endpoints without remo
   ]) {
     assert.ok(server.includes(route), `${route} must be registered`);
   }
+});
+
+// ============================================================================================
+//  TASK 46 — SMART KEYWORD CORRECTION + STRICT NICHE IMAGE MATCHING
+//  Searching "shose" must land in Footwear & Shoes with footwear photography only, and every
+//  keyword must return 12+ distinct listings with working economics and a real Alibaba link.
+// ============================================================================================
+
+const NICHE_PHOTOS = {
+  footwear: ['footwear-sneakers', 'footwear-running', 'footwear-loafers', 'footwear-boots', 'footwear-sandals', 'footwear-slippers'],
+  baby_maternity: ['baby-stroller', 'baby-crib', 'baby-carrier', 'baby-bottle', 'baby-diaperbag', 'baby-monitor', 'baby-bath', 'baby-blanket'],
+  apparel: ['apparel-tshirt', 'apparel-hoodie', 'apparel-jacket'],
+  bags_travel: ['bags-tote', 'bags-backpack', 'bags-crossbody', 'travel-luggage'],
+  electronics: ['electronics-earbuds', 'electronics-powerbank', 'watches-smartwatch'],
+  beauty: ['beauty-serum', 'beauty-brushset', 'grooming-trimmer'],
+  home_kitchen: ['home-mug', 'home-candle', 'kitchen-gadget', 'storage-containers'],
+  fitness: ['fitness-bands', 'fitness-yogamat'],
+  pets: ['pet-dog-harness', 'pet-cat-bed'],
+  watches_jewelry: ['watches-smartwatch', 'jewelry-necklace', 'jewelry-rings'],
+  phones_accessories: ['phones-case'],
+};
+
+const photoStem = (item) => String(item.image || '').split('/').pop().replace(/\.(jpg|png|svg)$/, '');
+
+test('TASK 46: typo search terms are spell-corrected and land in the exact vertical', () => {
+  const cases = [
+    ['shose', 'footwear'],
+    ['shoos', 'footwear'],
+    ['sneekers', 'footwear'],
+    ['babby', 'baby_maternity'],
+    ['watchs', 'watches_jewelry'],
+    ['tshirt', 'apparel'],
+    ['hoody', 'apparel'],
+    ['backpak', 'bags_travel'],
+    ['earbuds', 'electronics'],
+    ['powerbank', 'electronics'],
+    ['dog', 'pets'],
+    ['yoga mat', 'fitness'],
+  ];
+  for (const [query, expected] of cases) {
+    const payload = queryAlibabaCatalog({ q: query, pageSize: 60 });
+    assert.equal(payload.detectedCategory, expected, `${query} must resolve to ${expected}, got ${payload.detectedCategory}`);
+    assert.ok(payload.total >= 12, `${query} must return 12+ listings, got ${payload.total}`);
+  }
+});
+
+test('TASK 46: spelling corrections are reported so the UI can say "Showing results for …"', () => {
+  const payload = queryAlibabaCatalog({ q: 'shose', pageSize: 12 });
+  assert.equal(payload.normalizedQuery, 'shoes');
+  assert.deepEqual(payload.spellCorrections, [{ from: 'shose', to: 'shoes' }]);
+  const interpreted = interpretAlibabaQuery('babby');
+  assert.equal(interpreted.detectedCategory, 'baby_maternity');
+  assert.ok(interpreted.corrections.some(([from, to]) => from === 'babby' && to === 'baby'));
+  const normalized = normalizeAlibabaQuery('T-Shirt');
+  assert.equal(normalized.normalized, 't-shirt');
+});
+
+test('TASK 46: real words are never "corrected" into a different product (case ≠ vase, mat ≠ cat)', () => {
+  assert.equal(normalizeAlibabaQuery('phone case').normalized, 'phone case');
+  assert.equal(normalizeAlibabaQuery('yoga mat').normalized, 'yoga mat');
+  assert.equal(normalizeAlibabaQuery('bag').normalized, 'bag');
+  assert.equal(queryAlibabaCatalog({ q: 'phone case', pageSize: 12 }).detectedCategory, 'phones_accessories');
+  assert.equal(queryAlibabaCatalog({ q: 'bag', pageSize: 12 }).detectedCategory, 'bags_travel');
+});
+
+test('TASK 46: a search can never return a photo from another niche', () => {
+  const searches = [
+    ['shose', 'footwear'],
+    ['shoes', 'footwear'],
+    ['sneakers', 'footwear'],
+    ['loafers', 'footwear'],
+    ['boots', 'footwear'],
+    ['babby', 'baby_maternity'],
+    ['stroller', 'baby_maternity'],
+    ['diaper bag', 'baby_maternity'],
+    ['jacket', 'apparel'],
+    ['t-shirt', 'apparel'],
+    ['backpack', 'bags_travel'],
+    ['earbuds', 'electronics'],
+    ['lipstick', 'beauty'],
+    ['dog harness', 'pets'],
+    ['wristwatch', 'watches_jewelry'],
+    ['yoga mat', 'fitness'],
+    ['phone case', 'phones_accessories'],
+  ];
+  for (const [query, category] of searches) {
+    const payload = queryAlibabaCatalog({ q: query, pageSize: 60 });
+    const allowed = NICHE_PHOTOS[category];
+    for (const item of payload.items) {
+      assert.equal(item.category, category, `${query}: ${item.title} must stay inside ${category}`);
+      assert.ok(
+        allowed.some((stem) => photoStem(item) === stem),
+        `${query}: ${item.title} shows ${item.image} — outside the ${category} photo set`
+      );
+    }
+  }
+});
+
+test('TASK 46: footwear searches return footwear suppliers with footwear model names', () => {
+  const payload = queryAlibabaCatalog({ q: 'shose', pageSize: 60 });
+  const suppliers = payload.items.map((i) => i.supplier.label.toLowerCase());
+  assert.ok(
+    suppliers.some((s) => s.includes('jinjiang footwear') || s.includes('wenzhou shoe')),
+    `expected footwear suppliers, got ${[...new Set(suppliers)].join(' | ')}`
+  );
+  assert.equal(payload.items[0].supplier.verifiedManufacturer, true);
+  assert.ok(payload.total >= 12);
+  const titleText = payload.items.map((i) => i.title.toLowerCase()).join(' ');
+  assert.ok(/(sneaker|shoe|loafer|boot|sandal|slipper|trainer)/.test(titleText), 'titles must be footwear');
+});
+
+test('TASK 46: every keyword gets 12+ distinct listings with full economics and a live Alibaba link', () => {
+  for (const query of ['shose', 'babby', 'watchs', 'loafers', 'guitar', 'cctv camera', 'solar panel']) {
+    const payload = queryAlibabaCatalog({ q: query, pageSize: 60 });
+    assert.ok(payload.total >= 12, `${query} returned ${payload.total}`);
+    const titles = payload.items.map((i) => i.title.toLowerCase());
+    assert.equal(new Set(titles).size, titles.length, `${query} returned duplicate titles`);
+    for (const item of payload.items) {
+      assert.ok(item.tiers?.length === 3, 'three quantity bands per listing');
+      assert.ok(item.moq >= 1, 'MOQ present');
+      assert.ok(item.profit.netProfitPerUnitUsd !== null, 'net profit computed');
+      assert.ok(item.profit.marginPct !== null, 'margin computed');
+      assert.ok(item.demand.monthlyUnits > 0, 'monthly retail demand present');
+      assert.ok(Number(item.ddpShippingUsd) > 0, 'DDP shipping present');
+      assert.match(item.alibabaUrl, /^https:\/\/www\.alibaba\.com\/trade\/search\?SearchText=/);
+    }
+    assert.match(
+      payload.liveResultsUrl,
+      /^https:\/\/www\.alibaba\.com\/trade\/search\?SearchText=/,
+      'keyword level live results link'
+    );
+    assert.ok(payload.liveResultsUrl.includes(encodeURIComponent(payload.normalizedQuery)));
+  }
+});
+
+test('TASK 46: live generated rows use one niche family each and never a neighbouring vertical', () => {
+  const rows = buildLiveAlibabaListings('shose', { category: 'footwear', limit: 12 });
+  assert.equal(rows.length, 12);
+  for (const row of rows) {
+    assert.ok(FAMILY_IMAGE[row.family], `${row.family} must map to a photo`);
+    assert.match(row.image, /^\/images\/alibaba\//);
+    assert.equal(row.category, 'footwear');
+  }
+  const stems = new Set(rows.map((r) => r.family));
+  for (const family of stems) {
+    assert.ok(
+      ['sneakers', 'running', 'loafers', 'boots', 'sandals', 'slippers'].includes(family),
+      `${family} is not a footwear family`
+    );
+  }
+});
+
+test('TASK 46: the UI renders the live-results link and the correction chip', () => {
+  const view = readFileSync(new URL('../src/components/AlibabaSourcingView.tsx', import.meta.url), 'utf8');
+  assert.match(view, /View Live Results on Alibaba\.com ↗/);
+  assert.match(view, /data-alibaba-live-link="true"/);
+  assert.match(view, /data-alibaba-spell-fix="true"/);
+  assert.match(view, /data-alibaba-keyword-bar="true"/);
+  assert.match(view, /liveResultsUrl/);
+  assert.match(view, /strictFamilies/);
 });

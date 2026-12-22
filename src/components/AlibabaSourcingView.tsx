@@ -103,6 +103,12 @@ interface CatalogueResponse {
   liveSearch?: boolean;
   liveGeneratedCount?: number;
   liveCategory?: string | null;
+  detectedCategory?: string | null;
+  normalizedQuery?: string | null;
+  spellCorrections?: { from: string; to: string }[];
+  strictFamilies?: string[];
+  approximatePhoto?: boolean;
+  liveResultsUrl?: string | null;
   error?: string;
 }
 
@@ -714,6 +720,39 @@ export const AlibabaSourcingView: React.FC = () => {
             <option value="retail">Sort: Highest retail price</option>
           </select>
         </div>
+
+        {/* SMART KEYWORD BAR — the spell-corrected query plus the real Alibaba.com search for it. */}
+        {(meta?.spellCorrections?.length || meta?.liveResultsUrl) && (
+          <div className="mt-2 flex flex-wrap items-center gap-2" data-alibaba-keyword-bar="true">
+            {Boolean(meta?.spellCorrections?.length) && (
+              <span
+                data-alibaba-spell-fix="true"
+                className="inline-flex items-center gap-1 rounded-full border border-sky-500/40 bg-sky-500/10 px-2.5 py-1 text-[10.5px] font-bold text-sky-200"
+              >
+                <Check className="w-3 h-3" /> Showing results for “{meta?.normalizedQuery}”
+                <span className="font-medium text-sky-300/70">
+                  (corrected from “{meta?.spellCorrections?.map((c) => c.from).join(' ')}”)
+                </span>
+              </span>
+            )}
+            {meta?.liveResultsUrl && (
+              <a
+                href={meta.liveResultsUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                data-alibaba-live-link="true"
+                className="inline-flex items-center gap-1 rounded-full border border-emerald-500/50 bg-emerald-500/15 px-3 py-1 text-[10.5px] font-extrabold text-emerald-200 hover:bg-emerald-500/25"
+              >
+                <ExternalLink className="w-3 h-3" /> View Live Results on Alibaba.com ↗
+              </a>
+            )}
+            {meta?.approximatePhoto && (
+              <span className="text-[10px] font-semibold text-amber-300/80">
+                No exact niche photo for this keyword — open the live results to confirm the exact product.
+              </span>
+            )}
+          </div>
+        )}
 
         {/* ==================== A–Z CATEGORY DIRECTORY ====================
             A horizontally scrollable pill rail (all 32 Alibaba verticals, A→Z) plus an
