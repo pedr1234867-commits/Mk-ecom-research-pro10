@@ -92,7 +92,7 @@ interface CatalogueResponse {
   pageSize: number;
   pages: number;
   hasMore: boolean;
-  categories: { key: string; label: string; short?: string; blurb: string }[];
+  categories: { key: string; label: string; short?: string; blurb: string; group?: string }[];
   categoryCounts: Record<string, number>;
   averageMarginPct: number | null;
   verifiedSupplierCount: number;
@@ -364,7 +364,7 @@ const AlibabaProductCard: React.FC<{
             title="Open the real live Alibaba.com listing search for this product"
             className="flex-1 inline-flex items-center justify-center gap-1 rounded-lg border border-[#1E2B27] bg-[#0F1614] px-2 py-1.5 text-[10.5px] font-bold text-slate-300 hover:text-white"
           >
-            <ExternalLink className="w-3 h-3" /> Open Real Listing on Alibaba.com ↗
+            <ExternalLink className="w-3 h-3" /> Search Live on Alibaba.com ↗
           </a>
         </div>
 
@@ -670,7 +670,7 @@ export const AlibabaSourcingView: React.FC = () => {
             <Zap className="w-3.5 h-3.5 text-amber-300 mt-0.5 shrink-0" />
             <p className="text-[11px] leading-snug text-amber-100">
               <span className="font-extrabold">Live wholesale search:</span>{' '}
-              {meta.liveGeneratedCount} category-matched quotes generated for{' '}
+              {meta.liveGeneratedCount} niche-accurate wholesale variations generated for{' '}
               <span className="font-bold">“{meta.q || 'your keyword'}”</span>
               {meta.liveCategory
                 ? ` in ${meta.categories.find((c) => c.key === meta.liveCategory)?.label || meta.liveCategory}`
@@ -715,35 +715,69 @@ export const AlibabaSourcingView: React.FC = () => {
           </select>
         </div>
 
-        {/* category pills */}
-        <div className="mt-3 flex flex-wrap gap-1.5">
-          <button
-            type="button"
-            onClick={() => setCategory('all')}
-            className={`rounded-full border px-2.5 py-1 text-[10.5px] font-bold ${
-              category === 'all'
-                ? 'border-emerald-500/50 bg-emerald-500/15 text-emerald-300'
-                : 'border-[#1E2B27] bg-[#0F1614] text-slate-400 hover:text-white'
-            }`}
+        {/* ==================== A–Z CATEGORY DIRECTORY ====================
+            A horizontally scrollable pill rail (all 32 Alibaba verticals, A→Z) plus an
+            "All Categories" dropdown for quick jumps — identical state, two affordances. */}
+        <div className="mt-3 flex flex-col gap-2">
+          <div className="flex items-center gap-2">
+            <select
+              value={category}
+              onChange={(e) => setCategory(e.target.value)}
+              data-alibaba-category-select="true"
+              aria-label="Jump to an Alibaba category"
+              className="min-w-0 flex-1 sm:flex-none sm:w-[260px] rounded-xl bg-[#0F1614] border border-[#1E2B27] px-2.5 py-2 text-[11px] font-semibold text-slate-200 focus:outline-none focus:border-emerald-500/60"
+            >
+              <option value="all">All Categories ({meta?.catalogueSize ?? 0})</option>
+              {['A–C', 'D–H', 'I–P', 'S–Z'].map((grp) => (
+                <optgroup key={grp} label={`${grp} verticals`}>
+                  {categories
+                    .filter((c) => (c.group || 'A–C') === grp)
+                    .map((c) => (
+                      <option key={c.key} value={c.key}>
+                        {c.label} ({counts[c.key] ?? 0})
+                      </option>
+                    ))}
+                </optgroup>
+              ))}
+            </select>
+            <span className="hidden sm:inline text-[10px] font-semibold text-slate-500 whitespace-nowrap">
+              {categories.length} verticals · {meta?.catalogueSize ?? 0} products
+            </span>
+          </div>
+
+          <div
+            className="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-1"
+            data-alibaba-pill-rail="true"
           >
-            All ({meta?.catalogueSize ?? '…'})
-          </button>
-          {categories.map((c) => (
             <button
-              key={c.key}
               type="button"
-              onClick={() => setCategory(c.key)}
-              title={`${c.label} — ${c.blurb}`}
-              data-alibaba-pill={c.key}
-              className={`rounded-full border px-2.5 py-1 text-[10.5px] font-bold ${
-                category === c.key
+              onClick={() => setCategory('all')}
+              data-alibaba-pill="all"
+              className={`shrink-0 rounded-full border px-2.5 py-1 text-[10.5px] font-bold ${
+                category === 'all'
                   ? 'border-emerald-500/50 bg-emerald-500/15 text-emerald-300'
                   : 'border-[#1E2B27] bg-[#0F1614] text-slate-400 hover:text-white'
               }`}
             >
-              {c.short || c.label} ({counts[c.key] ?? 0})
+              All ({meta?.catalogueSize ?? '…'})
             </button>
-          ))}
+            {categories.map((c) => (
+              <button
+                key={c.key}
+                type="button"
+                onClick={() => setCategory(c.key)}
+                title={`${c.label} — ${c.blurb}`}
+                data-alibaba-pill={c.key}
+                className={`shrink-0 whitespace-nowrap rounded-full border px-2.5 py-1 text-[10.5px] font-bold ${
+                  category === c.key
+                    ? 'border-emerald-500/50 bg-emerald-500/15 text-emerald-300'
+                    : 'border-[#1E2B27] bg-[#0F1614] text-slate-400 hover:text-white'
+                }`}
+              >
+                {c.short || c.label} ({counts[c.key] ?? 0})
+              </button>
+            ))}
+          </div>
         </div>
 
         {/* verified supplier gates */}
