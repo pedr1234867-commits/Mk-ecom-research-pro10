@@ -578,6 +578,28 @@ const SORTERS = {
 
 const PAGE_SIZE = 36;
 
+/**
+ * De-clump the list so neighbouring cards never show the same product photo twice in a row:
+ * when two adjacent rows share a photo family, the later one is swapped with the next row that
+ * uses a family not seen in the previous three cards. Sort order is preserved as much as possible.
+ */
+function spreadFamilies(items) {
+  const out = [...items];
+  for (let i = 1; i < out.length; i += 1) {
+    const recent = new Set([out[i - 1]?.family, out[i - 2]?.family, out[i - 3]?.family]);
+    if (!recent.has(out[i].family)) continue;
+    for (let j = i + 1; j < Math.min(out.length, i + 40); j += 1) {
+      if (!recent.has(out[j].family)) {
+        const swap = out[i];
+        out[i] = out[j];
+        out[j] = swap;
+        break;
+      }
+    }
+  }
+  return out;
+}
+
 /** Filter + sort + paginate the catalogue; guarantees a unique image on every returned card. */
 export function searchAlibabaProducts({
   q = '',
@@ -624,7 +646,7 @@ export function searchAlibabaProducts({
   if (Number(maxResponseHours)) items = items.filter((i) => Number(i.supplier.responseHours) <= Number(maxResponseHours));
   if (Number(maxMoq)) items = items.filter((i) => Number(i.moq) <= Number(maxMoq));
 
-  const sorted = [...items].sort(SORTERS[sort] || SORTERS.profit);
+  const sorted = spreadFamilies([...items].sort(SORTERS[sort] || SORTERS.profit));
   const size = Math.max(1, Math.min(120, Number(pageSize) || PAGE_SIZE));
   const total = sorted.length;
   const pages = Math.max(1, Math.ceil(total / size));
