@@ -21,7 +21,22 @@ import { ProductGridCard } from './ProductGridCard';
 import { ProUpgradeBanner } from './ProUpgradeBanner';
 import { CategoryStrip } from './CategoryStrip';
 
-type Tab = 'dashboard' | 'amazon' | 'shopify' | 'blackbox' | 'stores' | 'calculator' | 'compare' | 'saved' | 'settings';
+// Marketplace tabs (etsy / tiktok / ebay / alibaba) are real tabs in App.tsx — the Quick Tools and the
+// hero marketplace badges navigate straight to them, so every one of them must be a valid Target here.
+type Tab =
+  | 'dashboard'
+  | 'amazon'
+  | 'shopify'
+  | 'etsy'
+  | 'tiktok'
+  | 'ebay'
+  | 'alibaba'
+  | 'blackbox'
+  | 'stores'
+  | 'calculator'
+  | 'compare'
+  | 'saved'
+  | 'settings';
 
 interface DashboardStats {
   avgMarginPct: number;
@@ -190,7 +205,7 @@ export const DashboardView: React.FC<Props> = ({
     { label: 'TikTok Shop', sub: 'Viral Picks', brand: 'tiktok', tab: 'tiktok' as Tab, tone: 'text-fuchsia-400' },
     { label: 'eBay Live', sub: 'High Margin', brand: 'ebay', tab: 'ebay' as Tab, tone: 'text-sky-400' },
     { label: 'AliExpress', sub: 'Research', brand: 'aliexpress', tab: 'calculator' as Tab, tone: 'text-rose-400' },
-    { label: 'Alibaba', sub: 'Sourcing', brand: 'alibaba', tab: 'calculator' as Tab, tone: 'text-amber-400' },
+    { label: 'Alibaba', sub: 'Sourcing', brand: 'alibaba', tab: 'alibaba' as Tab, tone: 'text-amber-400' },
     { label: 'Black Box', sub: 'Finder', Icon: Sparkles, tab: 'blackbox' as Tab, tone: 'text-sky-400' },
     { label: 'Profit', sub: 'Calculator', Icon: Calculator, tab: 'calculator' as Tab, tone: 'text-emerald-300' },
   ];
@@ -243,18 +258,33 @@ export const DashboardView: React.FC<Props> = ({
             </button>
           </div>
 
-          <div className="hidden lg:flex flex-wrap items-center gap-4 lg:pr-2 shrink-0">
-            <MarketplaceIcon kind="amazon" />
+          {/* Marketplace badges double as real shortcuts. "Alibaba" (and the AliExpress badge, which
+              has no module of its own) must always open the Alibaba Wholesale Sourcing module —
+              never the Amazon FBA product screen / AI Hunter panel. */}
+          <div className="hidden lg:flex flex-wrap items-center gap-4 lg:pr-2 shrink-0" data-hero-marketplaces="true">
+            <button type="button" onClick={() => onNavigate('amazon')} data-hero-marketplace="amazon" title="Open Amazon FBA" aria-label="Open Amazon FBA" className="rounded-xl transition-opacity hover:opacity-80">
+              <MarketplaceIcon kind="amazon" />
+            </button>
             <span className="hidden sm:inline text-slate-600">|</span>
-            <MarketplaceIcon kind="shopify" />
+            <button type="button" onClick={() => onNavigate('shopify')} data-hero-marketplace="shopify" title="Open Shopify Live" aria-label="Open Shopify Live" className="rounded-xl transition-opacity hover:opacity-80">
+              <MarketplaceIcon kind="shopify" />
+            </button>
             <span className="hidden sm:inline text-slate-600">|</span>
-            <MarketplaceIcon kind="tiktok" />
+            <button type="button" onClick={() => onNavigate('tiktok')} data-hero-marketplace="tiktok" title="Open TikTok Shop" aria-label="Open TikTok Shop" className="rounded-xl transition-opacity hover:opacity-80">
+              <MarketplaceIcon kind="tiktok" />
+            </button>
             <span className="hidden sm:inline text-slate-600">|</span>
-            <MarketplaceIcon kind="ebay" />
+            <button type="button" onClick={() => onNavigate('ebay')} data-hero-marketplace="ebay" title="Open eBay Live" aria-label="Open eBay Live" className="rounded-xl transition-opacity hover:opacity-80">
+              <MarketplaceIcon kind="ebay" />
+            </button>
             <span className="hidden sm:inline text-slate-600">|</span>
-            <MarketplaceIcon kind="aliexpress" />
+            <button type="button" onClick={() => onNavigate('alibaba')} data-hero-marketplace="aliexpress" title="Open Alibaba wholesale sourcing" aria-label="Open Alibaba wholesale sourcing" className="rounded-xl transition-opacity hover:opacity-80">
+              <MarketplaceIcon kind="aliexpress" />
+            </button>
             <span className="hidden sm:inline text-slate-600">|</span>
-            <MarketplaceIcon kind="alibaba" />
+            <button type="button" onClick={() => onNavigate('alibaba')} data-hero-marketplace="alibaba" title="Open Alibaba Wholesale Sourcing &amp; Suppliers" aria-label="Open Alibaba Wholesale Sourcing and Suppliers" className="rounded-xl transition-opacity hover:opacity-80">
+              <MarketplaceIcon kind="alibaba" />
+            </button>
           </div>
         </div>
       </section>

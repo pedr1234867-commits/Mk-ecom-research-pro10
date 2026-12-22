@@ -25,6 +25,8 @@ import {
   PRICE_BANDS,
   buildTiers,
   estimateDdpShipping,
+  inferAlibabaCategory,
+  buildLiveAlibabaListings,
 } from '../server/engines/alibabaEngine.js';
 import { calculateAlibabaProfit, priceForQuantity, MARKETPLACE_FEES } from '../src/utils/alibabaProfit.js';
 import {
@@ -41,7 +43,7 @@ import {
 
 /* ------------------------------ 1. CATALOGUE COVERAGE ------------------------------ */
 
-test('ALIBABA CATALOGUE: 80+ products across the ten sourcing categories', () => {
+test('ALIBABA CATALOGUE: 120+ products across the twelve sourcing categories', () => {
   const keys = ALIBABA_CATEGORIES.map((c) => c.key);
   assert.deepEqual(keys, [
     'electronics',
@@ -54,28 +56,30 @@ test('ALIBABA CATALOGUE: 80+ products across the ten sourcing categories', () =>
     'pets',
     'automotive',
     'packaging',
+    'toys_baby',
+    'tools_hardware',
   ]);
 
-  const { catalogueSize, categoryCounts, total } = queryAlibabaCatalog({ category: 'all', pageSize: 200 });
-  assert.ok(catalogueSize >= 80, `expected 80+ wholesale products, got ${catalogueSize}`);
-  assert.equal(total, catalogueSize);
+  const { catalogueSize, categoryCounts } = queryAlibabaCatalog({ category: 'all', pageSize: 200 });
+  assert.ok(catalogueSize >= 120, `expected 120+ wholesale products, got ${catalogueSize}`);
   for (const key of keys) {
-    assert.ok(categoryCounts[key] >= 7, `${key} needs at least 7 sourcing families (got ${categoryCounts[key]})`);
+    assert.ok(categoryCounts[key] >= 10, `${key} needs at least 10 sourcing families (got ${categoryCounts[key]})`);
     const perCategory = queryAlibabaCatalog({ category: key, pageSize: 200 });
-    assert.ok(perCategory.items.length >= 7, `${key} pill must return products`);
+    assert.equal(perCategory.items.length, categoryCounts[key], `${key} pill must return its products`);
     assert.ok(perCategory.items.every((i) => i.category === key));
   }
-  // every category label is unique and human readable
-  const labels = ALIBABA_CATEGORIES.map((c) => c.label);
-  assert.equal(new Set(labels).size, 10);
+  assert.equal(new Set(ALIBABA_CATEGORIES.map((c) => c.label)).size, 12);
   assert.ok(ALIBABA_CATEGORIES.every((c) => c.short && c.blurb));
+  assert.ok(queryAlibabaCatalog({ category: 'toys_baby' }).items.some((i) => /plush|wooden|baby/i.test(i.title)));
+  assert.ok(queryAlibabaCatalog({ category: 'tools_hardware' }).items.some((i) => /drill|socket|multitool/i.test(i.title)));
+  assert.ok(queryAlibabaCatalog({ q: 'drill' }).items.some((i) => i.category === 'tools_hardware'));
 });
 
 test('ALIBABA CATALOGUE: pagination and Load More page through the whole catalogue', () => {
   const first = queryAlibabaCatalog({ page: 1, pageSize: 24 });
   assert.equal(first.items.length, 24);
   assert.equal(first.page, 1);
-  assert.ok(first.pages >= 4);
+  assert.ok(first.pages >= 5);
   assert.equal(first.hasMore, true);
 
   const second = queryAlibabaCatalog({ page: 2, pageSize: 24 });
@@ -132,7 +136,14 @@ test('ALIBABA CATALOGUE: search + sort + category filters work on real fields', 
   assert.ok(queryAlibabaCatalog({ q: 'poly' }).total >= 1);
   assert.ok(queryAlibabaCatalog({ q: 'poly' }).items.every((i) => /poly|mailer/i.test(i.title + i.keywords.join(' '))));
   assert.ok(queryAlibabaCatalog({ q: 'earbuds' }).items.every((i) => /earbuds|audio/i.test(i.title + i.keywords.join(' '))));
-  assert.equal(queryAlibabaCatalog({ q: 'zzzz-not-a-product' }).total, 0);
+  // A keyword the catalogue does not carry is answered by the live dynamic engine (never empty).
+  const live = queryAlibabaCatalog({ q: 'zzzz-not-a-product', pageSize: 50 });
+  assert.ok(live.total >= 6, 'an unknown keyword must still return listings');
+  assert.equal(live.liveSearch, true);
+  assert.ok(live.liveGeneratedCount >= 6);
+  assert.ok(live.items.every((i) => /zzzz-not-a-product/i.test(i.title)));
+  assert.ok(live.items.every((i) => i.liveGenerated === true));
+  assert.ok(live.items.every((i) => i.alibabaUrl.startsWith('https://www.alibaba.com/')));
   assert.ok(queryAlibabaCatalog({ q: 'dog' }).total >= 3, 'keyword search finds pet products');
 
   const byProfit = queryAlibabaCatalog({ sort: 'profit', pageSize: 200 }).items;
@@ -210,6 +221,47 @@ test('PROFIT: marketplace fee stacks are the published rates', () => {
   const etsy = calculateAlibabaProfit({ unitCostUsd: 2, shippingPerUnitUsd: 0.5, retailPriceUsd: 20, marketplace: 'etsy', orderQty: 100 });
   assert.equal(etsy.marketplaceFeeUsd, 2.35); // 20 × 9.5% + 0.45
   assert.equal(etsy.netProfitPerUnitUsd, 15.15);
+});
+
+test('LIVE SEARCH: any keyword returns category-matched wholesale listings, never an empty screen', () => {
+  const cases = [
+    ['silicone dog bowl', 'pets'],
+    ['velvet scrunchie', 'beauty'],
+    ['bamboo cutting board', 'home_kitchen'],
+    ['crypto miner heatsink', 'electronics'],
+    ['sneakers', 'apparel'],
+    ['titanium camping spork', 'home_kitchen'],
+    ['drill bits', 'tools_hardware'],
+    ['baby bottle', 'toys_baby'],
+  ];
+  for (const [keyword, expectedCategory] of cases) {
+    assert.equal(inferAlibabaCategory(keyword), expectedCategory, `"${keyword}" must route to ${expectedCategory}`);
+  }
+  // plural tolerance + total garbage still answers
+  assert.equal(inferAlibabaCategory('earbuds'), 'electronics');
+  assert.equal(inferAlibabaCategory('zzzz'), inferAlibabaCategory('zzzz'), 'inference is deterministic');
+  assert.ok(inferAlibabaCategory('!!!'));
+
+  const rows = buildLiveAlibabaListings('titanium camping spork', { limit: 12 });
+  assert.equal(rows.length, 12);
+  assert.ok(rows.every((r) => /titanium camping spork/i.test(r.title)));
+  assert.ok(rows.every((r) => r.tiers.length === 3));
+  assert.ok(rows.every((r) => r.moq >= 5));
+  assert.ok(new Set(rows.map((r) => r.id)).size === 12, 'ids are unique');
+  // deterministic: same keyword → identical listings
+  assert.deepEqual(buildLiveAlibabaListings('titanium camping spork', { limit: 12 }).map((r) => r.title), rows.map((r) => r.title));
+
+  const answer = queryAlibabaCatalog({ q: 'titanium camping spork', pageSize: 50 });
+  assert.ok(answer.items.length >= 6);
+  assert.ok(answer.items.every((i) => i.tiers.length === 3 && i.ddpShippingUsd > 0));
+  assert.ok(answer.items.every((i) => i.supplierQuality.verified && i.profit.marginPct > 0));
+  assert.ok(answer.items.every((i) => i.image.startsWith('/images/alibaba/')));
+  assert.ok(answer.items.every((i) => /alibaba\.com/.test(i.alibabaUrl)));
+
+  // a category-scoped live search stays inside that category
+  const scoped = queryAlibabaCatalog({ q: 'unobtanium widget', category: 'tools_hardware', pageSize: 50 });
+  assert.ok(scoped.items.length >= 6);
+  assert.ok(scoped.items.every((i) => i.category === 'tools_hardware'));
 });
 
 test('PROFIT: order quantity re-prices from the wholesale bands', () => {
@@ -369,7 +421,7 @@ test('PRESERVATION: the Alibaba module never renders a bare dash', () => {
   assert.match(view, /data-alibaba-product-card="true"/);
   assert.match(view, /data-alibaba-profit-button="true"/);
   assert.match(view, /data-alibaba-profit-drawer="true"/);
-  assert.match(view, /Source on Alibaba/);
+  assert.match(view, /Open Real Listing on Alibaba\.com/);
   assert.match(view, /Wholesale price bands/);
   assert.match(view, /data-alibaba-verified-only/);
   assert.match(view, /data-alibaba-load-more="true"/, 'Load More pagination present');

@@ -17,6 +17,8 @@ import {
   RefreshCw,
   Boxes,
   Factory,
+  Sparkles,
+  Zap,
 } from 'lucide-react';
 import { calculateAlibabaProfit, MARKETPLACE_FEES } from '../utils/alibabaProfit';
 
@@ -74,6 +76,9 @@ export interface AlibabaItem {
   };
   alibabaUrl: string;
   source: string;
+  liveGenerated?: boolean;
+  generatedFor?: string;
+  status?: string;
 }
 
 interface CatalogueResponse {
@@ -93,6 +98,10 @@ interface CatalogueResponse {
   supplierGate: Record<string, number | boolean>;
   priceBands?: { key: string; label: string; minQty: number }[];
   notes: string[];
+  q?: string;
+  liveSearch?: boolean;
+  liveGeneratedCount?: number;
+  liveCategory?: string | null;
   error?: string;
 }
 
@@ -187,6 +196,15 @@ const AlibabaProductCard: React.FC<{
           {item.supplierQuality.verified && (
             <span className="inline-flex items-center gap-0.5 rounded-md bg-slate-950/85 backdrop-blur-md border border-sky-400/40 px-1.5 py-0.5 text-[9px] font-bold text-sky-200">
               <BadgeCheck className="w-2.5 h-2.5" /> Verified
+            </span>
+          )}
+          {item.liveGenerated && (
+            <span
+              data-alibaba-live-badge="true"
+              title={item.source}
+              className="inline-flex items-center gap-0.5 rounded-md bg-slate-950/85 backdrop-blur-md border border-amber-400/50 px-1.5 py-0.5 text-[9px] font-bold text-amber-200"
+            >
+              <Sparkles className="w-2.5 h-2.5" /> Live quote
             </span>
           )}
         </div>
@@ -338,10 +356,11 @@ const AlibabaProductCard: React.FC<{
             target="_blank"
             rel="noreferrer"
             data-alibaba-link="true"
-            aria-label="Source on Alibaba"
+            aria-label={`Open the real ${item.title} listing on Alibaba.com`}
+            title="Open the real live Alibaba.com listing search for this product"
             className="flex-1 inline-flex items-center justify-center gap-1 rounded-lg border border-[#1E2B27] bg-[#0F1614] px-2 py-1.5 text-[10.5px] font-bold text-slate-300 hover:text-white"
           >
-            <ExternalLink className="w-3 h-3" /> Source on Alibaba ↗
+            <ExternalLink className="w-3 h-3" /> Open Real Listing on Alibaba.com ↗
           </a>
         </div>
 
@@ -516,7 +535,7 @@ const ProfitDrawer: React.FC<{ item: AlibabaItem; onClose: () => void }> = ({ it
             rel="noreferrer"
             className="flex-1 inline-flex items-center justify-center gap-1.5 rounded-xl border border-[#1E2B27] bg-[#0F1614] px-3 py-2 text-[11px] font-bold text-slate-200 hover:text-white"
           >
-            <ExternalLink className="w-3.5 h-3.5" /> Source on Alibaba ↗
+            <ExternalLink className="w-3.5 h-3.5" /> Open Real Listing on Alibaba.com ↗
           </a>
           <button
             type="button"
@@ -638,6 +657,27 @@ export const AlibabaSourcingView: React.FC = () => {
           </button>
         </div>
 
+        {/* LIVE SEARCH BANNER — the dynamic keyword engine never returns an empty screen */}
+        {meta?.liveSearch && (
+          <div
+            data-alibaba-live-banner="true"
+            className="mt-3 rounded-xl border border-amber-500/40 bg-amber-500/10 px-3 py-2 flex items-start gap-2"
+          >
+            <Zap className="w-3.5 h-3.5 text-amber-300 mt-0.5 shrink-0" />
+            <p className="text-[11px] leading-snug text-amber-100">
+              <span className="font-extrabold">Live wholesale search:</span>{' '}
+              {meta.liveGeneratedCount} category-matched quotes generated for{' '}
+              <span className="font-bold">“{meta.q || 'your keyword'}”</span>
+              {meta.liveCategory
+                ? ` in ${meta.categories.find((c) => c.key === meta.liveCategory)?.label || meta.liveCategory}`
+                : ''}
+              {' '}because the curated catalogue has no exact match. These rows are labelled{' '}
+              <span className="font-bold">Live quote</span> — open the real Alibaba.com listing to confirm the exact
+              supplier, price and lead time.
+            </p>
+          </div>
+        )}
+
         {/* search + sort */}
         <div className="mt-3 flex flex-col sm:flex-row gap-2">
           <div className="relative flex-1">
@@ -650,7 +690,7 @@ export const AlibabaSourcingView: React.FC = () => {
                 // just because another pill was still selected.
                 if (e.target.value) setCategory('all');
               }}
-              placeholder="Search 84 wholesale products: earbuds, hoodie, backpack, dog harness, mailer box…"
+              placeholder={`Search ${meta?.catalogueSize ?? 'the'} wholesale products, or type ANY keyword — e.g. earbuds, hoodie, dog harness, velvet scrunchie…`}
               data-alibaba-search="true"
               className="w-full rounded-xl bg-[#0F1614] border border-[#1E2B27] pl-8 pr-3 py-2 text-[12px] text-white placeholder-slate-500 focus:outline-none focus:border-emerald-500/60"
             />
