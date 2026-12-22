@@ -207,7 +207,10 @@ const AlibabaProductCard: React.FC<{
         </a>
 
         <div className="mt-1 flex flex-wrap items-center gap-1">
-          <span className="inline-flex items-center gap-1 rounded-md bg-[#0E141B] border border-[#1E293B] px-1.5 py-0.5 text-[9.5px] font-semibold text-slate-400 truncate max-w-[150px]">
+          <span
+            title={`${item.supplier.label} — ${item.supplier.city}, ${item.supplier.years} years on Alibaba, ${item.supplier.rating}★, ${item.supplier.onTimeDeliveryPct}% on-time, ≤${item.supplier.responseHours}h response`}
+            className="inline-flex items-center gap-1 rounded-md bg-[#0E141B] border border-[#1E293B] px-1.5 py-0.5 text-[9.5px] font-semibold text-slate-400 truncate max-w-[190px] sm:max-w-[150px]"
+          >
             <Factory className="w-2.5 h-2.5 text-emerald-400" /> {item.supplier.label}
           </span>
           <span className="inline-flex items-center gap-0.5 rounded-md bg-amber-500/10 border border-amber-500/30 px-1.5 py-0.5 text-[9px] font-bold text-amber-300">
