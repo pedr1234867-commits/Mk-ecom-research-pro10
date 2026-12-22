@@ -3290,6 +3290,8 @@ export function createApp() {
         maxResponseHours: req.query.maxResponseHours,
         maxMoq: req.query.maxMoq,
         sort: req.query.sort || 'profit',
+        page: req.query.page,
+        pageSize: req.query.pageSize,
       });
       res.json({
         ok: true,

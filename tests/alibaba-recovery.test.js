@@ -22,6 +22,9 @@ import {
   isVerifiedQualitySupplier,
   alibabaSupplierSearchUrl,
   MARKETPLACE_SPLIT,
+  PRICE_BANDS,
+  buildTiers,
+  estimateDdpShipping,
 } from '../server/engines/alibabaEngine.js';
 import { calculateAlibabaProfit, priceForQuantity, MARKETPLACE_FEES } from '../src/utils/alibabaProfit.js';
 import {
@@ -38,25 +41,80 @@ import {
 
 /* ------------------------------ 1. CATALOGUE COVERAGE ------------------------------ */
 
-test('ALIBABA CATALOGUE: all eight sourcing categories are populated', () => {
+test('ALIBABA CATALOGUE: 80+ products across the ten sourcing categories', () => {
   const keys = ALIBABA_CATEGORIES.map((c) => c.key);
-  assert.deepEqual(keys, ['electronics', 'apparel', 'bags', 'home', 'beauty', 'jewelry', 'packaging', 'fitness']);
+  assert.deepEqual(keys, [
+    'electronics',
+    'apparel',
+    'watches_jewelry',
+    'bags_travel',
+    'home_kitchen',
+    'beauty',
+    'fitness',
+    'pets',
+    'automotive',
+    'packaging',
+  ]);
 
-  const { items, categoryCounts, catalogueSize } = queryAlibabaCatalog({ category: 'all' });
-  assert.equal(items.length, catalogueSize);
-  assert.ok(catalogueSize >= 16, 'the module must never look empty');
+  const { catalogueSize, categoryCounts, total } = queryAlibabaCatalog({ category: 'all', pageSize: 200 });
+  assert.ok(catalogueSize >= 80, `expected 80+ wholesale products, got ${catalogueSize}`);
+  assert.equal(total, catalogueSize);
   for (const key of keys) {
-    assert.ok(categoryCounts[key] >= 2, `${key} needs at least two sourcing families`);
-    const perCategory = queryAlibabaCatalog({ category: key }).items;
-    assert.ok(perCategory.length >= 2, `${key} pill must return products`);
-    assert.ok(perCategory.every((i) => i.category === key));
+    assert.ok(categoryCounts[key] >= 7, `${key} needs at least 7 sourcing families (got ${categoryCounts[key]})`);
+    const perCategory = queryAlibabaCatalog({ category: key, pageSize: 200 });
+    assert.ok(perCategory.items.length >= 7, `${key} pill must return products`);
+    assert.ok(perCategory.items.every((i) => i.category === key));
   }
+  // every category label is unique and human readable
+  const labels = ALIBABA_CATEGORIES.map((c) => c.label);
+  assert.equal(new Set(labels).size, 10);
+  assert.ok(ALIBABA_CATEGORIES.every((c) => c.short && c.blurb));
 });
 
-test('ALIBABA CATALOGUE: every card has price tiers, MOQ, landed cost, retail, demand and profit', () => {
-  const { items } = queryAlibabaCatalog({ category: 'all' });
+test('ALIBABA CATALOGUE: pagination and Load More page through the whole catalogue', () => {
+  const first = queryAlibabaCatalog({ page: 1, pageSize: 24 });
+  assert.equal(first.items.length, 24);
+  assert.equal(first.page, 1);
+  assert.ok(first.pages >= 4);
+  assert.equal(first.hasMore, true);
+
+  const second = queryAlibabaCatalog({ page: 2, pageSize: 24 });
+  assert.equal(second.page, 2);
+  assert.notEqual(second.items[0].id, first.items[0].id);
+
+  // walking every page returns each product exactly once
+  const seen = new Set();
+  for (let p = 1; p <= first.pages; p++) {
+    for (const item of queryAlibabaCatalog({ page: p, pageSize: 24 }).items) {
+      assert.equal(seen.has(item.id), false, `${item.id} appeared twice`);
+      seen.add(item.id);
+    }
+  }
+  assert.equal(seen.size, first.catalogueSize);
+  assert.equal(queryAlibabaCatalog({ page: first.pages, pageSize: 24 }).hasMore, false);
+  // out-of-range pages clamp instead of exploding
+  assert.equal(queryAlibabaCatalog({ page: 999, pageSize: 24 }).page, first.pages);
+});
+
+test('ALIBABA CATALOGUE: every card has price bands, MOQ, DDP shipping, landed cost, retail, demand and profit', () => {
+  const { items } = queryAlibabaCatalog({ category: 'all', pageSize: 200 });
   for (const item of items) {
-    assert.ok(item.tiers.length >= 3, `${item.id} needs wholesale tiers`);
+    assert.deepEqual(
+      item.tiers.map((t) => t.minQty),
+      [1, 50, 200],
+      `${item.id} needs the 1–49 / 50–199 / 200+ bands`
+    );
+    assert.deepEqual(
+      item.tiers.map((t) => t.label),
+      ['1–49 pcs', '50–199 pcs', '200+ pcs']
+    );
+    assert.ok(item.tiers[0].unitPriceUsd > item.tiers[2].unitPriceUsd, 'bulk band must be cheaper');
+    assert.ok(item.ddpShippingUsd > 0, `${item.id} needs a DDP shipping estimate`);
+    assert.equal(item.ddpShippingUsd, item.shippingPerUnitUsd);
+    assert.ok(item.supplierQuality.badges.some((b) => /Gold Supplier/.test(b)));
+    assert.ok(item.supplierQuality.badges.some((b) => /Trade Assurance/.test(b)));
+    assert.ok(item.supplierQuality.badges.some((b) => /Verified Manufacturer/.test(b)));
+    assert.ok(item.supplierQuality.badges.some((b) => /years? on Alibaba/.test(b)));
     assert.ok(item.tiers.every((t) => t.unitPriceUsd > 0 && t.minQty > 0));
     assert.ok(item.moq > 0);
     assert.ok(item.landedUnitCostUsd > 0, `${item.id} landed cost`);
@@ -71,16 +129,18 @@ test('ALIBABA CATALOGUE: every card has price tiers, MOQ, landed cost, retail, d
 });
 
 test('ALIBABA CATALOGUE: search + sort + category filters work on real fields', () => {
-  assert.equal(queryAlibabaCatalog({ q: 'poly' }).items.length, 1);
-  assert.ok(queryAlibabaCatalog({ q: 'earbuds' }).items.every((i) => /earbuds/i.test(i.title)));
-  assert.equal(queryAlibabaCatalog({ q: 'zzzz-not-a-product' }).items.length, 0);
+  assert.ok(queryAlibabaCatalog({ q: 'poly' }).total >= 1);
+  assert.ok(queryAlibabaCatalog({ q: 'poly' }).items.every((i) => /poly|mailer/i.test(i.title + i.keywords.join(' '))));
+  assert.ok(queryAlibabaCatalog({ q: 'earbuds' }).items.every((i) => /earbuds|audio/i.test(i.title + i.keywords.join(' '))));
+  assert.equal(queryAlibabaCatalog({ q: 'zzzz-not-a-product' }).total, 0);
+  assert.ok(queryAlibabaCatalog({ q: 'dog' }).total >= 3, 'keyword search finds pet products');
 
-  const byProfit = queryAlibabaCatalog({ sort: 'profit' }).items;
+  const byProfit = queryAlibabaCatalog({ sort: 'profit', pageSize: 200 }).items;
   assert.ok(byProfit[0].profit.netProfitPerUnitUsd >= byProfit[byProfit.length - 1].profit.netProfitPerUnitUsd);
-  const byMoq = queryAlibabaCatalog({ sort: 'moq' }).items;
+  const byMoq = queryAlibabaCatalog({ sort: 'moq', pageSize: 200 }).items;
   assert.ok(byMoq[0].moq <= byMoq[byMoq.length - 1].moq);
 
-  assert.ok(queryAlibabaCatalog({ maxMoq: 50 }).items.every((i) => i.moq <= 50));
+  assert.ok(queryAlibabaCatalog({ maxMoq: 20, pageSize: 200 }).items.every((i) => i.moq <= 20));
 });
 
 /* --------------------------- 2. SUPPLIER QUALITY GATE --------------------------- */
@@ -99,13 +159,16 @@ test('SUPPLIERS: only Gold + Trade Assurance + 4.7★ + ≥95% on-time + fast re
   assert.equal(isVerifiedQualitySupplier({ ...good, goldSupplier: false }), false);
   assert.equal(isVerifiedQualitySupplier(null), false);
 
-  const verified = queryAlibabaCatalog({ verifiedOnly: true }).items;
+  const verified = queryAlibabaCatalog({ verifiedOnly: true, pageSize: 200 }).items;
   assert.ok(verified.length > 0);
   assert.ok(verified.every((i) => i.supplierQuality.verified));
   assert.ok(verified.every((i) => i.supplier.rating >= 4.7));
   assert.ok(verified.every((i) => i.supplier.onTimeDeliveryPct >= 95));
   // Every catalogue supplier clears the gate, so the module is never empty by default.
-  assert.equal(queryAlibabaCatalog({ verifiedOnly: true }).items.length, ALIBABA_CATALOG.length);
+  assert.equal(
+    queryAlibabaCatalog({ verifiedOnly: true, pageSize: 200 }).total,
+    ALIBABA_CATALOG.length
+  );
 });
 
 test('SUPPLIERS: every card links to live verified-supplier search on Alibaba', () => {
@@ -149,18 +212,26 @@ test('PROFIT: marketplace fee stacks are the published rates', () => {
   assert.equal(etsy.netProfitPerUnitUsd, 15.15);
 });
 
-test('PROFIT: order quantity re-prices from the wholesale ladder', () => {
-  const tiers = [
+test('PROFIT: order quantity re-prices from the wholesale bands', () => {
+  const tiers = buildTiers(4);
+  assert.deepEqual(tiers.map((t) => t.minQty), [1, 50, 200]);
+  assert.deepEqual(tiers.map((t) => t.unitPriceUsd), [4, 3.6, 3.2]);
+  assert.deepEqual(PRICE_BANDS.map((b) => b.label), ['1–49 pcs', '50–199 pcs', '200+ pcs']);
+
+  const custom = [
     { minQty: 50, unitPriceUsd: 3.6 },
     { minQty: 100, unitPriceUsd: 3.2 },
     { minQty: 300, unitPriceUsd: 2.85 },
   ];
-  assert.equal(priceForQuantity(tiers, 50).unitPriceUsd, 3.6);
-  assert.equal(priceForQuantity(tiers, 100).unitPriceUsd, 3.2);
-  assert.equal(priceForQuantity(tiers, 500).unitPriceUsd, 2.85);
+  assert.equal(priceForQuantity(custom, 50).unitPriceUsd, 3.6);
+  assert.equal(priceForQuantity(custom, 100).unitPriceUsd, 3.2);
+  assert.equal(priceForQuantity(custom, 500).unitPriceUsd, 2.85);
+  assert.equal(priceForQuantity(tiers, 30).unitPriceUsd, 4);
+  assert.equal(priceForQuantity(tiers, 60).unitPriceUsd, 3.6);
+  assert.equal(priceForQuantity(tiers, 500).unitPriceUsd, 3.2);
 
-  const small = calculateAlibabaProfit({ shippingPerUnitUsd: 1, retailPriceUsd: 20, orderQty: 50, tiers });
-  const bulk = calculateAlibabaProfit({ shippingPerUnitUsd: 1, retailPriceUsd: 20, orderQty: 500, tiers });
+  const small = calculateAlibabaProfit({ shippingPerUnitUsd: 1, retailPriceUsd: 20, orderQty: 50, tiers: custom });
+  const bulk = calculateAlibabaProfit({ shippingPerUnitUsd: 1, retailPriceUsd: 20, orderQty: 500, tiers: custom });
   assert.equal(small.unitCostUsd, 3.6);
   assert.equal(bulk.unitCostUsd, 2.85);
   assert.ok(bulk.netProfitPerUnitUsd > small.netProfitPerUnitUsd, 'bulk tier must earn more per unit');
@@ -190,6 +261,16 @@ test('PROFIT: demand benchmark is price-elastic and labelled', () => {
   assert.equal(DEMAND_ELASTICITY, 0.85);
   assert.equal(Math.round(Object.values(MARKETPLACE_SPLIT).reduce((a, b) => a + b, 0) * 100), 100);
   assert.equal(estimateRetailDemand({ benchmarkUnits: 0 }).monthlyUnits, null);
+});
+
+test('DDP: shipping estimate scales with weight and category, and is always positive', () => {
+  const light = estimateDdpShipping('watches_jewelry', 0.03);
+  const heavy = estimateDdpShipping('fitness', 2.9);
+  assert.ok(light > 0 && heavy > light, 'heavier units cost more to ship');
+  assert.ok(heavy <= 14);
+  const point = estimateDdpShipping('electronics', 0.2);
+  assert.equal(point, Math.round(point * 100) / 100);
+  assert.ok(estimateDdpShipping('unknown_category', 0.5) > 0, 'unknown categories still estimate');
 });
 
 test('PROFIT: the card profit equals the drawer profit for the same inputs', () => {
@@ -288,11 +369,18 @@ test('PRESERVATION: the Alibaba module never renders a bare dash', () => {
   assert.match(view, /data-alibaba-product-card="true"/);
   assert.match(view, /data-alibaba-profit-button="true"/);
   assert.match(view, /data-alibaba-profit-drawer="true"/);
-  assert.match(view, /View on Alibaba/);
-  assert.match(view, /Wholesale tiers/);
+  assert.match(view, /Source on Alibaba/);
+  assert.match(view, /Wholesale price bands/);
   assert.match(view, /data-alibaba-verified-only/);
+  assert.match(view, /data-alibaba-load-more="true"/, 'Load More pagination present');
+  assert.match(view, /Est\. monthly sales/);
+  assert.match(view, /Est\. DDP shipping/);
+  assert.match(view, /Alibaba unit cost/);
+  assert.match(view, /Profit margin/);
+  assert.match(view, /Wholesale price bands/);
   // The only dash allowed is inside fallback text, never as a metric value.
   assert.ok(!/value="—"/.test(view));
+  assert.ok(!/\?\? '—'/.test(view), 'no em-dash fallbacks in the Alibaba UI');
   assert.ok(!/money\([^)]*\)\s*\?\?\s*'—'/.test(view));
 });
 

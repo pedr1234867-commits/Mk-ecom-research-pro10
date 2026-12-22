@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Search,
   Loader2,
@@ -16,6 +16,7 @@ import {
   Check,
   RefreshCw,
   Boxes,
+  Factory,
 } from 'lucide-react';
 import { calculateAlibabaProfit, MARKETPLACE_FEES } from '../utils/alibabaProfit';
 
@@ -24,6 +25,7 @@ import { calculateAlibabaProfit, MARKETPLACE_FEES } from '../utils/alibabaProfit
 export interface AlibabaTier {
   minQty: number;
   unitPriceUsd: number;
+  label?: string;
 }
 
 export interface AlibabaItem {
@@ -32,12 +34,14 @@ export interface AlibabaItem {
   category: string;
   categoryLabel: string;
   image: string;
+  family?: string;
   keywords: string[];
   unitLabel: string;
   moq: number;
   tiers: AlibabaTier[];
   moqTier: AlibabaTier | null;
   bestTier: AlibabaTier | null;
+  ddpShippingUsd: number;
   shippingPerUnitUsd: number;
   landedUnitCostUsd: number;
   bestLandedUnitCostUsd: number;
@@ -53,6 +57,7 @@ export interface AlibabaItem {
     responseHours: number;
     goldSupplier: boolean;
     tradeAssurance: boolean;
+    verifiedManufacturer?: boolean;
     verified: boolean;
   };
   supplierQuality: { verified: boolean; badges: string[]; gate: Record<string, number | boolean> };
@@ -75,19 +80,25 @@ interface CatalogueResponse {
   ok: boolean;
   items: AlibabaItem[];
   total: number;
+  filteredCount: number;
   catalogueSize: number;
-  categories: { key: string; label: string; blurb: string }[];
+  page: number;
+  pageSize: number;
+  pages: number;
+  hasMore: boolean;
+  categories: { key: string; label: string; short?: string; blurb: string }[];
   categoryCounts: Record<string, number>;
   averageMarginPct: number | null;
   verifiedSupplierCount: number;
   supplierGate: Record<string, number | boolean>;
+  priceBands?: { key: string; label: string; minQty: number }[];
   notes: string[];
   error?: string;
 }
 
 const money = (v: number | null | undefined, digits = 2) => (v == null ? null : `$${Number(v).toFixed(digits)}`);
 const compact = (v: number | null | undefined) =>
-  v == null ? '—' : v >= 1000 ? `${(v / 1000).toFixed(v >= 10000 ? 0 : 1)}K` : String(Math.round(v));
+  v == null ? 'n/a' : v >= 1000 ? `${(v / 1000).toFixed(v >= 10000 ? 0 : 1)}K` : String(Math.round(v));
 
 const VERDICT_STYLE: Record<string, string> = {
   strong: 'text-emerald-300 bg-emerald-500/10 border-emerald-500/30',
@@ -145,7 +156,6 @@ const AlibabaProductCard: React.FC<{
     list.push('/images/alibaba/placeholder.svg');
     return Array.from(new Set(list));
   }, [item.image]);
-  const src = chain[Math.min(imgStep, chain.length - 1)];
 
   return (
     <div
@@ -162,7 +172,7 @@ const AlibabaProductCard: React.FC<{
           aria-label={`Open ${item.title} on Alibaba`}
         >
           <img
-            src={src}
+            src={chain[Math.min(imgStep, chain.length - 1)]}
             alt={item.title}
             loading="lazy"
             decoding="async"
@@ -198,7 +208,7 @@ const AlibabaProductCard: React.FC<{
 
         <div className="mt-1 flex flex-wrap items-center gap-1">
           <span className="inline-flex items-center gap-1 rounded-md bg-[#0E141B] border border-[#1E293B] px-1.5 py-0.5 text-[9.5px] font-semibold text-slate-400 truncate max-w-[150px]">
-            <ShieldCheck className="w-2.5 h-2.5 text-emerald-400" /> {item.supplier.label}
+            <Factory className="w-2.5 h-2.5 text-emerald-400" /> {item.supplier.label}
           </span>
           <span className="inline-flex items-center gap-0.5 rounded-md bg-amber-500/10 border border-amber-500/30 px-1.5 py-0.5 text-[9px] font-bold text-amber-300">
             <Star className="w-2.5 h-2.5" /> {item.supplier.rating}
@@ -208,10 +218,13 @@ const AlibabaProductCard: React.FC<{
           </span>
         </div>
 
-        {/* wholesale tiers */}
-        <div className="mt-2 rounded-lg border border-[#1E2B27] bg-[#0F1614] px-2 py-1.5" title="Wholesale price tiers — the price drops as quantity rises">
+        {/* three published price bands */}
+        <div
+          className="mt-2 rounded-lg border border-[#1E2B27] bg-[#0F1614] px-2 py-1.5"
+          title="Published wholesale price bands — the unit price drops as quantity rises"
+        >
           <div className="flex items-center justify-between text-[9px] uppercase tracking-wide text-slate-500">
-            <span>Wholesale tiers</span>
+            <span>Wholesale price bands</span>
             <span>{item.unitLabel}</span>
           </div>
           <div className="mt-1 flex items-center gap-1.5 flex-wrap">
@@ -223,55 +236,86 @@ const AlibabaProductCard: React.FC<{
                     ? 'border-emerald-500/40 bg-emerald-500/10 text-emerald-300'
                     : 'border-[#1E2B27] bg-black/20 text-slate-300'
                 }`}
-                title={`${t.minQty}+ pcs → $${t.unitPriceUsd.toFixed(2)} ${item.unitLabel}`}
+                title={`${t.label || `${t.minQty}+ pcs`} → $${t.unitPriceUsd.toFixed(2)} ${item.unitLabel}`}
               >
-                {t.minQty}+ · ${t.unitPriceUsd.toFixed(2)}
+                {t.label || `${t.minQty}+`} · ${t.unitPriceUsd.toFixed(2)}
               </span>
             ))}
           </div>
         </div>
 
         <div className="mt-1 flex items-center justify-between gap-2 text-[9px] text-slate-500 tabular-nums">
-          <span>Ship ${item.shippingPerUnitUsd.toFixed(2)}/unit</span>
+          <span>DDP ${item.ddpShippingUsd.toFixed(2)}/unit</span>
           <span>·</span>
           <span>{item.weightKg != null ? `${item.weightKg} kg` : 'weight n/a'}</span>
           <span>·</span>
-          <span>lead {item.leadTimeDays ?? '—'}d</span>
+          <span>lead {item.leadTimeDays ?? 'n/a'}d</span>
         </div>
 
-        {/* complete metric block — never a bare dash */}
+        {/* complete analytics block — eight figures, never a bare dash */}
         <div className="mt-2 grid grid-cols-2 gap-1.5">
-          <Metric label="Landed / unit" value={money(item.landedUnitCostUsd)!} hint={`Wholesale $${item.moqTier?.unitPriceUsd.toFixed(2)} + $${item.shippingPerUnitUsd.toFixed(2)} inbound shipping`} accent="emerald" />
-          <Metric label="Retail price" value={money(item.retail.priceUsd)!} hint={`${item.retail.marketplace} benchmark selling price`} />
           <Metric
-            label="Market sales / mo"
+            label="Est. monthly sales"
             value={`${compact(item.demand.monthlyUnits)} u`}
             hint={item.demand.source}
             tag="est"
             accent="emerald"
           />
           <Metric
-            label="Market revenue / mo"
-            value={money(item.demand.monthlyRevenueUsd) ?? 'Open Alibaba'}
+            label="Monthly revenue"
+            value={money(item.demand.monthlyRevenueUsd)!}
             hint={`${compact(item.demand.monthlyUnits)} units × $${item.retail.priceUsd} (Amazon / Etsy / Shopify benchmark)`}
           />
           <Metric
+            label="Alibaba unit cost"
+            value={money(item.moqTier?.unitPriceUsd)}
+            hint={`Band price at MOQ ${item.moq} · 200+ pcs drops to $${item.bestTier?.unitPriceUsd.toFixed(2)}`}
+            accent="emerald"
+          />
+          <Metric
+            label="Est. DDP shipping"
+            value={money(item.ddpShippingUsd)}
+            hint={`Delivered-duty-paid estimate for ${item.weightKg} kg per unit, ${item.categoryLabel}`}
+            accent="slate"
+          />
+          <Metric
+            label="Suggested retail"
+            value={money(item.retail.priceUsd)}
+            hint={`${item.retail.marketplace} benchmark selling price`}
+          />
+          <Metric
             label="Net profit / unit"
-            value={money(profit.netProfitPerUnitUsd)!}
+            value={money(profit.netProfitPerUnitUsd)}
             hint={profit.formula}
             accent="emerald"
           />
-          <Metric label="Margin / ROI" value={`${profit.marginPct?.toFixed(0) ?? '—'}% / ${profit.roiPct?.toFixed(0) ?? '—'}%`} hint="Margin on retail price · ROI on landed cost" accent="amber" />
+          <Metric
+            label="Profit margin"
+            value={profit.marginPct == null ? 'n/a' : `${profit.marginPct.toFixed(0)}%`}
+            hint="Net profit ÷ retail price"
+            accent="amber"
+          />
+          <Metric
+            label="ROI"
+            value={profit.roiPct == null ? 'n/a' : `${profit.roiPct.toFixed(0)}%`}
+            hint="Net profit ÷ landed cost (sourcing cash)"
+            accent="amber"
+          />
         </div>
 
         <div className="mt-2 flex items-center justify-between gap-2 text-[9px] text-slate-500">
           <span className="inline-flex items-center gap-1 truncate" title={item.supplierQuality.badges.join(' · ')}>
             <Truck className="w-2.5 h-2.5 shrink-0 text-emerald-400/80" />
             <span className="truncate">
-              {item.supplier.onTimeDeliveryPct}% on-time · {item.leadTimeDays}d lead · {item.supplierQuality.badges[0] || 'Verified'}
+              {item.supplier.onTimeDeliveryPct}% on-time · {item.supplierQuality.badges[0] || 'Verified'} ·{' '}
+              {item.supplier.years}y
             </span>
           </span>
-          <span className={`shrink-0 rounded border px-1.5 py-0.5 text-[8.5px] font-bold uppercase ${VERDICT_STYLE[profit.verdict] || VERDICT_STYLE.missing}`}>
+          <span
+            className={`shrink-0 rounded border px-1.5 py-0.5 text-[8.5px] font-bold uppercase ${
+              VERDICT_STYLE[profit.verdict] || VERDICT_STYLE.missing
+            }`}
+          >
             {profit.verdict}
           </span>
         </div>
@@ -291,10 +335,10 @@ const AlibabaProductCard: React.FC<{
             target="_blank"
             rel="noreferrer"
             data-alibaba-link="true"
-            aria-label="View on Alibaba"
+            aria-label="Source on Alibaba"
             className="flex-1 inline-flex items-center justify-center gap-1 rounded-lg border border-[#1E2B27] bg-[#0F1614] px-2 py-1.5 text-[10.5px] font-bold text-slate-300 hover:text-white"
           >
-            <ExternalLink className="w-3 h-3" /> View on Alibaba
+            <ExternalLink className="w-3 h-3" /> Source on Alibaba ↗
           </a>
         </div>
 
@@ -304,7 +348,7 @@ const AlibabaProductCard: React.FC<{
             {money(profit.monthlyProfitUsd) ? `${money(profit.monthlyProfitUsd)} net/mo at benchmark` : 'model your own numbers'}
           </span>
           <span className="inline-flex items-center gap-0.5">
-            <Package className="w-2.5 h-2.5" /> {item.supplier.years}y supplier
+            <Package className="w-2.5 h-2.5" /> {item.supplier.city}
           </span>
         </div>
       </div>
@@ -317,21 +361,20 @@ const AlibabaProductCard: React.FC<{
 const ProfitDrawer: React.FC<{ item: AlibabaItem; onClose: () => void }> = ({ item, onClose }) => {
   const [orderQty, setOrderQty] = useState(String(item.moq));
   const [unitCost, setUnitCost] = useState(String(item.moqTier?.unitPriceUsd ?? ''));
-  const [shipping, setShipping] = useState(String(item.shippingPerUnitUsd ?? 0));
+  const [shipping, setShipping] = useState(String(item.ddpShippingUsd ?? 0));
   const [retail, setRetail] = useState(String(item.retail.priceUsd ?? ''));
   const [extra, setExtra] = useState('0');
   const [marketplace, setMarketplace] = useState(item.retail.marketplace || 'amazon');
   const [monthlyUnits, setMonthlyUnits] = useState(String(item.demand.monthlyUnits ?? ''));
-
-  // Order quantity always re-prices from the wholesale ladder unless the seller typed a custom cost.
   const [costLocked, setCostLocked] = useState(false);
+
+  // Order quantity always re-prices from the published bands unless the seller typed a custom cost.
   useEffect(() => {
     if (costLocked) return;
     const qty = Number(orderQty);
-    const tier = [...item.tiers].sort((a, b) => a.minQty - b.minQty).reduce<AlibabaTier | null>(
-      (best, t) => (qty >= t.minQty ? t : best),
-      item.tiers[0] || null
-    );
+    const tier = [...item.tiers]
+      .sort((a, b) => a.minQty - b.minQty)
+      .reduce<AlibabaTier | null>((best, t) => (qty >= t.minQty ? t : best), item.tiers[0] || null);
     if (tier) setUnitCost(String(tier.unitPriceUsd));
   }, [orderQty, item.tiers, costLocked]);
 
@@ -347,16 +390,16 @@ const ProfitDrawer: React.FC<{ item: AlibabaItem; onClose: () => void }> = ({ it
   });
 
   const rows = [
-    { label: 'Landed unit cost', value: money(result.landedUnitCostUsd), hint: `$${result.unitCostUsd ?? '—'} wholesale + $${result.shippingPerUnitUsd} shipping` },
-    { label: `${result.marketplaceLabel} fees`, value: money(result.marketplaceFeeUsd), hint: `$${result.retailPriceUsd ?? '—'} retail × ${(result.marketplaceFeePct * 100).toFixed(1)}% + fixed` },
+    { label: 'Landed unit cost', value: money(result.landedUnitCostUsd), hint: `$${result.unitCostUsd ?? 'n/a'} wholesale + $${result.shippingPerUnitUsd} DDP` },
+    { label: `${result.marketplaceLabel} fees`, value: money(result.marketplaceFeeUsd), hint: `$${result.retailPriceUsd ?? 'n/a'} retail × ${(result.marketplaceFeePct * 100).toFixed(1)}% + fixed` },
     { label: 'Net profit / unit', value: money(result.netProfitPerUnitUsd), strong: true },
     { label: 'Profit margin', value: result.marginPct == null ? null : `${result.marginPct}%` },
     { label: 'ROI on sourcing cash', value: result.roiPct == null ? null : `${result.roiPct}%` },
     { label: `Order cost (${result.orderQty} pcs)`, value: money(result.orderCostUsd) },
     { label: 'Order profit if all sell', value: money(result.orderProfitUsd) },
     { label: 'Monthly profit (est.)', value: money(result.monthlyProfitUsd), strong: true },
-    { label: 'Break-even units', value: result.breakEvenUnits == null ? '—' : `${result.breakEvenUnits} pcs` },
-    { label: 'Cash payback', value: result.paybackMonths == null ? '—' : `${result.paybackMonths} mo` },
+    { label: 'Break-even units', value: result.breakEvenUnits == null ? 'n/a' : `${result.breakEvenUnits} pcs` },
+    { label: 'Cash payback', value: result.paybackMonths == null ? 'n/a' : `${result.paybackMonths} mo` },
   ];
 
   return (
@@ -382,9 +425,9 @@ const ProfitDrawer: React.FC<{ item: AlibabaItem; onClose: () => void }> = ({ it
         <div className="grid grid-cols-2 gap-2">
           {[
             { key: 'orderQty', label: `Order quantity (MOQ ${item.moq})`, value: orderQty, set: setOrderQty, step: '1' },
-            { key: 'unitCost', label: 'Unit cost ($) — from tier', value: unitCost, set: (v: string) => { setUnitCost(v); setCostLocked(true); }, step: '0.01' },
-            { key: 'shipping', label: 'Shipping / unit ($)', value: shipping, set: setShipping, step: '0.01' },
-            { key: 'retail', label: 'Target retail price ($)', value: retail, set: setRetail, step: '0.01' },
+            { key: 'unitCost', label: 'Unit cost ($) — from band', value: unitCost, set: (v: string) => { setUnitCost(v); setCostLocked(true); }, step: '0.01' },
+            { key: 'shipping', label: 'DDP shipping / unit ($)', value: shipping, set: setShipping, step: '0.01' },
+            { key: 'retail', label: 'Target selling price ($)', value: retail, set: setRetail, step: '0.01' },
             { key: 'extra', label: 'Other cost / unit ($)', value: extra, set: setExtra, step: '0.01' },
             { key: 'monthlyUnits', label: 'Units / month (est.)', value: monthlyUnits, set: setMonthlyUnits, step: '1' },
           ].map((f) => (
@@ -443,10 +486,10 @@ const ProfitDrawer: React.FC<{ item: AlibabaItem; onClose: () => void }> = ({ it
           {result.verdict === 'negative' ? (
             <span className="inline-flex items-start gap-1.5">
               <AlertTriangle className="w-3.5 h-3.5 mt-0.5 shrink-0" />
-              Negative at this price — raise the retail price or negotiate the tier.
+              Negative at this price — raise the selling price or negotiate the 200+ pcs band.
             </span>
           ) : result.verdict === 'missing' ? (
-            <span>Fill unit cost and retail price to see profit.</span>
+            <span>Fill unit cost and selling price to see profit.</span>
           ) : (
             <span className="inline-flex items-start gap-1.5">
               <Check className="w-3.5 h-3.5 mt-0.5 shrink-0" />
@@ -459,8 +502,8 @@ const ProfitDrawer: React.FC<{ item: AlibabaItem; onClose: () => void }> = ({ it
 
         <p className="text-[10px] text-slate-500">
           Fees use published marketplace rates ({result.marketplaceLabel}: {(result.marketplaceFeePct * 100).toFixed(1)}% +
-          ${MARKETPLACE_FEES[marketplace as keyof typeof MARKETPLACE_FEES]?.fixedUsd?.toFixed(2) ?? '0.00'} fixed). Wholesale
-          tiers are reference prices — confirm the live quote on Alibaba.
+          ${MARKETPLACE_FEES[marketplace as keyof typeof MARKETPLACE_FEES]?.fixedUsd?.toFixed(2) ?? '0.00'} fixed). Price bands are
+          reference prices — confirm the live quote on Alibaba.
         </p>
 
         <div className="flex items-center gap-2">
@@ -470,7 +513,7 @@ const ProfitDrawer: React.FC<{ item: AlibabaItem; onClose: () => void }> = ({ it
             rel="noreferrer"
             className="flex-1 inline-flex items-center justify-center gap-1.5 rounded-xl border border-[#1E2B27] bg-[#0F1614] px-3 py-2 text-[11px] font-bold text-slate-200 hover:text-white"
           >
-            <ExternalLink className="w-3.5 h-3.5" /> View on Alibaba
+            <ExternalLink className="w-3.5 h-3.5" /> Source on Alibaba ↗
           </a>
           <button
             type="button"
@@ -487,8 +530,11 @@ const ProfitDrawer: React.FC<{ item: AlibabaItem; onClose: () => void }> = ({ it
 
 /* ------------------------------------- MAIN VIEW ------------------------------------- */
 
+const PAGE_SIZE = 24;
+
 export const AlibabaSourcingView: React.FC = () => {
   const [query, setQuery] = useState('');
+  const [debouncedQuery, setDebouncedQuery] = useState('');
   const [category, setCategory] = useState('all');
   const [sort, setSort] = useState('profit');
   const [verifiedOnly, setVerifiedOnly] = useState(true);
@@ -496,37 +542,74 @@ export const AlibabaSourcingView: React.FC = () => {
   const [minOnTime, setMinOnTime] = useState('95');
   const [maxMoq, setMaxMoq] = useState('');
   const [maxResponse, setMaxResponse] = useState('');
-  const [state, setState] = useState<{ loading: boolean; error: string | null; data: CatalogueResponse | null }>({
-    loading: true,
-    error: null,
-    data: null,
-  });
+  const [items, setItems] = useState<AlibabaItem[]>([]);
+  const [meta, setMeta] = useState<CatalogueResponse | null>(null);
+  const [page, setPage] = useState(1);
+  const [loading, setLoading] = useState(true);
+  const [loadingMore, setLoadingMore] = useState(false);
+  const [error, setError] = useState<string | null>(null);
   const [drawerItem, setDrawerItem] = useState<AlibabaItem | null>(null);
+  const requestId = useRef(0);
 
-  const load = useCallback(async () => {
-    setState((s) => ({ ...s, loading: true, error: null }));
-    try {
-      const params = new URLSearchParams({ category, q: query, sort, verifiedOnly: String(verifiedOnly) });
+  // Typing is debounced so the catalogue never thrashes while the seller types.
+  useEffect(() => {
+    const t = setTimeout(() => setDebouncedQuery(query.trim()), 320);
+    return () => clearTimeout(t);
+  }, [query]);
+
+  const buildParams = useCallback(
+    (nextPage: number) => {
+      const params = new URLSearchParams({
+        category,
+        q: debouncedQuery,
+        sort,
+        verifiedOnly: String(verifiedOnly),
+        page: String(nextPage),
+        pageSize: String(PAGE_SIZE),
+      });
       if (minRating) params.set('minRating', minRating);
       if (minOnTime) params.set('minOnTimeDelivery', minOnTime);
       if (maxMoq) params.set('maxMoq', maxMoq);
       if (maxResponse) params.set('maxResponseHours', maxResponse);
-      const res = await fetch(`/api/alibaba/catalog?${params.toString()}`);
-      const data = (await res.json()) as CatalogueResponse;
-      if (!data?.ok) throw new Error(data?.error || 'Alibaba catalogue failed to load');
-      setState({ loading: false, error: null, data });
-    } catch (err: any) {
-      setState({ loading: false, error: err?.message || 'Network error', data: null });
-    }
-  }, [category, query, sort, verifiedOnly, minRating, minOnTime, maxMoq, maxResponse]);
+      return params;
+    },
+    [category, debouncedQuery, sort, verifiedOnly, minRating, minOnTime, maxMoq, maxResponse]
+  );
 
+  const fetchPage = useCallback(
+    async (nextPage: number, append: boolean) => {
+      const id = ++requestId.current;
+      if (append) setLoadingMore(true);
+      else setLoading(true);
+      setError(null);
+      try {
+        const res = await fetch(`/api/alibaba/catalog?${buildParams(nextPage).toString()}`);
+        const data = (await res.json()) as CatalogueResponse;
+        if (!data?.ok) throw new Error(data?.error || 'Alibaba catalogue failed to load');
+        if (id !== requestId.current) return; // a newer request won
+        setMeta(data);
+        setPage(data.page);
+        setItems((prev) => (append ? [...prev, ...data.items] : data.items));
+      } catch (err: any) {
+        if (id === requestId.current) setError(err?.message || 'Network error');
+      } finally {
+        if (id === requestId.current) {
+          setLoading(false);
+          setLoadingMore(false);
+        }
+      }
+    },
+    [buildParams]
+  );
+
+  // Any filter/search/sort change starts again from page 1.
   useEffect(() => {
-    load();
-  }, [load]);
+    fetchPage(1, false);
+  }, [fetchPage]);
 
-  const items = state.data?.items || [];
-  const categories = state.data?.categories || [];
-  const counts = state.data?.categoryCounts || {};
+  const categories = meta?.categories || [];
+  const counts = meta?.categoryCounts || {};
+  const hasMore = Boolean(meta?.hasMore);
 
   return (
     <div data-alibaba-view="true" className="space-y-4">
@@ -537,18 +620,18 @@ export const AlibabaSourcingView: React.FC = () => {
             <h2 className="inline-flex items-center gap-2 text-base font-extrabold text-white">
               <Boxes className="w-4 h-4 text-emerald-400" /> Alibaba Sourcing &amp; Product Research
             </h2>
-            <p className="text-[11px] text-slate-400 mt-1">
-              {state.data
-                ? `${state.data.catalogueSize} sourcing families · ${state.data.verifiedSupplierCount} verified-quality suppliers · avg margin ${state.data.averageMarginPct ?? '—'}%`
+            <p className="text-[11px] text-slate-400 mt-1" data-alibaba-summary="true">
+              {meta
+                ? `${meta.catalogueSize} wholesale products · ${meta.categories.length} categories · ${meta.verifiedSupplierCount} verified-quality suppliers · avg margin ${meta.averageMarginPct ?? 'n/a'}%`
                 : 'Loading the wholesale catalogue…'}
             </p>
           </div>
           <button
             type="button"
-            onClick={load}
+            onClick={() => fetchPage(1, false)}
             className="inline-flex items-center gap-1 rounded-lg border border-[#1E2B27] bg-[#0F1614] px-2.5 py-1.5 text-[10.5px] font-bold text-slate-300 hover:text-white"
           >
-            <RefreshCw className={`w-3 h-3 ${state.loading ? 'animate-spin' : ''}`} /> Refresh
+            <RefreshCw className={`w-3 h-3 ${loading ? 'animate-spin' : ''}`} /> Refresh
           </button>
         </div>
 
@@ -564,7 +647,7 @@ export const AlibabaSourcingView: React.FC = () => {
                 // just because another pill was still selected.
                 if (e.target.value) setCategory('all');
               }}
-              placeholder="Search wholesale: earbuds, tote bag, mailer box, yoga mat…"
+              placeholder="Search 84 wholesale products: earbuds, hoodie, backpack, dog harness, mailer box…"
               data-alibaba-search="true"
               className="w-full rounded-xl bg-[#0F1614] border border-[#1E2B27] pl-8 pr-3 py-2 text-[12px] text-white placeholder-slate-500 focus:outline-none focus:border-emerald-500/60"
             />
@@ -581,6 +664,7 @@ export const AlibabaSourcingView: React.FC = () => {
             <option value="revenue">Sort: Market revenue</option>
             <option value="moq">Sort: Lowest MOQ</option>
             <option value="cost">Sort: Lowest landed cost</option>
+            <option value="retail">Sort: Highest retail price</option>
           </select>
         </div>
 
@@ -595,14 +679,14 @@ export const AlibabaSourcingView: React.FC = () => {
                 : 'border-[#1E2B27] bg-[#0F1614] text-slate-400 hover:text-white'
             }`}
           >
-            All ({state.data?.catalogueSize ?? '—'})
+            All ({meta?.catalogueSize ?? '…'})
           </button>
           {categories.map((c) => (
             <button
               key={c.key}
               type="button"
               onClick={() => setCategory(c.key)}
-              title={c.blurb}
+              title={`${c.label} — ${c.blurb}`}
               data-alibaba-pill={c.key}
               className={`rounded-full border px-2.5 py-1 text-[10.5px] font-bold ${
                 category === c.key
@@ -610,7 +694,7 @@ export const AlibabaSourcingView: React.FC = () => {
                   : 'border-[#1E2B27] bg-[#0F1614] text-slate-400 hover:text-white'
               }`}
             >
-              {c.label} ({counts[c.key] ?? 0})
+              {c.short || c.label} ({counts[c.key] ?? 0})
             </button>
           ))}
         </div>
@@ -683,20 +767,18 @@ export const AlibabaSourcingView: React.FC = () => {
         </div>
       </div>
 
-      {state.loading && !items.length && (
+      {loading && !items.length && (
         <div className="flex items-center justify-center gap-2 py-12 text-xs text-slate-400">
           <Loader2 className="w-4 h-4 animate-spin text-emerald-400" /> Loading verified wholesale catalogue…
         </div>
       )}
 
-      {state.error && (
-        <div className="rounded-xl border border-rose-500/30 bg-rose-500/10 p-3 text-xs text-rose-200">{state.error}</div>
-      )}
+      {error && <div className="rounded-xl border border-rose-500/30 bg-rose-500/10 p-3 text-xs text-rose-200">{error}</div>}
 
-      {!state.loading && !state.error && items.length === 0 && (
+      {!loading && !error && items.length === 0 && (
         <div className="rounded-xl border border-[#1E2B27] bg-[#0F1614] p-4 text-xs text-slate-300">
           No sourcing families match those filters. Loosen the supplier gate (min rating / on-time / MOQ) or clear the
-          search — the catalogue always has all 8 categories available.
+          search — all 10 categories are always available.
         </div>
       )}
 
@@ -708,9 +790,30 @@ export const AlibabaSourcingView: React.FC = () => {
         </div>
       )}
 
-      {state.data?.notes?.length ? (
+      {items.length > 0 && (
+        <div className="flex flex-col items-center gap-2 pt-1">
+          <div className="text-[10.5px] text-slate-500" data-alibaba-count="true">
+            Showing {items.length} of {meta?.total ?? items.length} products
+            {meta ? ` · page ${meta.page} of ${meta.pages}` : ''}
+          </div>
+          {hasMore && (
+            <button
+              type="button"
+              onClick={() => fetchPage(page + 1, true)}
+              disabled={loadingMore}
+              data-alibaba-load-more="true"
+              className="inline-flex items-center gap-1.5 rounded-xl border border-emerald-500/40 bg-emerald-500/10 px-4 py-2 text-[11.5px] font-bold text-emerald-300 hover:bg-emerald-500/20 disabled:opacity-50"
+            >
+              {loadingMore ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Boxes className="w-3.5 h-3.5" />}
+              {loadingMore ? 'Loading…' : `Load More (${(meta?.total ?? 0) - items.length} remaining)`}
+            </button>
+          )}
+        </div>
+      )}
+
+      {meta?.notes?.length ? (
         <div className="rounded-xl border border-[#1E2B27] bg-[#0B0F0E] p-3 space-y-1">
-          {state.data.notes.map((note, i) => (
+          {meta.notes.map((note, i) => (
             <p key={i} className="text-[10px] text-slate-500">
               • {note}
             </p>
