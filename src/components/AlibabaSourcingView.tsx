@@ -109,6 +109,18 @@ interface CatalogueResponse {
   strictFamilies?: string[];
   approximatePhoto?: boolean;
   liveResultsUrl?: string | null;
+  sub?: string;
+  subfilters?: { key: string; label: string }[];
+  imageAudit?: {
+    cardsOnPage: number;
+    uniqueImagesOnPage: number;
+    duplicateImagesOnPage: number;
+    catalogueItems: number;
+    catalogueUniqueImages: number;
+    catalogueDuplicateImages: number;
+    poolSize: number;
+  };
+  liveAlibaba?: { ok: boolean; reason: string | null; items: number; attemptedAt: string | null };
   error?: string;
 }
 
@@ -562,12 +574,13 @@ const ProfitDrawer: React.FC<{ item: AlibabaItem; onClose: () => void }> = ({ it
 
 /* ------------------------------------- MAIN VIEW ------------------------------------- */
 
-const PAGE_SIZE = 24;
+const PAGE_SIZE = 36;
 
 export const AlibabaSourcingView: React.FC = () => {
   const [query, setQuery] = useState('');
   const [debouncedQuery, setDebouncedQuery] = useState('');
   const [category, setCategory] = useState('all');
+  const [sub, setSub] = useState('all');
   const [sort, setSort] = useState('profit');
   const [verifiedOnly, setVerifiedOnly] = useState(true);
   const [minRating, setMinRating] = useState('4.7');
@@ -593,6 +606,7 @@ export const AlibabaSourcingView: React.FC = () => {
     (nextPage: number) => {
       const params = new URLSearchParams({
         category,
+        sub,
         q: debouncedQuery,
         sort,
         verifiedOnly: String(verifiedOnly),
@@ -605,7 +619,7 @@ export const AlibabaSourcingView: React.FC = () => {
       if (maxResponse) params.set('maxResponseHours', maxResponse);
       return params;
     },
-    [category, debouncedQuery, sort, verifiedOnly, minRating, minOnTime, maxMoq, maxResponse]
+    [category, sub, debouncedQuery, sort, verifiedOnly, minRating, minOnTime, maxMoq, maxResponse]
   );
 
   const fetchPage = useCallback(
@@ -615,13 +629,18 @@ export const AlibabaSourcingView: React.FC = () => {
       else setLoading(true);
       setError(null);
       try {
-        const res = await fetch(`/api/alibaba/catalog?${buildParams(nextPage).toString()}`);
+        const res = await fetch(`/api/alibaba-search?${buildParams(nextPage).toString()}`);
         const data = (await res.json()) as CatalogueResponse;
         if (!data?.ok) throw new Error(data?.error || 'Alibaba catalogue failed to load');
         if (id !== requestId.current) return; // a newer request won
         setMeta(data);
         setPage(data.page);
-        setItems((prev) => (append ? [...prev, ...data.items] : data.items));
+        setItems((prev) => {
+          if (!append) return data.items;
+          const seen = new Set(prev.map((i) => i.image));
+          const fresh = data.items.filter((i) => !seen.has(i.image));
+          return [...prev, ...fresh];
+        });
       } catch (err: any) {
         if (id === requestId.current) setError(err?.message || 'Network error');
       } finally {
@@ -657,6 +676,34 @@ export const AlibabaSourcingView: React.FC = () => {
                 ? `${meta.catalogueSize} wholesale products · ${meta.categories.length} categories · ${meta.verifiedSupplierCount} verified-quality suppliers · avg margin ${meta.averageMarginPct ?? 'n/a'}%`
                 : 'Loading the wholesale catalogue…'}
             </p>
+            {/* UNIQUE IMAGE AUDIT + live-source status */}
+            {Boolean(meta?.imageAudit) && (
+              <div className="mt-1.5 flex flex-wrap items-center gap-1.5" data-alibaba-image-audit="true">
+                <span className="inline-flex items-center gap-1 rounded-full border border-emerald-500/40 bg-emerald-500/10 px-2 py-0.5 text-[10px] font-bold text-emerald-300">
+                  <Check className="w-2.5 h-2.5" />
+                  {meta?.imageAudit?.uniqueImagesOnPage}/{meta?.imageAudit?.cardsOnPage} unique photos on this page
+                </span>
+                <span className="inline-flex items-center gap-1 rounded-full border border-[#1E2B27] bg-[#0F1614] px-2 py-0.5 text-[10px] font-bold text-slate-400">
+                  {meta?.imageAudit?.catalogueUniqueImages} unique product photos ·{' '}
+                  {meta?.imageAudit?.catalogueDuplicateImages} duplicates
+                </span>
+                {meta?.liveAlibaba ? (
+                  <span
+                    data-alibaba-live-source="true"
+                    className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[10px] font-bold ${
+                      meta.liveAlibaba.ok
+                        ? 'border-emerald-500/40 bg-emerald-500/10 text-emerald-300'
+                        : 'border-amber-500/40 bg-amber-500/10 text-amber-200'
+                    }`}
+                  >
+                    <Zap className="w-2.5 h-2.5" />
+                    {meta.liveAlibaba.ok
+                      ? `Live Alibaba.com rows merged (${meta.liveAlibaba.items})`
+                      : `Alibaba.com blocked the server fetch (${meta.liveAlibaba.reason || 'captcha'}) · expanded catalogue serving`}
+                  </span>
+                ) : null}
+              </div>
+            )}
           </div>
           <button
             type="button"
@@ -782,6 +829,29 @@ export const AlibabaSourcingView: React.FC = () => {
             <span className="hidden sm:inline text-[10px] font-semibold text-slate-500 whitespace-nowrap">
               {categories.length} verticals · {meta?.catalogueSize ?? 0} products
             </span>
+          </div>
+
+          {/* SUB FILTERS — All · Men's · Women's · Kids' · Luxury/Leather · Sports/Casual · Low MOQ */}
+          <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-1" data-alibaba-sub-rail="true">
+            {(meta?.subfilters || [
+              { key: 'all', label: 'All' }, { key: 'men', label: "Men's" }, { key: 'women', label: "Women's" },
+              { key: 'kids', label: "Kids'" }, { key: 'luxury', label: 'Luxury / Leather' },
+              { key: 'sports', label: 'Sports / Casual' }, { key: 'lowmoq', label: 'Low MOQ (1–10 pcs)' },
+            ]).map((f) => (
+              <button
+                key={f.key}
+                type="button"
+                onClick={() => setSub(f.key)}
+                data-alibaba-sub={f.key}
+                className={`shrink-0 rounded-full border px-2.5 py-1 text-[10.5px] font-bold ${
+                  sub === f.key
+                    ? 'border-sky-500/50 bg-sky-500/15 text-sky-200'
+                    : 'border-[#1E2B27] bg-[#0F1614] text-slate-400 hover:text-white'
+                }`}
+              >
+                {f.label}
+              </button>
+            ))}
           </div>
 
           <div
@@ -925,7 +995,7 @@ export const AlibabaSourcingView: React.FC = () => {
               className="inline-flex items-center gap-1.5 rounded-xl border border-emerald-500/40 bg-emerald-500/10 px-4 py-2 text-[11.5px] font-bold text-emerald-300 hover:bg-emerald-500/20 disabled:opacity-50"
             >
               {loadingMore ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Boxes className="w-3.5 h-3.5" />}
-              {loadingMore ? 'Loading…' : `Load More (${(meta?.total ?? 0) - items.length} remaining)`}
+              {loadingMore ? 'Loading…' : `Load More Products (+${PAGE_SIZE})`}
             </button>
           )}
         </div>

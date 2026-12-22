@@ -58,6 +58,7 @@ import {
   POD_BASE_COSTS as ETSY_POD_BASE_COSTS,
 } from './engines/etsyEngine.js';
 import { ALIBABA_CATEGORIES, ALIBABA_CATALOG, SUPPLIER_QUALITY_GATE, queryAlibabaCatalog, enrichAlibabaItem } from './engines/alibabaEngine.js';
+import { searchAlibabaProductsLive, ALIBABA_SEARCH_META, ALIBABA_SUBFILTERS } from './engines/alibabaSearchEngine.js';
 import { calculateAlibabaProfit } from '../src/utils/alibabaProfit.js';
 import { probeEtsyFreeSources } from './engines/etsyIndexProbe.js';
 import { REFERENCE_CATALOG } from '../api/_data/catalog.js';
@@ -3303,6 +3304,33 @@ export function createApp() {
       });
     } catch (err) {
       res.status(500).json({ ok: false, error: err.message || 'Alibaba catalogue failed', items: [] });
+    }
+  });
+
+  // ============================================================================
+  //   TASK 47 — LIVE ALIBABA SEARCH  (unique photo per card, 36 per page, sub filters)
+  //   GET /api/alibaba-search?q=&category=&sub=&sort=&page=&pageSize=36
+  //   Attempts a real Alibaba.com search first (memoised, 2.5s cap) then answers from the
+  //   expanded 1,000+ item catalogue so a search is never empty and never rate-limited.
+  // ============================================================================
+  app.get('/api/alibaba-search', async (req, res) => {
+    try {
+      const payload = await searchAlibabaProductsLive({
+        q: req.query.q || req.query.query || '',
+        category: req.query.category || req.query.cat || 'all',
+        sub: req.query.sub || 'all',
+        sort: req.query.sort || 'profit',
+        page: req.query.page,
+        pageSize: req.query.pageSize || 36,
+        verifiedOnly: String(req.query.verifiedOnly ?? 'true') !== 'false',
+        minRating: req.query.minRating,
+        minOnTimeDelivery: req.query.minOnTimeDelivery,
+        maxResponseHours: req.query.maxResponseHours,
+        maxMoq: req.query.maxMoq,
+      });
+      res.json({ ...payload, meta: ALIBABA_SEARCH_META, subfilters: ALIBABA_SUBFILTERS.map(({ key, label }) => ({ key, label })) });
+    } catch (err) {
+      res.status(500).json({ ok: false, error: err.message || 'Alibaba live search failed', items: [] });
     }
   });
 
