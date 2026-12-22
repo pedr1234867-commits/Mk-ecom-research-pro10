@@ -35,6 +35,7 @@ export interface AlibabaItem {
   title: string;
   category: string;
   categoryLabel: string;
+  categoryShort?: string;
   image: string;
   family?: string;
   keywords: string[];
@@ -189,9 +190,12 @@ const AlibabaProductCard: React.FC<{
             className="w-full h-full object-cover group-hover:scale-[1.03] transition-transform duration-300"
           />
         </a>
-        <div className="absolute top-2 left-2 flex flex-wrap items-center gap-1 max-w-[calc(100%-1rem)]">
-          <span className="rounded-md bg-slate-950/85 backdrop-blur-md border border-emerald-400/40 px-2 py-0.5 text-[9.5px] font-bold text-emerald-200">
-            {item.categoryLabel}
+        <div className="absolute top-2 left-2 flex flex-wrap items-center gap-1 max-w-[calc(100%-4.5rem)]">
+          <span
+            title={item.categoryLabel}
+            className="rounded-md bg-slate-950/85 backdrop-blur-md border border-emerald-400/40 px-1.5 py-0.5 text-[9px] font-bold text-emerald-200 whitespace-nowrap max-w-full truncate"
+          >
+            {item.categoryShort || item.categoryLabel}
           </span>
           {item.supplierQuality.verified && (
             <span className="inline-flex items-center gap-0.5 rounded-md bg-slate-950/85 backdrop-blur-md border border-sky-400/40 px-1.5 py-0.5 text-[9px] font-bold text-sky-200">
@@ -204,7 +208,7 @@ const AlibabaProductCard: React.FC<{
               title={item.source}
               className="inline-flex items-center gap-0.5 rounded-md bg-slate-950/85 backdrop-blur-md border border-amber-400/50 px-1.5 py-0.5 text-[9px] font-bold text-amber-200"
             >
-              <Sparkles className="w-2.5 h-2.5" /> Live quote
+              <Sparkles className="w-2.5 h-2.5" /> Live
             </span>
           )}
         </div>

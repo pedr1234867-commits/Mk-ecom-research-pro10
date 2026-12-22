@@ -440,6 +440,7 @@ export function enrichAlibabaItem(item) {
     title: item.title,
     category: item.category,
     categoryLabel: ALIBABA_CATEGORIES.find((c) => c.key === item.category)?.label || 'Sourcing',
+    categoryShort: ALIBABA_CATEGORIES.find((c) => c.key === item.category)?.short || 'Sourcing',
     image: item.image,
     family: item.family,
     keywords: item.keywords || [],
@@ -536,7 +537,7 @@ const SYNTH_KEYWORDS = [
   ['home_kitchen', /\b(kitchen|home|cookware|pan|pot|utensil|mug|cup|plate|bowl|bottle|flask|tumbler|knife|cutlery|spork|tableware|cutting board|candle|storage|container|organizer|decor|pillow|blanket|rug|lamp|bbq|camping|cooler)\b/],
   ['packaging', /\b(box|mailer|poly|packaging|label|sticker|tape|tissue|shrink|carton|cardboard|card|envelope|ribbon|wrapping)\b/],
   ['apparel', /\b(tshirt|t-shirt|tee|shirt|hoodie|sweatshirt|pants|jeans|jacket|dress|skirt|sock|underwear|legging|apparel|clothing|cap|hat|scarf|glove|streetwear|fabric|sneaker|shoe|boot|sandal|slipper)\b/],
-  ['electronics', /\b(electronic|earbud|headphone|speaker|usb|cable|charger|power bank|phone case|tablet|laptop|camera|led|light|projector|drone|smart|gadget|pcb|circuit|battery|adapter|hub|keyboard|mouse|monitor|crypto|miner|heatsink)\b/],
+  ['electronics', /\b(electronic|earbud|headphone|speaker|usb|cable|charger|power bank|phone case|tablet|laptop|camera|webcam|lens|led|light|projector|drone|smart|gadget|pcb|circuit|battery|adapter|hub|keyboard|mouse|monitor|crypto|miner|heatsink|router|ssd)\b/],
 ];
 
 /** djb2-style deterministic hash → stable jitter for a keyword. */
@@ -568,6 +569,55 @@ export function inferAlibabaCategory(keyword, fallback = null) {
   // no lexical match: hash into a category so the answer is stable and plausible
   const keys = ALIBABA_CATEGORIES.map((c) => c.key);
   return keys[hashString(needle) % keys.length];
+}
+
+/** Keyword → product-photo family, so a live quote shows the closest matching photo we ship. */
+const FAMILY_HINTS = [
+  ['earbuds', /\b(earbud|earbuds|earphone|headphone|tws|in-ear)\b/],
+  ['powerbank', /\b(power ?bank|battery|charger|charging|magsafe)\b/],
+  ['smartwatch', /\b(watch|smartwatch|fitness tracker|strap)\b/],
+  ['sunglasses', /\b(sunglass|eyewear|glasses|goggle)\b/],
+  ['necklace', /\b(necklace|chain|pendant|jewel)\b/],
+  ['rings', /\b(ring|rings)\b/],
+  ['tote', /\b(tote|shopper|canvas bag)\b/],
+  ['crossbody', /\b(crossbody|purse|handbag|sling|shoulder bag)\b/],
+  ['backpack', /\b(backpack|rucksack|daypack)\b/],
+  ['luggage', /\b(luggage|suitcase|trolley|carry-on)\b/],
+  ['mug', /\b(mug|cup|tumbler|flask|drinkware)\b/],
+  ['candle', /\b(candle|wax melt|fragrance)\b/],
+  ['storage', /\b(storage|container|jar|organizer|pantry)\b/],
+  ['kitchen', /\b(kitchen|utensil|cookware|cutlery|knife|spork|cutting board|bbq)\b/],
+  ['serum', /\b(serum|dropper|bottle|jar|lotion|skincare|cosmetic packaging)\b/],
+  ['brushes', /\b(brush|brushes|makeup|cosmetic brush|cleansing)\b/],
+  ['grooming', /\b(trimmer|clipper|razor|shaver|grooming)\b/],
+  ['bands', /\b(resistance band|bands|band)\b/],
+  ['yogamat', /\b(yoga mat|mat|pilates)\b/],
+  ['dog', /\b(dog|puppy|harness|leash|collar|treat pouch)\b/],
+  ['cat', /\b(cat|kitten|litter|cat bed)\b/],
+  ['carmount', /\b(car mount|phone mount|holder|dash ?cam|magnetic mount)\b/],
+  ['mailer', /\b(mailer box|corrugated|gift box|paper bag|tissue|card|sticker)\b/],
+  ['polybag', /\b(poly|polybag|mailer bag|compostable)\b/],
+  ['plush', /\b(plush|teddy|stuffed|soft toy)\b/],
+  ['woodentoy', /\b(wooden|montessori|puzzle|blocks|shape sorter)\b/],
+  ['babybottle', /\b(baby bottle|feeding bottle|sterilis|pacifier)\b/],
+  ['babyblanket', /\b(swaddle|muslin|blanket|towel)\b/],
+  ['babybath', /\b(bath toy|bath support|baby bath)\b/],
+  ['drill', /\b(drill|driver|power tool)\b/],
+  ['toolset', /\b(socket|wrench|tool set|tool kit|toolkit)\b/],
+  ['multitool', /\b(multitool|pliers|pocket tool|edc)\b/],
+  ['screwdriverset', /\b(screwdriver|bits|precision)\b/],
+  ['lasermeasure', /\b(laser|measure|tape measure|distance)\b/],
+];
+
+/** Pick the closest product photo family for a keyword inside a category. */
+function familyForKeyword(keyword, category, index, fallbackFamilies) {
+  const needle = String(keyword || '').toLowerCase();
+  const inCategory = new Set(
+    ALIBABA_CATALOG.filter((item) => item.category === category).map((item) => item.family)
+  );
+  const hinted = FAMILY_HINTS.find(([family, pattern]) => inCategory.has(family) && pattern.test(needle));
+  if (hinted) return hinted[0];
+  return fallbackFamilies.length ? fallbackFamilies[index % fallbackFamilies.length] : 'earbuds';
 }
 
 /** The live-generated wholesale listing templates (each keeps the keyword verbatim). */
@@ -611,7 +661,7 @@ export function buildLiveAlibabaListings(keyword, { category = null, limit = 12 
     const moq = Math.max(5, Math.round((base.moq * tpl.moq) / 5) * 5);
     const benchmark = Math.round((base.benchmark * (0.7 + jitter * 0.7)) / 50) * 50;
     const supplier = suppliers[(index + seed) % suppliers.length];
-    const family = families.length ? families[index % families.length] : families[0] || 'earbuds';
+    const family = familyForKeyword(clean, cat, index, families);
     return {
       id: `ali-live-${slug}-${index + 1}`,
       title: `${label} — ${tpl.suffix}`,
