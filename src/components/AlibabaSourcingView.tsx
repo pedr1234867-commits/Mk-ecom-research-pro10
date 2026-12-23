@@ -115,10 +115,25 @@ interface CatalogueResponse {
     cardsOnPage: number;
     uniqueImagesOnPage: number;
     duplicateImagesOnPage: number;
-    catalogueItems: number;
-    catalogueUniqueImages: number;
-    catalogueDuplicateImages: number;
-    poolSize: number;
+    catalogueItems?: number;
+    catalogueUniqueImages?: number;
+    catalogueDuplicateImages?: number;
+    poolSize?: number;
+  };
+  liveStatus?: {
+    provider: string;
+    host: string;
+    endpoint: string;
+    requestUrl: string;
+    keyConfigured: boolean;
+    httpStatus: number | null;
+    ok: boolean;
+    reason: string | null;
+    message: string | null;
+    query: string;
+    page: number;
+    ms: number;
+    checkedAt: string;
   };
   liveAlibaba?: {
     ok: boolean;
@@ -655,9 +670,14 @@ export const AlibabaSourcingView: React.FC = () => {
       try {
         const res = await fetch(`/api/alibaba-search?${buildParams(nextPage).toString()}`);
         const data = (await res.json()) as CatalogueResponse;
-        if (!data?.ok) throw new Error(data?.error || 'Alibaba catalogue failed to load');
         if (id !== requestId.current) return; // a newer request won
         setMeta(data);
+        if (!data?.ok) {
+          // Live-only: report the exact API status instead of ever showing a stand-in card.
+          setItems([]);
+          setError(data?.error || `Live Alibaba.com data unavailable (HTTP ${res.status})`);
+          return;
+        }
         setPage(data.page);
         setItems((prev) => {
           if (!append) return data.items;
@@ -697,37 +717,63 @@ export const AlibabaSourcingView: React.FC = () => {
             </h2>
             <p className="text-[11px] text-slate-400 mt-1" data-alibaba-summary="true">
               {meta
-                ? `${meta.catalogueSize} wholesale products · ${meta.categories.length} categories · ${meta.verifiedSupplierCount} verified-quality suppliers · avg margin ${meta.averageMarginPct ?? 'n/a'}%`
-                : 'Loading the wholesale catalogue…'}
+                ? meta.live
+                  ? `Real Alibaba.com listings · ${meta.categories.length} categories · ${meta.verifiedSupplierCount} verified-quality suppliers on this page · avg margin ${meta.averageMarginPct ?? 'n/a'}%`
+                  : 'Live Alibaba.com data unavailable — no stand-in products are shown'
+                : 'Connecting to Alibaba.com via RapidAPI…'}
             </p>
-            {/* UNIQUE IMAGE AUDIT + live-source status */}
-            {Boolean(meta?.imageAudit) && (
+            {/* LIVE SOURCE — every card on screen comes from this one API call */}
+            {meta ? (
               <div className="mt-1.5 flex flex-wrap items-center gap-1.5" data-alibaba-image-audit="true">
-                <span className="inline-flex items-center gap-1 rounded-full border border-emerald-500/40 bg-emerald-500/10 px-2 py-0.5 text-[10px] font-bold text-emerald-300">
-                  <Check className="w-2.5 h-2.5" />
-                  {meta?.imageAudit?.uniqueImagesOnPage}/{meta?.imageAudit?.cardsOnPage} unique photos on this page
+                <span
+                  data-alibaba-live-source="true"
+                  title={meta.liveStatus?.requestUrl || ''}
+                  className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[10px] font-bold ${
+                    meta.live
+                      ? 'border-emerald-500/40 bg-emerald-500/10 text-emerald-300'
+                      : 'border-rose-500/50 bg-rose-500/10 text-rose-200'
+                  }`}
+                >
+                  <Zap className="w-2.5 h-2.5" />
+                  {meta.live
+                    ? `Live Alibaba.com · RapidAPI HTTP ${meta.liveStatus?.httpStatus ?? 200} · page ${meta.liveAlibaba?.page ?? meta.page} · ${meta.liveAlibaba?.rawCount ?? 0} rows fetched, ${meta.liveAlibaba?.duplicatesRemoved ?? 0} duplicates removed`
+                    : `RapidAPI ${meta.liveStatus?.httpStatus ? `HTTP ${meta.liveStatus.httpStatus}: ` : ''}${meta.liveStatus?.message || meta.rapidStatus?.reason || 'no live data'} · static fallback removed`}
                 </span>
-                <span className="inline-flex items-center gap-1 rounded-full border border-[#1E2B27] bg-[#0F1614] px-2 py-0.5 text-[10px] font-bold text-slate-400">
-                  {meta?.live
-                    ? `${meta?.liveAlibaba?.duplicatesRemoved ?? 0} duplicates removed · deduped by itemId + image`
-                    : `${meta?.imageAudit?.catalogueUniqueImages} unique product photos · ${meta?.imageAudit?.catalogueDuplicateImages} duplicates`}
-                </span>
-                {meta?.liveAlibaba ? (
-                  <span
-                    data-alibaba-live-source="true"
-                    title={meta.rapidStatus?.reason || ''}
-                    className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[10px] font-bold ${
-                      meta.liveAlibaba.ok
-                        ? 'border-emerald-500/40 bg-emerald-500/10 text-emerald-300'
-                        : 'border-amber-500/40 bg-amber-500/10 text-amber-200'
-                    }`}
-                  >
-                    <Zap className="w-2.5 h-2.5" />
-                    {meta.liveAlibaba.ok
-                      ? `Live Alibaba.com via RapidAPI · page ${meta.liveAlibaba.page ?? meta.page} · ${meta.liveAlibaba.rawCount ?? ''} rows fetched, ${meta.liveAlibaba.duplicatesRemoved ?? 0} duplicates removed`
-                      : `RapidAPI not serving (${meta.rapidStatus?.reason || meta.liveAlibaba.reason || 'no key'}) · verified catalogue fallback`}
+                {meta.live && (
+                  <span className="inline-flex items-center gap-1 rounded-full border border-emerald-500/40 bg-emerald-500/10 px-2 py-0.5 text-[10px] font-bold text-emerald-300">
+                    <Check className="w-2.5 h-2.5" />
+                    {meta?.imageAudit?.uniqueImagesOnPage}/{meta?.imageAudit?.cardsOnPage} unique photos · {meta?.liveAlibaba?.duplicatesRemoved ?? 0} duplicates dropped on itemId + image
                   </span>
-                ) : null}
+                )}
+              </div>
+            ) : null}
+
+            {/* EXACT API STATUS — shown whenever nothing live comes back */}
+            {meta && !meta.live && meta.liveStatus && (
+              <div
+                data-alibaba-api-status="true"
+                className="mt-2 rounded-xl border border-rose-500/40 bg-rose-500/10 px-3 py-2 text-[11px] text-rose-100"
+              >
+                <div className="font-extrabold text-rose-200">
+                  Live Alibaba.com data unavailable — no products are shown rather than fake ones
+                </div>
+                <dl className="mt-1 grid grid-cols-1 sm:grid-cols-2 gap-x-4 gap-y-0.5 font-mono text-[10.5px] text-rose-100/90">
+                  <div><span className="text-rose-300/70">provider:</span> {meta.liveStatus.provider}</div>
+                  <div><span className="text-rose-300/70">host:</span> {meta.liveStatus.host}</div>
+                  <div><span className="text-rose-300/70">http_status:</span> {meta.liveStatus.httpStatus ?? 'n/a'}</div>
+                  <div><span className="text-rose-300/70">key_configured:</span> {String(meta.liveStatus.keyConfigured)}</div>
+                  <div className="sm:col-span-2 break-all"><span className="text-rose-300/70">request:</span> {meta.liveStatus.requestUrl}</div>
+                  <div className="sm:col-span-2 break-all"><span className="text-rose-300/70">message:</span> {meta.liveStatus.message || meta.liveStatus.reason || 'unknown'}</div>
+                  <div><span className="text-rose-300/70">checked_at:</span> {meta.liveStatus.checkedAt}</div>
+                  <div><span className="text-rose-300/70">latency:</span> {meta.liveStatus.ms} ms</div>
+                </dl>
+                <button
+                  type="button"
+                  onClick={() => fetchPage(1, false)}
+                  className="mt-2 inline-flex items-center gap-1 rounded-lg border border-rose-400/50 bg-rose-500/20 px-2.5 py-1 text-[10.5px] font-bold text-rose-100 hover:bg-rose-500/30"
+                >
+                  <RefreshCw className={`w-3 h-3 ${loading ? 'animate-spin' : ''}`} /> Retry live request
+                </button>
               </div>
             )}
           </div>
@@ -739,27 +785,6 @@ export const AlibabaSourcingView: React.FC = () => {
             <RefreshCw className={`w-3 h-3 ${loading ? 'animate-spin' : ''}`} /> Refresh
           </button>
         </div>
-
-        {/* LIVE SEARCH BANNER — the dynamic keyword engine never returns an empty screen */}
-        {meta?.liveSearch && (
-          <div
-            data-alibaba-live-banner="true"
-            className="mt-3 rounded-xl border border-amber-500/40 bg-amber-500/10 px-3 py-2 flex items-start gap-2"
-          >
-            <Zap className="w-3.5 h-3.5 text-amber-300 mt-0.5 shrink-0" />
-            <p className="text-[11px] leading-snug text-amber-100">
-              <span className="font-extrabold">Live wholesale search:</span>{' '}
-              {meta.liveGeneratedCount} niche-accurate wholesale variations generated for{' '}
-              <span className="font-bold">“{meta.q || 'your keyword'}”</span>
-              {meta.liveCategory
-                ? ` in ${meta.categories.find((c) => c.key === meta.liveCategory)?.label || meta.liveCategory}`
-                : ''}
-              {' '}because the curated catalogue has no exact match. These rows are labelled{' '}
-              <span className="font-bold">Live quote</span> — open the real Alibaba.com listing to confirm the exact
-              supplier, price and lead time.
-            </p>
-          </div>
-        )}
 
         {/* search + sort */}
         <div className="mt-3 flex flex-col sm:flex-row gap-2">
@@ -773,7 +798,7 @@ export const AlibabaSourcingView: React.FC = () => {
                 // just because another pill was still selected.
                 if (e.target.value) setCategory('all');
               }}
-              placeholder={`Search ${meta?.catalogueSize ?? 'the'} wholesale products, or type ANY keyword — e.g. earbuds, hoodie, dog harness, velvet scrunchie…`}
+              placeholder={'Search real Alibaba.com listings by keyword — e.g. earbuds, hoodie, dog harness, velvet scrunchie…'}
               data-alibaba-search="true"
               className="w-full rounded-xl bg-[#0F1614] border border-[#1E2B27] pl-8 pr-3 py-2 text-[12px] text-white placeholder-slate-500 focus:outline-none focus:border-emerald-500/60"
             />
@@ -996,8 +1021,8 @@ export const AlibabaSourcingView: React.FC = () => {
           {meta?.live ? (
             <div className="flex flex-col items-start gap-2">
               <span data-alibaba-live-empty="true">
-                No live Alibaba.com listing on page {meta?.page ?? 1} of the DataHub feed matched that filter. Page forward
-                through the real results, widen the keyword, or clear the sub filter.
+                No live Alibaba.com listing on page {meta?.page ?? 1} matched that filter. Page forward through the real
+                results, widen the keyword, or clear the sub filter.
               </span>
               {hasMore && (
                 <button
@@ -1013,10 +1038,10 @@ export const AlibabaSourcingView: React.FC = () => {
               )}
             </div>
           ) : (
-            <>
-              No sourcing families match those filters. Loosen the supplier gate (min rating / on-time / MOQ) or clear the
-              search — all 10 categories are always available.
-            </>
+            <span data-alibaba-live-empty="true">
+              Live Alibaba.com returned no listings for this request. The static fallback is switched off, so nothing is
+              shown — check the API status panel above and press Retry.
+            </span>
           )}
         </div>
       )}

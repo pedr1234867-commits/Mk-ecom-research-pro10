@@ -12,7 +12,7 @@
  */
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 
 import {
   RAPIDAPI_HOST,
@@ -296,18 +296,68 @@ test('TASK 48: the quick sub filters work on live listings', () => {
 /*  (f) wiring: live first, catalogue only as an honest fallback, no cloning on the path     */
 /* ----------------------------------------------------------------------------------------- */
 
-test('TASK 48: /api/alibaba-search calls DataHub before the catalogue and reports its source', () => {
+test('TASK 49: /api/alibaba-search is LIVE-ONLY — the static catalogue is gone from the served path', () => {
   const server = readServer();
   const routeStart = server.indexOf("app.get('/api/alibaba-search'");
   assert.ok(routeStart > -1, 'route exists');
-  const route = server.slice(routeStart, routeStart + 6000);
-  const liveAt = route.indexOf('fetchRapidAlibabaSearch');
-  const fallbackAt = route.indexOf('searchAlibabaProductsLive');
-  assert.ok(liveAt > -1, 'route calls the RapidAPI engine');
-  assert.ok(fallbackAt > liveAt, 'live data is attempted first, catalogue only afterwards');
-  assert.match(route, /source: 'rapidapi-alibaba-datahub'/);
-  assert.match(route, /source: 'catalogue-fallback'/);
-  assert.match(route, /rapidStatus/);
+  const nextRoute = server.indexOf("app.post('/api/alibaba/profit'", routeStart + 10);
+  const route = server.slice(routeStart, nextRoute > -1 ? nextRoute : routeStart + 9000);
+  assert.ok(route.indexOf('fetchRapidAlibabaSearch') > -1, 'route calls the RapidAPI engine');
+
+  // no static / generated catalogue may answer this route any more
+  assert.doesNotMatch(route, /searchAlibabaProductsLive/, 'catalogue engine must not be called');
+  assert.doesNotMatch(route, /catalogue-fallback/, 'no fallback source may be advertised');
+  assert.doesNotMatch(route, /ALIBABA_CATALOG/, 'no static catalogue array in the route');
+
+  // the whole server no longer imports the clone generator at all
+  assert.doesNotMatch(server, /alibabaSearchEngine/, 'server must not import the clone engine');
+
+  // failures carry the exact API status to the screen
+  assert.match(route, /liveStatus/);
+  assert.match(route, /httpStatus/);
+  assert.match(route, /res\.status\(503\)/);
+});
+
+test('TASK 49: the clone generator file and its catalogue tests are deleted from the repo', () => {
+  const gone = ['../server/engines/alibabaSearchEngine.js', '../tests/alibaba-search.test.js'];
+  for (const file of gone) {
+    assert.equal(existsSync(new URL(file, import.meta.url)), false, `${file} still exists`);
+  }
+  const view = readView();
+  assert.doesNotMatch(view, /catalogue fallback/i, 'the UI must not advertise a fallback');
+  assert.match(view, /data-alibaba-api-status/, 'the UI renders the exact API status when it fails');
+});
+
+test('TASK 49: a failing API returns 503 with host, http status, request URL and message — and zero items', async () => {
+  process.env.RAPIDAPI_KEY = 'expired-key';
+  const spy = stubFetch(() => ({ status: 403, body: { message: 'You are not subscribed to this API.' } }));
+  try {
+    const res = await fetchRapidAlibabaSearch({ q: 'shoes', page: 1 });
+    assert.equal(res.ok, false);
+    assert.equal(res.status, 403);
+    assert.equal(res.message, 'You are not subscribed to this API.');
+    assert.match(res.reason, /403/);
+    assert.equal(res.items.length, 0, 'never a stand-in product');
+    assert.match(res.requestUrl, /alibaba-datahub\.p\.rapidapi\.com\/item_search/);
+  } finally {
+    spy.restore();
+    delete process.env.RAPIDAPI_KEY;
+  }
+});
+
+test('TASK 49: successful calls report the HTTP status back to the route', async () => {
+  resetRapidDedupe();
+  process.env.RAPIDAPI_KEY = 'test-key';
+  const spy = stubFetch(() => ({ status: 200, body: pagePayload([row()]) }));
+  try {
+    const res = await fetchRapidAlibabaSearch({ q: 'shoes', page: 1 });
+    assert.equal(res.ok, true);
+    assert.equal(res.status, 200);
+    assert.match(res.requestUrl, /\?q=shoes&page=1$/);
+  } finally {
+    spy.restore();
+    delete process.env.RAPIDAPI_KEY;
+  }
 });
 
 test('TASK 48: no API key is hardcoded anywhere in the server or client source', () => {
@@ -333,4 +383,22 @@ test('TASK 48: the card keeps every figure the task requires and tolerates unkno
   assert.ok(view.includes("item.supplier.rating ?? 'n/a'"), 'unknown rating renders as n/a, not a fake star');
   assert.ok(view.includes('onCalculateProfit'), 'Calculate Profit drawer still wired');
   assert.ok(view.includes('data-alibaba-gold-badge'), 'gold supplier / Trade Assurance badge rendered from the API');
+});
+
+test('TASK 49: a fresh page 1 search is not starved by the Load More seen-set', async () => {
+  resetRapidDedupe();
+  process.env.RAPIDAPI_KEY = 'test-key';
+  const rows = [row({ itemId: 'A' }), row({ itemId: 'B', image: '//s.alicdn.com/@sc04/kf/H2.jpg_220x220.jpg' })];
+  const spy = stubFetch(() => ({ body: pagePayload(rows, 60) }));
+  try {
+    const first = await fetchRapidAlibabaSearch({ q: 'sneakers', page: 1 });
+    const refresh = await fetchRapidAlibabaSearch({ q: 'sneakers', page: 1 });
+    const p2 = await fetchRapidAlibabaSearch({ q: 'sneakers', page: 2 });
+    assert.equal(first.items.length, 2);
+    assert.equal(refresh.items.length, 2, 'pressing Refresh on page 1 must still show the listings');
+    assert.equal(p2.items.length, 0, 'page 2 has nothing new to add, since page 1 already covered these ids');
+  } finally {
+    spy.restore();
+    delete process.env.RAPIDAPI_KEY;
+  }
 });

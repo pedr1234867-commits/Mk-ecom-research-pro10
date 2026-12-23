@@ -352,8 +352,8 @@ export function resetRapidDedupe() {
 export async function fetchRapidAlibabaSearch({ q = '', page = 1, timeoutMs = 12000, dedupe = true } = {}) {
   const key = rapidApiKey();
   const query = String(q || '').trim();
-  if (!key) return { ok: false, reason: 'missing-RAPIDAPI_KEY', items: [], page: Number(page) || 1 };
-  if (!query) return { ok: false, reason: 'missing-query', items: [], page: Number(page) || 1 };
+  if (!key) return { ok: false, reason: 'missing-RAPIDAPI_KEY', message: 'RAPIDAPI_KEY is not set in the server environment', status: null, items: [], page: Number(page) || 1 };
+  if (!query) return { ok: false, reason: 'missing-query', message: 'No keyword supplied', status: null, items: [], page: Number(page) || 1 };
 
   const pageNum = Math.max(1, Math.min(50, Number(page) || 1));
   const url = `${ENDPOINT}?q=${encodeURIComponent(query)}&page=${pageNum}`;
@@ -370,21 +370,24 @@ export async function fetchRapidAlibabaSearch({ q = '', page = 1, timeoutMs = 12
     try { json = JSON.parse(text); } catch { /* non JSON */ }
 
     if (!res.ok) {
-      const message = json?.message || text.slice(0, 120) || `http-${res.status}`;
-      return { ok: false, reason: `rapidapi-${res.status}: ${message}`, items: [], page: pageNum };
+      const message = json?.message || json?.error || text.slice(0, 200) || `http-${res.status}`;
+      return { ok: false, reason: `rapidapi-${res.status}: ${message}`, message, status: res.status, items: [], page: pageNum, requestUrl: url };
     }
-    if (!json) return { ok: false, reason: 'rapidapi-non-json', items: [], page: pageNum };
+    if (!json) return { ok: false, reason: 'rapidapi-non-json', message: 'Response was not JSON', status: res.status, items: [], page: pageNum, requestUrl: url };
 
     const list =
       pick(json, ['data.result.resultList', 'result.resultList', 'data.resultList', 'resultList', 'data.items', 'items']) || [];
     if (!Array.isArray(list) || !list.length) {
-      return { ok: false, reason: 'rapidapi-empty-result', items: [], page: pageNum };
+      return { ok: false, reason: 'rapidapi-empty-result', message: 'The API answered 200 but resultList was empty', status: res.status, items: [], page: pageNum, requestUrl: url };
     }
 
     const totalResults = firstNum(pick(json, [
       'data.result.totalResults', 'data.totalResults', 'result.totalResults', 'data.result.total', 'totalResults',
     ])) || null;
 
+    // Page 1 is a fresh search: forget what earlier pages showed. Pages 2+ inherit the seen-set so
+    // Load More can never repeat a card the user already has on screen.
+    if (pageNum === 1) seenByQuery.delete(query);
     const seen = dedupe ? seenFor(query) : { ids: new Set(), images: new Set() };
     const ids = new Set();
     const images = new Set();
@@ -404,12 +407,26 @@ export async function fetchRapidAlibabaSearch({ q = '', page = 1, timeoutMs = 12
     });
 
     if (!items.length) {
-      return { ok: false, reason: skipped ? 'all-duplicates-or-unparsable' : 'rapidapi-empty-result', items: [], page: pageNum, totalResults };
+      return {
+        ok: false,
+        reason: skipped ? 'all-duplicates-or-unparsable' : 'rapidapi-empty-result',
+        message: skipped
+          ? `All ${list.length} rows on this page were duplicates or missing a price/photo`
+          : 'The API answered 200 but resultList was empty',
+        status: res.status,
+        items: [],
+        page: pageNum,
+        totalResults,
+        requestUrl: url,
+      };
     }
 
     return {
       ok: true,
       reason: null,
+      message: null,
+      status: res.status,
+      requestUrl: url,
       items,
       page: pageNum,
       totalResults,
@@ -419,11 +436,22 @@ export async function fetchRapidAlibabaSearch({ q = '', page = 1, timeoutMs = 12
     };
   } catch (err) {
     const reason = err?.name === 'AbortError' ? 'rapidapi-timeout' : `rapidapi-error: ${err?.message || 'network'}`;
-    return { ok: false, reason, items: [], page: pageNum };
+    return { ok: false, reason, message: err?.message || 'network error', status: null, items: [], page: pageNum, requestUrl: url };
   } finally {
     clearTimeout(timer);
   }
 }
+
+/** Quick sub filters shown as pills under the search bar. */
+export const ALIBABA_SUBFILTERS = [
+  { key: 'all', label: 'All' },
+  { key: 'men', label: "Men's" },
+  { key: 'women', label: "Women's" },
+  { key: 'kids', label: "Kids'" },
+  { key: 'luxury', label: 'Luxury / Leather' },
+  { key: 'sports', label: 'Sports / Casual' },
+  { key: 'lowmoq', label: 'Low MOQ (1–10 pcs)' },
+];
 
 /** Sub filter predicate for a live listing (title driven, no local tags exist). */
 export function liveMatchesSub(item, sub) {
