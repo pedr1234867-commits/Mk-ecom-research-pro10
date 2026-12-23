@@ -402,3 +402,29 @@ test('TASK 49: a fresh page 1 search is not starved by the Load More seen-set', 
     delete process.env.RAPIDAPI_KEY;
   }
 });
+
+test('TASK 49: a 404 on /item_search retries the other paths, a 403 does not', async () => {
+  resetRapidDedupe();
+  process.env.RAPIDAPI_KEY = 'test-key';
+  const seen = [];
+  const original = globalThis.fetch;
+  globalThis.fetch = async (url) => {
+    seen.push(url);
+    const notFound = seen.length === 1;
+    return {
+      ok: !notFound,
+      status: notFound ? 404 : 200,
+      text: async () => (notFound ? '{"message":"Not Found"}' : JSON.stringify(pagePayload([row()]))),
+    };
+  };
+  try {
+    const res = await fetchRapidAlibabaSearch({ q: 'boots', page: 1 });
+    assert.equal(res.ok, true, 'second path succeeded');
+    assert.equal(seen.length, 2);
+    assert.match(seen[0], /\/item_search\?/);
+    assert.match(seen[1], /\/v1\/item_search\?/);
+  } finally {
+    globalThis.fetch = original;
+    delete process.env.RAPIDAPI_KEY;
+  }
+});

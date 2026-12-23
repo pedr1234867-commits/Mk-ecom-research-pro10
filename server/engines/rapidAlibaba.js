@@ -30,7 +30,10 @@ import {
 export const RAPIDAPI_HOST = (process.env.ALIBABA_RAPIDAPI_HOST || 'alibaba-datahub.p.rapidapi.com').trim();
 // RAPIDAPI_BASE_URL exists only so the integration test can point the same client at a local
 // fixture server; in production it is unset and the real DataHub host is used.
-const ENDPOINT = `${(process.env.RAPIDAPI_BASE_URL || `https://${RAPIDAPI_HOST}`).replace(/\/+$/, '')}/item_search`;
+const BASE_URL = (process.env.RAPIDAPI_BASE_URL || `https://${RAPIDAPI_HOST}`).replace(/\/+$/, '');
+// /item_search is the documented path; the others are tried only when it answers 404 so a
+// differently-versioned deployment of the same API still works without a code change.
+const ENDPOINT_PATHS = ['/item_search', '/v1/item_search', '/search'];
 
 export function rapidApiKey() {
   return String(process.env.RAPIDAPI_KEY || '').trim();
@@ -356,16 +359,22 @@ export async function fetchRapidAlibabaSearch({ q = '', page = 1, timeoutMs = 12
   if (!query) return { ok: false, reason: 'missing-query', message: 'No keyword supplied', status: null, items: [], page: Number(page) || 1 };
 
   const pageNum = Math.max(1, Math.min(50, Number(page) || 1));
-  const url = `${ENDPOINT}?q=${encodeURIComponent(query)}&page=${pageNum}`;
+  let url = `${BASE_URL}${ENDPOINT_PATHS[0]}?q=${encodeURIComponent(query)}&page=${pageNum}`;
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
 
   try {
-    const res = await fetch(url, {
-      signal: controller.signal,
-      headers: { 'x-rapidapi-key': key, 'x-rapidapi-host': RAPIDAPI_HOST, accept: 'application/json' },
-    });
-    const text = await res.text();
+    let res = null;
+    let text = '';
+    for (let attempt = 0; attempt < ENDPOINT_PATHS.length; attempt += 1) {
+      url = `${BASE_URL}${ENDPOINT_PATHS[attempt]}?q=${encodeURIComponent(query)}&page=${pageNum}`;
+      res = await fetch(url, {
+        signal: controller.signal,
+        headers: { 'x-rapidapi-key': key, 'x-rapidapi-host': RAPIDAPI_HOST, accept: 'application/json' },
+      });
+      text = await res.text();
+      if (res.status !== 404) break; // only a missing path is worth retrying elsewhere
+    }
     let json = null;
     try { json = JSON.parse(text); } catch { /* non JSON */ }
 
