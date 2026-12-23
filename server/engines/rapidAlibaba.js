@@ -25,7 +25,9 @@ import {
   estimateRetailDemand,
 } from './alibabaEngine.js';
 
-export const RAPIDAPI_HOST = 'alibaba-datahub.p.rapidapi.com';
+// Default host per the task; ALIBABA_RAPIDAPI_HOST lets the same code serve a different
+// RapidAPI Alibaba listing (e.g. if the subscription lives on another host) without a code change.
+export const RAPIDAPI_HOST = (process.env.ALIBABA_RAPIDAPI_HOST || 'alibaba-datahub.p.rapidapi.com').trim();
 // RAPIDAPI_BASE_URL exists only so the integration test can point the same client at a local
 // fixture server; in production it is unset and the real DataHub host is used.
 const ENDPOINT = `${(process.env.RAPIDAPI_BASE_URL || `https://${RAPIDAPI_HOST}`).replace(/\/+$/, '')}/item_search`;
