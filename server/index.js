@@ -58,7 +58,7 @@ import {
   POD_BASE_COSTS as ETSY_POD_BASE_COSTS,
 } from './engines/etsyEngine.js';
 import { ALIBABA_CATEGORIES, ALIBABA_CATALOG, SUPPLIER_QUALITY_GATE, queryAlibabaCatalog, enrichAlibabaItem } from './engines/alibabaEngine.js';
-import { fetchRapidAlibabaSearch, liveMatchesSub, rapidApiConfigured, RAPIDAPI_HOST, ALIBABA_SUBFILTERS } from './engines/rapidAlibaba.js';
+import { fetchRapidAlibabaSearch, liveMatchesSub, rapidApiConfigured, RAPIDAPI_HOST, ALIBABA_SUBFILTERS, probeAlibabaProviders, providerList } from './engines/rapidAlibaba.js';
 import { calculateAlibabaProfit } from '../src/utils/alibabaProfit.js';
 import { probeEtsyFreeSources } from './engines/etsyIndexProbe.js';
 import { REFERENCE_CATALOG } from '../api/_data/catalog.js';
@@ -3314,6 +3314,20 @@ export function createApp() {
   //   The static / generated catalogue is NOT served here any more. If the API fails the
   //   route answers with the exact RapidAPI status so the screen can show what happened.
   // ============================================================================
+  // ---------------------------------------------------------------------------
+  //   DIAGNOSTIC — which Alibaba.com RapidAPI subscription answers for this key?
+  //   GET /api/alibaba-live-probe?q=shoes  → one line per provider, raw HTTP status.
+  //   Never returns cards; it exists so the exact API answer is visible on demand.
+  // ---------------------------------------------------------------------------
+  app.get('/api/alibaba-live-probe', async (req, res) => {
+    try {
+      const probe = await probeAlibabaProviders({ q: String(req.query.q || 'shoes'), timeoutMs: 8000 });
+      res.json({ ok: probe.providers.some((p) => p.httpStatus === 200), ...probe });
+    } catch (err) {
+      res.status(500).json({ ok: false, error: err.message || 'probe failed', providers: [] });
+    }
+  });
+
   app.get('/api/alibaba-search', async (req, res) => {
     const query = String(req.query.q || req.query.query || '').trim();
     const category = String(req.query.category || req.query.cat || 'all');
@@ -3333,10 +3347,13 @@ export function createApp() {
 
     const live = await fetchRapidAlibabaSearch({ q: liveQuery, page, timeoutMs: 12000 });
     const liveStatus = {
-      provider: 'RapidAPI · Alibaba DataHub',
-      host: RAPIDAPI_HOST,
-      endpoint: `https://${RAPIDAPI_HOST}/item_search`,
-      requestUrl: live.requestUrl || `https://${RAPIDAPI_HOST}/item_search?q=${encodeURIComponent(liveQuery)}&page=${page}`,
+      provider: live.provider?.label || 'Alibaba.com via RapidAPI',
+      providerId: live.provider?.id || null,
+      marketplace: live.provider?.marketplace || 'Alibaba.com',
+      host: live.provider?.host || RAPIDAPI_HOST,
+      subscribeUrl: live.provider?.subscribeUrl || null,
+      endpoint: live.requestUrl || `https://${live.provider?.host || RAPIDAPI_HOST}/`,
+      requestUrl: live.requestUrl || null,
       keyConfigured: rapidApiConfigured(),
       httpStatus: live.status ?? null,
       ok: Boolean(live.ok),
@@ -3346,6 +3363,8 @@ export function createApp() {
       page,
       ms: Date.now() - startedAt,
       checkedAt: new Date().toISOString(),
+      attempts: live.attempts || [],
+      providers: providerList(),
     };
 
     // ---------------------------------------------------------------------------------
@@ -3377,7 +3396,8 @@ export function createApp() {
         notes: [
           'This module serves real Alibaba.com listings only — the static catalogue fallback has been removed.',
           `RapidAPI answered: ${live.reason || 'no response'}.`,
-          'Fix the API subscription / key and press Refresh — nothing on this screen is invented while it is down.',
+          `Providers tried: ${(live.attempts || []).map((a) => `${a.provider} ${a.httpStatus ?? 'n/a'}`).join(' · ') || 'none'}.`,
+          'Subscribe to any Alibaba.com provider in the status panel and press Retry — nothing on this screen is invented while it is down.',
         ],
       });
     }
@@ -3429,7 +3449,7 @@ export function createApp() {
         : null,
       supplierGate: SUPPLIER_QUALITY_GATE,
       notes: [
-        `Live Alibaba.com results for “${liveQuery}” page ${page} via RapidAPI (${RAPIDAPI_HOST}) — HTTP ${live.status ?? 200}. Titles, photos, price bands, MOQ, supplier and product links come straight from the API.`,
+        `Live Alibaba.com results for “${liveQuery}” page ${page} via ${live.provider?.label || 'RapidAPI'} (${live.provider?.host || RAPIDAPI_HOST}) — HTTP ${live.status ?? 200}. Titles, photos, price bands, MOQ, supplier and product links come straight from the API.`,
         `Duplicates removed on this page: ${live.dedupedOut ?? 0} (deduped by itemId and image URL).`,
         items.length
           ? `${items.length} of ${live.rawCount ?? 0} live rows survived de-duplication and the “${sub}” filter.`

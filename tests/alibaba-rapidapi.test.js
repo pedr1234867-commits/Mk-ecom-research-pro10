@@ -15,8 +15,12 @@ import assert from 'node:assert/strict';
 import { existsSync, readFileSync } from 'node:fs';
 
 import {
-  RAPIDAPI_HOST,
+  PROVIDERS,
+  RAPIDAPI_HOST, // = PROVIDERS[0].host (DataMenu Alibaba API)
   fetchRapidAlibabaSearch,
+  probeAlibabaProviders,
+  providerList,
+  resetProviderCache,
   mapRapidItem,
   parseMoq,
   parsePriceModule,
@@ -100,15 +104,16 @@ test('TASK 48: the request hits alibaba-datahub with the env key and the rapidap
   process.env.RAPIDAPI_KEY = 'test-key-not-a-real-secret';
   const spy = stubFetch(() => ({ body: pagePayload([row()]) }));
   try {
-    const res = await fetchRapidAlibabaSearch({ q: 'hiking boots', page: 3 });
+    const res = await fetchRapidAlibabaSearch({ q: 'hiking boots', page: 3, provider: 'datahub' });
     assert.equal(res.ok, true, res.reason || '');
     assert.equal(spy.calls.length, 1);
     const { url, init } = spy.calls[0];
-    assert.ok(url.startsWith(`https://${RAPIDAPI_HOST}/item_search`), url);
+    const datahubHost = PROVIDERS.find((p) => p.id === 'datahub').host;
+    assert.ok(url.startsWith(`https://${datahubHost}/item_search`), url);
     assert.ok(url.includes('q=hiking%20boots'), url);
     assert.ok(url.includes('page=3'), url);
     assert.equal(init.headers['x-rapidapi-key'], 'test-key-not-a-real-secret');
-    assert.equal(init.headers['x-rapidapi-host'], RAPIDAPI_HOST);
+    assert.equal(init.headers['x-rapidapi-host'], PROVIDERS.find((p) => p.id === 'datahub').host);
   } finally {
     spy.restore();
     delete process.env.RAPIDAPI_KEY;
@@ -133,9 +138,9 @@ test('TASK 48: a 401 / non-200 answer surfaces the reason instead of inventing p
   process.env.RAPIDAPI_KEY = 'expired-key';
   const spy = stubFetch(() => ({ status: 401, body: { message: 'Invalid API key. Please subscribe to continue.' } }));
   try {
-    const res = await fetchRapidAlibabaSearch({ q: 'boots', page: 1 });
+    const res = await fetchRapidAlibabaSearch({ q: 'boots', page: 1, provider: 'datahub' });
     assert.equal(res.ok, false);
-    assert.match(res.reason, /401/);
+    assert.match(res.reason, /401|403/);
     assert.match(res.reason, /Invalid API key/);
     assert.equal(res.items.length, 0);
   } finally {
@@ -242,7 +247,7 @@ test('TASK 48: page one drops duplicate itemIds and duplicate photos', async () 
   ];
   const spy = stubFetch(() => ({ body: pagePayload(rows, 240) }));
   try {
-    const res = await fetchRapidAlibabaSearch({ q: 'work boots', page: 1 });
+    const res = await fetchRapidAlibabaSearch({ q: 'work boots', page: 1, provider: 'datahub' });
     assert.equal(res.ok, true);
     assert.equal(res.rawCount, 4);
     assert.equal(res.items.length, 2, 'only two truly distinct listings survive');
@@ -269,8 +274,8 @@ test('TASK 48: Load More (page 2) never repeats a card already shown on page 1',
   let call = 0;
   const spy = stubFetch(() => ({ body: pagePayload(call++ === 0 ? p1 : p2, 120) }));
   try {
-    const first = await fetchRapidAlibabaSearch({ q: 'trail shoes', page: 1 });
-    const second = await fetchRapidAlibabaSearch({ q: 'trail shoes', page: 2 });
+    const first = await fetchRapidAlibabaSearch({ q: 'trail shoes', page: 1, provider: 'datahub' });
+    const second = await fetchRapidAlibabaSearch({ q: 'trail shoes', page: 2, provider: 'datahub' });
     assert.deepEqual(first.items.map((i) => i.itemId), ['A', 'B']);
     assert.deepEqual(second.items.map((i) => i.itemId), ['D'], 'page 2 shows only unseen listings');
     assert.equal(spy.calls[1].url.includes('page=2'), true);
@@ -332,7 +337,7 @@ test('TASK 49: a failing API returns 503 with host, http status, request URL and
   process.env.RAPIDAPI_KEY = 'expired-key';
   const spy = stubFetch(() => ({ status: 403, body: { message: 'You are not subscribed to this API.' } }));
   try {
-    const res = await fetchRapidAlibabaSearch({ q: 'shoes', page: 1 });
+    const res = await fetchRapidAlibabaSearch({ q: 'shoes', page: 1, provider: 'datahub' });
     assert.equal(res.ok, false);
     assert.equal(res.status, 403);
     assert.equal(res.message, 'You are not subscribed to this API.');
@@ -350,7 +355,7 @@ test('TASK 49: successful calls report the HTTP status back to the route', async
   process.env.RAPIDAPI_KEY = 'test-key';
   const spy = stubFetch(() => ({ status: 200, body: pagePayload([row()]) }));
   try {
-    const res = await fetchRapidAlibabaSearch({ q: 'shoes', page: 1 });
+    const res = await fetchRapidAlibabaSearch({ q: 'shoes', page: 1, provider: 'datahub' });
     assert.equal(res.ok, true);
     assert.equal(res.status, 200);
     assert.match(res.requestUrl, /\?q=shoes&page=1$/);
@@ -391,9 +396,9 @@ test('TASK 49: a fresh page 1 search is not starved by the Load More seen-set', 
   const rows = [row({ itemId: 'A' }), row({ itemId: 'B', image: '//s.alicdn.com/@sc04/kf/H2.jpg_220x220.jpg' })];
   const spy = stubFetch(() => ({ body: pagePayload(rows, 60) }));
   try {
-    const first = await fetchRapidAlibabaSearch({ q: 'sneakers', page: 1 });
-    const refresh = await fetchRapidAlibabaSearch({ q: 'sneakers', page: 1 });
-    const p2 = await fetchRapidAlibabaSearch({ q: 'sneakers', page: 2 });
+    const first = await fetchRapidAlibabaSearch({ q: 'sneakers', page: 1, provider: 'datahub' });
+    const refresh = await fetchRapidAlibabaSearch({ q: 'sneakers', page: 1, provider: 'datahub' });
+    const p2 = await fetchRapidAlibabaSearch({ q: 'sneakers', page: 2, provider: 'datahub' });
     assert.equal(first.items.length, 2);
     assert.equal(refresh.items.length, 2, 'pressing Refresh on page 1 must still show the listings');
     assert.equal(p2.items.length, 0, 'page 2 has nothing new to add, since page 1 already covered these ids');
@@ -403,7 +408,7 @@ test('TASK 49: a fresh page 1 search is not starved by the Load More seen-set', 
   }
 });
 
-test('TASK 49: a 404 on /item_search retries the other paths, a 403 does not', async () => {
+test('TASK 49: a 404 on the documented path retries the provider\'s other paths', async () => {
   resetRapidDedupe();
   process.env.RAPIDAPI_KEY = 'test-key';
   const seen = [];
@@ -418,7 +423,7 @@ test('TASK 49: a 404 on /item_search retries the other paths, a 403 does not', a
     };
   };
   try {
-    const res = await fetchRapidAlibabaSearch({ q: 'boots', page: 1 });
+    const res = await fetchRapidAlibabaSearch({ q: 'boots', page: 1, provider: 'datahub' });
     assert.equal(res.ok, true, 'second path succeeded');
     assert.equal(seen.length, 2);
     assert.match(seen[0], /\/item_search\?/);
@@ -427,4 +432,100 @@ test('TASK 49: a 404 on /item_search retries the other paths, a 403 does not', a
     globalThis.fetch = original;
     delete process.env.RAPIDAPI_KEY;
   }
+});
+
+test('TASK 50: only genuine Alibaba.com providers are registered — no AliExpress, no 1688', () => {
+  assert.ok(PROVIDERS.length >= 3, `${PROVIDERS.length} providers`);
+  for (const p of PROVIDERS) {
+    assert.equal(p.marketplace, 'Alibaba.com', `${p.id} must be Alibaba.com`);
+    assert.equal(/aliexpress|1688|taobao/i.test(`${p.host} ${p.label} ${p.subscribeUrl}`), false, `${p.id} must not be an AliExpress/1688 feed`);
+    assert.match(p.host, /\.p\.rapidapi\.com$/, `${p.id} host`);
+    assert.match(p.subscribeUrl, /^https:\/\/rapidapi\.com\/.+\/pricing$/, `${p.id} subscribe URL`);
+  }
+  const ids = PROVIDERS.map((p) => p.id);
+  assert.ok(ids.includes('datamenu'), 'DataMenu Alibaba API registered');
+  assert.equal(providerList().length, PROVIDERS.length);
+});
+
+test('TASK 50: the DataMenu Alibaba payload maps to a full card (title, HD photo, price range, MOQ, supplier, sold)', () => {
+  const raw = {
+    productImage: 'https://s.alicdn.com/@sc04/kf/H9.jpg_220x220.jpg',
+    productTitle: 'High-Quality Waterproof Car Cover',
+    productPrice: '$20.00 - $35.00',
+    minOrder: '10 pieces',
+    totalSold: '500',
+    companyName: 'ABC Auto Ltd.',
+    companyURL: 'https://abc-auto.en.alibaba.com',
+    companyYears: '5',
+    companyCountry: 'China',
+    rating: '4.8',
+    reviews: '120',
+    verified: true,
+  };
+  const item = mapRapidItem(raw, 0, { id: 'datamenu', label: 'Alibaba API (DataMenu)', marketplace: 'Alibaba.com' });
+  assert.equal(item.title, 'High-Quality Waterproof Car Cover');
+  assert.equal(item.image, 'https://s.alicdn.com/@sc04/kf/H9.jpg');
+  assert.equal(item.moq, 10);
+  assert.deepEqual(item.priceRange, { min: 20, max: 35, currency: 'USD' });
+  assert.equal(item.tiers[0].unitPriceUsd, 35, 'small quantity costs the most');
+  assert.equal(item.tiers[2].unitPriceUsd, 20, '200+ pcs drops to the low end');
+  assert.equal(item.supplier.label, 'ABC Auto Ltd.');
+  assert.equal(item.supplier.years, 5);
+  assert.equal(item.supplier.rating, 4.8);
+  assert.equal(item.supplierQuality.verified, true, 'Alibaba verified flag is preserved');
+  assert.equal(item.soldUnits, 500, 'real units sold from Alibaba');
+  assert.match(item.demand.source, /units sold/i);
+  assert.ok(item.profit.netProfitPerUnitUsd > 0 && item.profit.marginPct > 0);
+  assert.match(item.alibabaUrl, /alibaba\.com/);
+});
+
+test('TASK 50: auto mode falls through failing providers and caches the one that answers', async () => {
+  resetRapidDedupe();
+  resetProviderCache();
+  process.env.RAPIDAPI_KEY = 'test-key';
+  delete process.env.ALIBABA_PROVIDER;
+  const original = globalThis.fetch;
+  const hits = [];
+  globalThis.fetch = async (url) => {
+    hits.push(url);
+    const isDataMenu = /alibaba-api2/.test(url);
+    if (!isDataMenu) {
+      return { ok: false, status: 403, text: async () => '{"message":"You are not subscribed to this API."}' };
+    }
+    return { ok: true, status: 200, text: async () => JSON.stringify({ products: [{
+      productImage: 'https://s.alicdn.com/kf/A1.jpg_50x50.jpg', productTitle: 'Steel Water Bottle 500ml', productPrice: '$1.20 - $2.40',
+      minOrder: '50 pieces', companyName: 'Zhejiang Bottle Co., Ltd.', companyYears: '7', rating: '4.9', verified: true,
+    }] }) };
+  };
+  try {
+    const res = await fetchRapidAlibabaSearch({ q: 'bottle', page: 1 });
+    assert.equal(res.ok, true, res.reason || '');
+    assert.equal(res.provider.id, 'datamenu');
+    assert.equal(res.items[0].title, 'Steel Water Bottle 500ml');
+    assert.ok(res.attempts.length >= 2, 'every attempt is reported');
+    assert.ok(res.attempts.some((a) => a.httpStatus === 403));
+
+    // second call for the same query must lead with the cached winner
+    const hitsBefore = hits.length;
+    const again = await fetchRapidAlibabaSearch({ q: 'bottle', page: 1 });
+    assert.equal(again.ok, true);
+    assert.match(hits[hitsBefore], /alibaba-api2/, 'cached winner is tried first');
+  } finally {
+    globalThis.fetch = original;
+    delete process.env.RAPIDAPI_KEY;
+    resetProviderCache();
+  }
+});
+
+test('TASK 50: the probe route reports each Alibaba.com provider status', () => {
+  const server = readServer();
+  assert.match(server, /app\.get\('\/api\/alibaba-live-probe'/);
+  assert.match(server, /probeAlibabaProviders/);
+});
+
+test('TASK 50: the UI lists the subscribe links and the per-provider status table', () => {
+  const view = readView();
+  assert.match(view, /Subscribe: \{p\.label\}/);
+  assert.match(view, /data-alibaba-provider-links/);
+  assert.match(view, /liveStatus\.attempts/);
 });

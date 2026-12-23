@@ -122,9 +122,12 @@ interface CatalogueResponse {
   };
   liveStatus?: {
     provider: string;
+    providerId?: string | null;
+    marketplace?: string;
     host: string;
+    subscribeUrl?: string | null;
     endpoint: string;
-    requestUrl: string;
+    requestUrl: string | null;
     keyConfigured: boolean;
     httpStatus: number | null;
     ok: boolean;
@@ -134,6 +137,8 @@ interface CatalogueResponse {
     page: number;
     ms: number;
     checkedAt: string;
+    attempts?: { provider: string; host: string; path: string; param?: string; url: string; httpStatus: number | null; message: string | null }[];
+    providers?: { id: string; label: string; host: string; marketplace: string; subscribeUrl: string; freeTier?: string }[];
   };
   liveAlibaba?: {
     ok: boolean;
@@ -736,7 +741,7 @@ export const AlibabaSourcingView: React.FC = () => {
                 >
                   <Zap className="w-2.5 h-2.5" />
                   {meta.live
-                    ? `Live Alibaba.com · RapidAPI HTTP ${meta.liveStatus?.httpStatus ?? 200} · page ${meta.liveAlibaba?.page ?? meta.page} · ${meta.liveAlibaba?.rawCount ?? 0} rows fetched, ${meta.liveAlibaba?.duplicatesRemoved ?? 0} duplicates removed`
+                    ? `Live ${meta.liveStatus?.marketplace || 'Alibaba.com'} · ${meta.liveStatus?.provider || 'RapidAPI'} · HTTP ${meta.liveStatus?.httpStatus ?? 200} · page ${meta.liveAlibaba?.page ?? meta.page} · ${meta.liveAlibaba?.rawCount ?? 0} rows, ${meta.liveAlibaba?.duplicatesRemoved ?? 0} duplicates dropped`
                     : `RapidAPI ${meta.liveStatus?.httpStatus ? `HTTP ${meta.liveStatus.httpStatus}: ` : ''}${meta.liveStatus?.message || meta.rapidStatus?.reason || 'no live data'} · static fallback removed`}
                 </span>
                 {meta.live && (
@@ -757,6 +762,48 @@ export const AlibabaSourcingView: React.FC = () => {
                 <div className="font-extrabold text-rose-200">
                   Live Alibaba.com data unavailable — no products are shown rather than fake ones
                 </div>
+                {meta.liveStatus.attempts?.length ? (
+                  <div className="mt-1.5 overflow-x-auto">
+                    <table className="w-full text-left font-mono text-[10px] text-rose-100/90">
+                      <thead className="text-rose-300/70">
+                        <tr>
+                          <th className="pr-3 font-normal">provider</th>
+                          <th className="pr-3 font-normal">host</th>
+                          <th className="pr-3 font-normal">path</th>
+                          <th className="pr-3 font-normal">http</th>
+                          <th className="font-normal">message</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {(meta.liveStatus.attempts || []).map((a, i) => (
+                          <tr key={`${a.provider}-${a.path}-${i}`} className="border-t border-rose-500/20">
+                            <td className="pr-3 whitespace-nowrap">{a.provider}</td>
+                            <td className="pr-3 whitespace-nowrap">{a.host}</td>
+                            <td className="pr-3 whitespace-nowrap">{a.path}</td>
+                            <td className={`pr-3 font-bold ${a.httpStatus === 200 ? 'text-emerald-300' : 'text-rose-300'}`}>{a.httpStatus ?? 'n/a'}</td>
+                            <td className="max-w-[320px] truncate" title={a.message || ''}>{a.message || ''}</td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                ) : null}
+                {meta.liveStatus.providers?.length ? (
+                  <div className="mt-2 flex flex-wrap gap-1.5" data-alibaba-provider-links="true">
+                    {meta.liveStatus.providers.map((p) => (
+                      <a
+                        key={p.id}
+                        href={p.subscribeUrl}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="rounded-lg border border-rose-400/40 bg-rose-500/10 px-2 py-0.5 text-[10px] font-bold text-rose-100 hover:bg-rose-500/20"
+                        title={`${p.host} · ${p.freeTier || ''}`}
+                      >
+                        Subscribe: {p.label}
+                      </a>
+                    ))}
+                  </div>
+                ) : null}
                 <dl className="mt-1 grid grid-cols-1 sm:grid-cols-2 gap-x-4 gap-y-0.5 font-mono text-[10.5px] text-rose-100/90">
                   <div><span className="text-rose-300/70">provider:</span> {meta.liveStatus.provider}</div>
                   <div><span className="text-rose-300/70">host:</span> {meta.liveStatus.host}</div>
