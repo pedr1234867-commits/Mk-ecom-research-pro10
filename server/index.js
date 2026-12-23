@@ -3328,7 +3328,9 @@ export function createApp() {
       const categoryQuery = category !== 'all'
         ? (ALIBABA_CATEGORIES.find((c) => c.key === category)?.short || category).replace(/ & /g, ' ')
         : '';
-      const liveQuery = [SUB_QUERY[sub] || '', query || categoryQuery].filter(Boolean).join(' ').trim();
+      // Landing on the module with nothing typed still browses real Alibaba listings.
+      const DEFAULT_LIVE_QUERY = 'hot sale';
+      const liveQuery = [SUB_QUERY[sub] || '', query || categoryQuery || DEFAULT_LIVE_QUERY].filter(Boolean).join(' ').trim();
 
       // ---------------------------------------------------------------------------------
       //  1. REAL LIVE ALIBABA.COM DATA via RapidAPI (alibaba-datahub)
