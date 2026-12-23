@@ -120,7 +120,22 @@ interface CatalogueResponse {
     catalogueDuplicateImages: number;
     poolSize: number;
   };
-  liveAlibaba?: { ok: boolean; reason: string | null; items: number; attemptedAt: string | null };
+  liveAlibaba?: {
+    ok: boolean;
+    reason: string | null;
+    items?: number;
+    attemptedAt?: string | null;
+    provider?: string;
+    host?: string;
+    page?: number;
+    rawCount?: number;
+    duplicatesRemoved?: number;
+    totalResults?: number | null;
+  };
+  source?: string;
+  live?: boolean;
+  rapidStatus?: { configured: boolean; ok: boolean; reason: string | null };
+  catalogueItemCount?: number;
   error?: string;
 }
 
@@ -220,6 +235,15 @@ const AlibabaProductCard: React.FC<{
               <BadgeCheck className="w-2.5 h-2.5" /> Verified
             </span>
           )}
+          {item.supplier.goldSupplier && (
+            <span
+              data-alibaba-gold-badge="true"
+              title={`Gold Supplier${item.supplier.tradeAssurance ? ' · Trade Assurance' : ''}`}
+              className="inline-flex items-center gap-0.5 rounded-md bg-slate-950/85 backdrop-blur-md border border-amber-400/50 px-1.5 py-0.5 text-[9px] font-bold text-amber-200"
+            >
+              Gold{item.supplier.tradeAssurance ? ' · TA' : ''}
+            </span>
+          )}
           {item.liveGenerated && (
             <span
               data-alibaba-live-badge="true"
@@ -248,16 +272,16 @@ const AlibabaProductCard: React.FC<{
 
         <div className="mt-1 flex flex-wrap items-center gap-1">
           <span
-            title={`${item.supplier.label} — ${item.supplier.city}, ${item.supplier.years} years on Alibaba, ${item.supplier.rating}★, ${item.supplier.onTimeDeliveryPct}% on-time, ≤${item.supplier.responseHours}h response`}
+            title={`${item.supplier.label} — ${item.supplier.city}, ${item.supplier.years ?? 'n/a'} years on Alibaba, ${item.supplier.rating ?? 'n/a'}★, ${item.supplier.onTimeDeliveryPct ?? 'n/a'}% on-time, ≤${item.supplier.responseHours ?? 'n/a'}h response`}
             className="inline-flex items-center gap-1 rounded-md bg-[#0E141B] border border-[#1E293B] px-1.5 py-0.5 text-[9.5px] font-semibold text-slate-400 truncate max-w-[190px] sm:max-w-[150px]"
           >
             <Factory className="w-2.5 h-2.5 text-emerald-400" /> {item.supplier.label}
           </span>
           <span className="inline-flex items-center gap-0.5 rounded-md bg-amber-500/10 border border-amber-500/30 px-1.5 py-0.5 text-[9px] font-bold text-amber-300">
-            <Star className="w-2.5 h-2.5" /> {item.supplier.rating}
+            <Star className="w-2.5 h-2.5" /> {item.supplier.rating ?? 'n/a'}
           </span>
           <span className="inline-flex items-center gap-0.5 rounded-md bg-[#0F1614] border border-[#1E2B27] px-1.5 py-0.5 text-[9px] font-semibold text-slate-300">
-            <Clock className="w-2.5 h-2.5" /> {item.supplier.responseHours}h
+            <Clock className="w-2.5 h-2.5" /> {item.supplier.responseHours ?? 'n/a'}h
           </span>
         </div>
 
@@ -684,12 +708,14 @@ export const AlibabaSourcingView: React.FC = () => {
                   {meta?.imageAudit?.uniqueImagesOnPage}/{meta?.imageAudit?.cardsOnPage} unique photos on this page
                 </span>
                 <span className="inline-flex items-center gap-1 rounded-full border border-[#1E2B27] bg-[#0F1614] px-2 py-0.5 text-[10px] font-bold text-slate-400">
-                  {meta?.imageAudit?.catalogueUniqueImages} unique product photos ·{' '}
-                  {meta?.imageAudit?.catalogueDuplicateImages} duplicates
+                  {meta?.live
+                    ? `${meta?.liveAlibaba?.duplicatesRemoved ?? 0} duplicates removed · deduped by itemId + image`
+                    : `${meta?.imageAudit?.catalogueUniqueImages} unique product photos · ${meta?.imageAudit?.catalogueDuplicateImages} duplicates`}
                 </span>
                 {meta?.liveAlibaba ? (
                   <span
                     data-alibaba-live-source="true"
+                    title={meta.rapidStatus?.reason || ''}
                     className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[10px] font-bold ${
                       meta.liveAlibaba.ok
                         ? 'border-emerald-500/40 bg-emerald-500/10 text-emerald-300'
@@ -698,8 +724,8 @@ export const AlibabaSourcingView: React.FC = () => {
                   >
                     <Zap className="w-2.5 h-2.5" />
                     {meta.liveAlibaba.ok
-                      ? `Live Alibaba.com rows merged (${meta.liveAlibaba.items})`
-                      : `Alibaba.com blocked the server fetch (${meta.liveAlibaba.reason || 'captcha'}) · expanded catalogue serving`}
+                      ? `Live Alibaba.com via RapidAPI · page ${meta.liveAlibaba.page ?? meta.page} · ${meta.liveAlibaba.rawCount ?? ''} rows fetched, ${meta.liveAlibaba.duplicatesRemoved ?? 0} duplicates removed`
+                      : `RapidAPI not serving (${meta.rapidStatus?.reason || meta.liveAlibaba.reason || 'no key'}) · verified catalogue fallback`}
                   </span>
                 ) : null}
               </div>
@@ -967,8 +993,31 @@ export const AlibabaSourcingView: React.FC = () => {
 
       {!loading && !error && items.length === 0 && (
         <div className="rounded-xl border border-[#1E2B27] bg-[#0F1614] p-4 text-xs text-slate-300">
-          No sourcing families match those filters. Loosen the supplier gate (min rating / on-time / MOQ) or clear the
-          search — all 10 categories are always available.
+          {meta?.live ? (
+            <div className="flex flex-col items-start gap-2">
+              <span data-alibaba-live-empty="true">
+                No live Alibaba.com listing on page {meta?.page ?? 1} of the DataHub feed matched that filter. Page forward
+                through the real results, widen the keyword, or clear the sub filter.
+              </span>
+              {hasMore && (
+                <button
+                  type="button"
+                  onClick={() => fetchPage(page + 1, true)}
+                  disabled={loadingMore}
+                  data-alibaba-load-more="true"
+                  className="inline-flex items-center gap-1.5 rounded-xl border border-emerald-500/40 bg-emerald-500/10 px-4 py-2 text-[11.5px] font-bold text-emerald-300 hover:bg-emerald-500/20 disabled:opacity-50"
+                >
+                  {loadingMore ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Boxes className="w-3.5 h-3.5" />}
+                  {loadingMore ? 'Loading…' : `Load More Products (+${PAGE_SIZE})`}
+                </button>
+              )}
+            </div>
+          ) : (
+            <>
+              No sourcing families match those filters. Loosen the supplier gate (min rating / on-time / MOQ) or clear the
+              search — all 10 categories are always available.
+            </>
+          )}
         </div>
       )}
 

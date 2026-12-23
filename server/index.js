@@ -59,6 +59,7 @@ import {
 } from './engines/etsyEngine.js';
 import { ALIBABA_CATEGORIES, ALIBABA_CATALOG, SUPPLIER_QUALITY_GATE, queryAlibabaCatalog, enrichAlibabaItem } from './engines/alibabaEngine.js';
 import { searchAlibabaProductsLive, ALIBABA_SEARCH_META, ALIBABA_SUBFILTERS } from './engines/alibabaSearchEngine.js';
+import { fetchRapidAlibabaSearch, liveMatchesSub, rapidApiConfigured, RAPIDAPI_HOST } from './engines/rapidAlibaba.js';
 import { calculateAlibabaProfit } from '../src/utils/alibabaProfit.js';
 import { probeEtsyFreeSources } from './engines/etsyIndexProbe.js';
 import { REFERENCE_CATALOG } from '../api/_data/catalog.js';
@@ -3315,20 +3316,121 @@ export function createApp() {
   // ============================================================================
   app.get('/api/alibaba-search', async (req, res) => {
     try {
+      const query = String(req.query.q || req.query.query || '').trim();
+      const category = String(req.query.category || req.query.cat || 'all');
+      const sub = String(req.query.sub || 'all');
+      const page = Math.max(1, Number(req.query.page) || 1);
+      const pageSize = Math.max(1, Math.min(60, Number(req.query.pageSize) || 36));
+
+      // A category pill with no typed keyword searches that vertical by name, and a quick
+      // sub filter is folded into the keyword so the API does the narrowing on real listings.
+      const SUB_QUERY = { men: "men's", women: "women's", kids: 'kids', luxury: 'genuine leather luxury', sports: 'sport' };
+      const categoryQuery = category !== 'all'
+        ? (ALIBABA_CATEGORIES.find((c) => c.key === category)?.short || category).replace(/ & /g, ' ')
+        : '';
+      const liveQuery = [SUB_QUERY[sub] || '', query || categoryQuery].filter(Boolean).join(' ').trim();
+
+      // ---------------------------------------------------------------------------------
+      //  1. REAL LIVE ALIBABA.COM DATA via RapidAPI (alibaba-datahub)
+      // ---------------------------------------------------------------------------------
+      const live = liveQuery ? await fetchRapidAlibabaSearch({ q: liveQuery, page, timeoutMs: 12000 }) : { ok: false, reason: 'missing-query', items: [] };
+
+      if (live.ok) {
+        let liveItems = live.items;
+        if (sub !== 'all') liveItems = liveItems.filter((i) => liveMatchesSub(i, sub));
+        const items = liveItems.slice(0, pageSize);
+        const total = live.totalResults || null;
+        return res.json({
+          ok: true,
+          source: 'rapidapi-alibaba-datahub',
+          live: true,
+          items,
+          total: total || items.length,
+          page,
+          pageSize,
+          pages: total ? Math.max(page, Math.ceil(total / pageSize)) : page + 1,
+          hasMore: items.length > 0,
+          catalogueItemCount: live.rawCount ?? liveItems.length,
+          q: query,
+          category,
+          sub,
+          sort: req.query.sort || 'profit',
+          detectedCategory: items[0]?.category || null,
+          liveAlibaba: {
+            ok: true,
+            provider: 'RapidAPI · alibaba-datahub',
+            host: RAPIDAPI_HOST,
+            page,
+            rawCount: live.rawCount ?? 0,
+            duplicatesRemoved: live.dedupedOut ?? 0,
+            totalResults: total,
+            reason: null,
+          },
+          rapidStatus: { configured: true, ok: true, reason: null },
+          imageAudit: {
+            cardsOnPage: items.length,
+            uniqueImagesOnPage: new Set(items.map((i) => i.image)).size,
+            duplicateImagesOnPage: items.length - new Set(items.map((i) => i.image)).size,
+            catalogueItems: null,
+            catalogueUniqueImages: null,
+            catalogueDuplicateImages: 0,
+            poolSize: null,
+          },
+          subfilters: ALIBABA_SUBFILTERS.map(({ key, label }) => ({ key, label })),
+          categories: ALIBABA_CATEGORIES,
+          categoryCounts: {},
+          verifiedSupplierCount: new Set(items.filter((i) => i.supplierQuality?.verified).map((i) => i.supplier.label)).size,
+          averageMarginPct: items.length
+            ? Math.round((items.reduce((sum, i) => sum + (i.profit.marginPct ?? 0), 0) / items.length) * 10) / 10
+            : null,
+          supplierGate: SUPPLIER_QUALITY_GATE,
+          notes: [
+            `Live Alibaba.com results for “${liveQuery}” page ${page} via RapidAPI (${RAPIDAPI_HOST}) — titles, photos, price bands, MOQ, supplier and product links come straight from the API.`,
+            `Duplicates removed on this page: ${live.dedupedOut ?? 0} (deduped by itemId and image URL).`,
+            items.length
+              ? `${items.length} of ${live.rawCount ?? 0} live rows survived de-duplication and the “${sub}” filter.`
+              : `No live listing on page ${page} matched the “${sub}” filter — press Load More to page through the next live page.`,
+            'Monthly retail sales, suggested retail, DDP, net profit and margin are labelled estimates calculated from the real price and MOQ.',
+            'Load More fetches the next live page (page 2, 3, 4 …) directly from Alibaba DataHub.',
+          ],
+        });
+      }
+
+      // ---------------------------------------------------------------------------------
+      //  2. Fallback so the module never goes blank (API key missing, quota, network)
+      // ---------------------------------------------------------------------------------
+      if (String(process.env.ALIBABA_FALLBACK || '').toLowerCase() === 'off') {
+        // Strict live-only mode: never substitute the local catalogue for real Alibaba data.
+        return res.status(502).json({
+          ok: false,
+          source: 'rapidapi-alibaba-datahub',
+          live: false,
+          items: [],
+          error: `Live Alibaba data unavailable (${live.reason}) and ALIBABA_FALLBACK=off — no catalogue substitution.`,
+          rapidStatus: { configured: rapidApiConfigured(), ok: false, reason: live.reason || 'unknown' },
+        });
+      }
       const payload = await searchAlibabaProductsLive({
-        q: req.query.q || req.query.query || '',
-        category: req.query.category || req.query.cat || 'all',
-        sub: req.query.sub || 'all',
+        q: query,
+        category,
+        sub,
         sort: req.query.sort || 'profit',
-        page: req.query.page,
-        pageSize: req.query.pageSize || 36,
+        page,
+        pageSize,
         verifiedOnly: String(req.query.verifiedOnly ?? 'true') !== 'false',
         minRating: req.query.minRating,
         minOnTimeDelivery: req.query.minOnTimeDelivery,
         maxResponseHours: req.query.maxResponseHours,
         maxMoq: req.query.maxMoq,
       });
-      res.json({ ...payload, meta: ALIBABA_SEARCH_META, subfilters: ALIBABA_SUBFILTERS.map(({ key, label }) => ({ key, label })) });
+      res.json({
+        ...payload,
+        source: 'catalogue-fallback',
+        live: false,
+        rapidStatus: { configured: rapidApiConfigured(), ok: false, reason: live.reason || 'unknown' },
+        meta: ALIBABA_SEARCH_META,
+        subfilters: ALIBABA_SUBFILTERS.map(({ key, label }) => ({ key, label })),
+      });
     } catch (err) {
       res.status(500).json({ ok: false, error: err.message || 'Alibaba live search failed', items: [] });
     }

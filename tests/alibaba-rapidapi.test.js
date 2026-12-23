@@ -1,0 +1,336 @@
+/**
+ * TASK 48 — REAL ALIBABA.COM DATA VIA RAPIDAPI (alibaba-datahub)
+ * ------------------------------------------------------------------------------------------
+ * Proves the live path field-by-field against a payload shaped exactly like
+ * `https://alibaba-datahub.p.rapidapi.com/item_search?q=&page=` :
+ *   (a) headers carry x-rapidapi-key (from process.env.RAPIDAPI_KEY only) + x-rapidapi-host
+ *   (b) HD image URLs: `https:` added, `_50x50` / `_220x220` thumbnail suffixes stripped
+ *   (c) real title, real price bands, real MOQ, real supplier + gold / Trade Assurance, real itemUrl
+ *   (d) every card keeps the full economics block (monthly sales, revenue, DDP, retail, profit, margin)
+ *   (e) dedupe by itemId AND image URL, including across pages (Load More never repeats a card)
+ *   (f) honest fallback + no static clone arrays on the served path
+ */
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+
+import {
+  RAPIDAPI_HOST,
+  fetchRapidAlibabaSearch,
+  mapRapidItem,
+  parseMoq,
+  parsePriceModule,
+  parseSeller,
+  resetRapidDedupe,
+  liveMatchesSub,
+  rapidApiConfigured,
+  toHdImageUrl,
+} from '../server/engines/rapidAlibaba.js';
+
+const readServer = () => readFileSync(new URL('../server/index.js', import.meta.url), 'utf8');
+const readView = () => readFileSync(new URL('../src/components/AlibabaSourcingView.tsx', import.meta.url), 'utf8');
+
+/* ----------------------------------------------------------------------------------------- */
+/*  fixture shaped like the real DataHub response                                            */
+/* ----------------------------------------------------------------------------------------- */
+
+const row = (over = {}) => ({
+  itemId: '1600000000001',
+  title: 'Waterproof Hiking Boots Men Genuine Leather Outdoor Work Shoes',
+  image: '//s.alicdn.com/@sc04/kf/H123abc456def.jpg_220x220.jpg',
+  itemUrl: '//www.alibaba.com/product-detail/waterproof-hiking-boots_1600000000001.html',
+  sku: {
+    def: {
+      priceModule: {
+        minPrice: 12.4,
+        maxPrice: 18.9,
+        currency: 'USD',
+        priceRanges: [
+          { startQuantity: 2, price: 18.9 },
+          { startQuantity: 50, price: 15.2 },
+          { startQuantity: 200, price: 12.4 },
+        ],
+      },
+      quantityModule: { minOrderQuantity: 2, unitType: 'Pair' },
+    },
+  },
+  seller: {
+    companyName: 'Fujian Walkwell Footwear Co., Ltd.',
+    city: 'Quanzhou',
+    tradeYears: 9,
+    goldSupplier: true,
+    tradeAssurance: true,
+    rating: 4.8,
+    onTimeDelivery: 97,
+    responseHours: 6,
+  },
+  ...over,
+});
+
+const pagePayload = (rows, totalResults = 1000) => ({
+  code: 200,
+  message: 'success',
+  data: { result: { resultList: rows, totalResults } },
+});
+
+function stubFetch(handler) {
+  const original = globalThis.fetch;
+  const calls = [];
+  globalThis.fetch = async (url, init = {}) => {
+    calls.push({ url, init });
+    const out = handler(url, init);
+    return {
+      ok: out.status ? out.status < 400 : true,
+      status: out.status || 200,
+      text: async () => (typeof out.body === 'string' ? out.body : JSON.stringify(out.body)),
+    };
+  };
+  return {
+    calls,
+    restore: () => { globalThis.fetch = original; },
+  };
+}
+
+/* ----------------------------------------------------------------------------------------- */
+/*  (a) request shaping                                                                      */
+/* ----------------------------------------------------------------------------------------- */
+
+test('TASK 48: the request hits alibaba-datahub with the env key and the rapidapi host header', async () => {
+  resetRapidDedupe();
+  process.env.RAPIDAPI_KEY = 'test-key-not-a-real-secret';
+  const spy = stubFetch(() => ({ body: pagePayload([row()]) }));
+  try {
+    const res = await fetchRapidAlibabaSearch({ q: 'hiking boots', page: 3 });
+    assert.equal(res.ok, true, res.reason || '');
+    assert.equal(spy.calls.length, 1);
+    const { url, init } = spy.calls[0];
+    assert.ok(url.startsWith(`https://${RAPIDAPI_HOST}/item_search`), url);
+    assert.ok(url.includes('q=hiking%20boots'), url);
+    assert.ok(url.includes('page=3'), url);
+    assert.equal(init.headers['x-rapidapi-key'], 'test-key-not-a-real-secret');
+    assert.equal(init.headers['x-rapidapi-host'], RAPIDAPI_HOST);
+  } finally {
+    spy.restore();
+    delete process.env.RAPIDAPI_KEY;
+  }
+});
+
+test('TASK 48: with no RAPIDAPI_KEY the engine refuses to call out and reports it honestly', async () => {
+  delete process.env.RAPIDAPI_KEY;
+  assert.equal(rapidApiConfigured(), false);
+  const spy = stubFetch(() => ({ body: pagePayload([row()]) }));
+  try {
+    const res = await fetchRapidAlibabaSearch({ q: 'boots', page: 1 });
+    assert.equal(res.ok, false);
+    assert.equal(res.reason, 'missing-RAPIDAPI_KEY');
+    assert.equal(spy.calls.length, 0, 'no network call without a key');
+  } finally {
+    spy.restore();
+  }
+});
+
+test('TASK 48: a 401 / non-200 answer surfaces the reason instead of inventing products', async () => {
+  process.env.RAPIDAPI_KEY = 'expired-key';
+  const spy = stubFetch(() => ({ status: 401, body: { message: 'Invalid API key. Please subscribe to continue.' } }));
+  try {
+    const res = await fetchRapidAlibabaSearch({ q: 'boots', page: 1 });
+    assert.equal(res.ok, false);
+    assert.match(res.reason, /401/);
+    assert.match(res.reason, /Invalid API key/);
+    assert.equal(res.items.length, 0);
+  } finally {
+    spy.restore();
+    delete process.env.RAPIDAPI_KEY;
+  }
+});
+
+/* ----------------------------------------------------------------------------------------- */
+/*  (b) HD images                                                                            */
+/* ----------------------------------------------------------------------------------------- */
+
+test('TASK 48: every thumbnail suffix is stripped so cards load the HD photo', () => {
+  assert.equal(toHdImageUrl('//s.alicdn.com/@sc04/kf/H123.jpg_220x220.jpg'), 'https://s.alicdn.com/@sc04/kf/H123.jpg');
+  assert.equal(toHdImageUrl('//s.alicdn.com/@sc04/kf/H123.jpg_50x50.jpg'), 'https://s.alicdn.com/@sc04/kf/H123.jpg');
+  assert.equal(toHdImageUrl('https://s.alicdn.com/@sc04/kf/H123.png_960x960q75.png'), 'https://s.alicdn.com/@sc04/kf/H123.png');
+  assert.equal(toHdImageUrl('//sc04.alicdn.com/kf/H9.webp'), 'https://sc04.alicdn.com/kf/H9.webp');
+  assert.equal(toHdImageUrl('https://s.alicdn.com/@sc04/kf/H1.jpg_.webp'), 'https://s.alicdn.com/@sc04/kf/H1.jpg');
+  assert.equal(toHdImageUrl(''), null);
+  assert.equal(toHdImageUrl(null), null);
+});
+
+/* ----------------------------------------------------------------------------------------- */
+/*  (c) real fields                                                                          */
+/* ----------------------------------------------------------------------------------------- */
+
+test('TASK 48: price module → the three real published bands, cheapest at the top quantity', () => {
+  const price = parsePriceModule(row().sku.def.priceModule);
+  assert.equal(price.minPrice, 12.4);
+  assert.equal(price.maxPrice, 18.9);
+  assert.equal(price.currency, 'USD');
+  assert.deepEqual(
+    price.tiers.map((t) => [t.minQty, t.unitPriceUsd]),
+    [[2, 18.9], [50, 15.2], [200, 12.4]]
+  );
+});
+
+test('TASK 48: MOQ comes from quantityModule, with the ladder as a last resort', () => {
+  assert.equal(parseMoq(row().sku.def.quantityModule, []), 2);
+  assert.equal(parseMoq({ minOrderQuantity: '100' }, []), 100);
+  assert.equal(parseMoq(null, [{ minQty: 5, unitPriceUsd: 3 }]), 5);
+  assert.equal(parseMoq(null, []), 1);
+});
+
+test('TASK 48: supplier block carries company, years, gold supplier and Trade Assurance', () => {
+  const seller = parseSeller(row().seller, row());
+  assert.equal(seller.label, 'Fujian Walkwell Footwear Co., Ltd.');
+  assert.equal(seller.city, 'Quanzhou');
+  assert.equal(seller.years, 9);
+  assert.equal(seller.rating, 4.8);
+  assert.equal(seller.onTimeDeliveryPct, 97);
+  assert.equal(seller.responseHours, 6);
+  assert.equal(seller.goldSupplier, true);
+  assert.equal(seller.tradeAssurance, true);
+  assert.equal(seller.verified, true);
+
+  const sparse = parseSeller({ companyName: 'Shenzhen Modest Tech Co., Ltd.' }, {});
+  assert.equal(sparse.rating, null, 'unknown rating stays unknown, never invented');
+  assert.equal(sparse.years, null);
+});
+
+test('TASK 48: a mapped card shows the real listing AND the full economics block', () => {
+  const item = mapRapidItem(row(), 0);
+  assert.equal(item.title, 'Waterproof Hiking Boots Men Genuine Leather Outdoor Work Shoes');
+  assert.equal(item.image, 'https://s.alicdn.com/@sc04/kf/H123abc456def.jpg');
+  assert.equal(item.alibabaUrl, 'https://www.alibaba.com/product-detail/waterproof-hiking-boots_1600000000001.html');
+  assert.equal(item.moq, 2);
+  assert.equal(item.itemId, '1600000000001');
+  assert.deepEqual(item.priceRange, { min: 12.4, max: 18.9, currency: 'USD' });
+  assert.equal(item.tiers.length, 3);
+  assert.equal(item.supplier.label, 'Fujian Walkwell Footwear Co., Ltd.');
+
+  // the eight figures the cards must always show
+  assert.ok(item.demand.monthlyUnits > 0, 'estimated monthly retail sales');
+  assert.ok(item.demand.monthlyRevenueUsd > 0, 'monthly revenue');
+  assert.ok(item.ddpShippingUsd > 0, 'DDP shipping estimate');
+  assert.ok(item.retail.priceUsd > item.tiers[0].unitPriceUsd, 'suggested retail above unit cost');
+  assert.ok(Number.isFinite(item.profit.netProfitPerUnitUsd), 'net profit per unit');
+  assert.ok(Number.isFinite(item.profit.marginPct), 'profit margin %');
+  assert.equal(item.liveGenerated, true);
+  assert.equal(item.status, 'live-alibaba');
+  assert.match(item.source, /RapidAPI/);
+});
+
+test('TASK 48: rows with no price or no photo are dropped instead of rendered half-empty', () => {
+  assert.equal(mapRapidItem(row({ sku: {} }), 0), null);
+  assert.equal(mapRapidItem(row({ image: '' }), 0), null);
+  assert.equal(mapRapidItem(row({ title: '' }), 0), null);
+  assert.equal(mapRapidItem(null, 0), null);
+});
+
+/* ----------------------------------------------------------------------------------------- */
+/*  (e) dedupe + paging                                                                      */
+/* ----------------------------------------------------------------------------------------- */
+
+test('TASK 48: page one drops duplicate itemIds and duplicate photos', async () => {
+  resetRapidDedupe();
+  process.env.RAPIDAPI_KEY = 'test-key';
+  const rows = [
+    row({ itemId: 'A' }),
+    row({ itemId: 'A' }), // same listing twice
+    row({ itemId: 'B' }), // same photo, different id → still a duplicate photo
+    row({ itemId: 'C', image: '//s.alicdn.com/@sc04/kf/H999.jpg_50x50.jpg', title: 'Steel Toe Work Boots Men' }),
+  ];
+  const spy = stubFetch(() => ({ body: pagePayload(rows, 240) }));
+  try {
+    const res = await fetchRapidAlibabaSearch({ q: 'work boots', page: 1 });
+    assert.equal(res.ok, true);
+    assert.equal(res.rawCount, 4);
+    assert.equal(res.items.length, 2, 'only two truly distinct listings survive');
+    assert.deepEqual(res.items.map((i) => i.itemId), ['A', 'C']);
+    assert.equal(new Set(res.items.map((i) => i.image)).size, res.items.length);
+    assert.equal(res.dedupedOut, 2);
+    assert.equal(res.totalResults, 240);
+    assert.equal(res.hasMore, true);
+  } finally {
+    spy.restore();
+    delete process.env.RAPIDAPI_KEY;
+  }
+});
+
+test('TASK 48: Load More (page 2) never repeats a card already shown on page 1', async () => {
+  resetRapidDedupe();
+  process.env.RAPIDAPI_KEY = 'test-key';
+  const p1 = [row({ itemId: 'A' }), row({ itemId: 'B', image: '//s.alicdn.com/@sc04/kf/H2.jpg_220x220.jpg' })];
+  const p2 = [
+    row({ itemId: 'A' }), // repeated by the API
+    row({ itemId: 'B', image: '//s.alicdn.com/@sc04/kf/H2.jpg_220x220.jpg' }), // repeated photo
+    row({ itemId: 'D', image: '//s.alicdn.com/@sc04/kf/H4.jpg_220x220.jpg', title: 'Trail Running Shoes Men Sports' }),
+  ];
+  let call = 0;
+  const spy = stubFetch(() => ({ body: pagePayload(call++ === 0 ? p1 : p2, 120) }));
+  try {
+    const first = await fetchRapidAlibabaSearch({ q: 'trail shoes', page: 1 });
+    const second = await fetchRapidAlibabaSearch({ q: 'trail shoes', page: 2 });
+    assert.deepEqual(first.items.map((i) => i.itemId), ['A', 'B']);
+    assert.deepEqual(second.items.map((i) => i.itemId), ['D'], 'page 2 shows only unseen listings');
+    assert.equal(spy.calls[1].url.includes('page=2'), true);
+  } finally {
+    spy.restore();
+    delete process.env.RAPIDAPI_KEY;
+  }
+});
+
+test('TASK 48: the quick sub filters work on live listings', () => {
+  const men = mapRapidItem(row(), 0);
+  const kids = mapRapidItem(row({ itemId: 'K', title: 'Kids LED Sneakers Girls Sport Shoes', image: '//s.alicdn.com/@sc04/kf/Hk.jpg_220x220.jpg' }), 1);
+  assert.equal(liveMatchesSub(men, 'men'), true);
+  assert.equal(liveMatchesSub(men, 'kids'), false);
+  assert.equal(liveMatchesSub(kids, 'kids'), true);
+  assert.equal(liveMatchesSub(kids, 'women'), false);
+  assert.equal(liveMatchesSub(kids, 'sports'), true);
+  assert.equal(liveMatchesSub(men, 'lowmoq'), true);
+  assert.equal(liveMatchesSub({ title: 'x', moq: 500 }, 'lowmoq'), false);
+});
+
+/* ----------------------------------------------------------------------------------------- */
+/*  (f) wiring: live first, catalogue only as an honest fallback, no cloning on the path     */
+/* ----------------------------------------------------------------------------------------- */
+
+test('TASK 48: /api/alibaba-search calls DataHub before the catalogue and reports its source', () => {
+  const server = readServer();
+  const routeStart = server.indexOf("app.get('/api/alibaba-search'");
+  assert.ok(routeStart > -1, 'route exists');
+  const route = server.slice(routeStart, routeStart + 6000);
+  const liveAt = route.indexOf('fetchRapidAlibabaSearch');
+  const fallbackAt = route.indexOf('searchAlibabaProductsLive');
+  assert.ok(liveAt > -1, 'route calls the RapidAPI engine');
+  assert.ok(fallbackAt > liveAt, 'live data is attempted first, catalogue only afterwards');
+  assert.match(route, /source: 'rapidapi-alibaba-datahub'/);
+  assert.match(route, /source: 'catalogue-fallback'/);
+  assert.match(route, /rapidStatus/);
+});
+
+test('TASK 48: no API key is hardcoded anywhere in the server or client source', () => {
+  for (const file of ['../server/index.js', '../server/engines/rapidAlibaba.js', '../src/components/AlibabaSourcingView.tsx']) {
+    const text = readFileSync(new URL(file, import.meta.url), 'utf8');
+    assert.doesNotMatch(text, /x-rapidapi-key['"]?\s*:\s*['"][A-Za-z0-9]{20,}/i, `${file} hardcodes a key`);
+    assert.doesNotMatch(text, /RAPIDAPI_KEY\s*=\s*['"]/, `${file} hardcodes a key`);
+  }
+});
+
+test('TASK 48: the card keeps every figure the task requires and tolerates unknown supplier data', () => {
+  const view = readView();
+  for (const label of [
+    'Est. monthly sales',
+    'Monthly revenue',
+    'Est. DDP shipping',
+    'Suggested retail',
+    'Net profit / unit',
+    'Wholesale price bands',
+  ]) {
+    assert.ok(view.includes(label), `card lost "${label}"`);
+  }
+  assert.ok(view.includes("item.supplier.rating ?? 'n/a'"), 'unknown rating renders as n/a, not a fake star');
+  assert.ok(view.includes('onCalculateProfit'), 'Calculate Profit drawer still wired');
+  assert.ok(view.includes('data-alibaba-gold-badge'), 'gold supplier / Trade Assurance badge rendered from the API');
+});
