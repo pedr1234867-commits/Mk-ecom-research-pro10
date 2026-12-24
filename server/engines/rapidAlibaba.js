@@ -31,12 +31,30 @@ import {
   estimateDdpShipping,
   estimateRetailDemand,
 } from './alibabaEngine.js';
+import { DEFAULT_RAPIDAPI_KEY, maskRapidApiKey } from '../config/rapidapiKey.js';
 
 /* ------------------------------------------------------------------------------------------ */
 /*  provider registry                                                                          */
 /* ------------------------------------------------------------------------------------------ */
 
 export const PROVIDERS = [
+  {
+    id: 'datahub',
+    label: 'Alibaba DataHub (eCommerce DataHub)',
+    host: (process.env.ALIBABA_RAPIDAPI_HOST || 'alibaba-datahub.p.rapidapi.com').trim(),
+    marketplace: 'Alibaba.com',
+    subscribeUrl: 'https://rapidapi.com/ecommdatahub/api/alibaba-datahub/pricing',
+    docsUrl: 'https://rapidapi.com/ecommdatahub/api/alibaba-datahub',
+    freeTier: 'trial on the pricing page',
+    // /item_search is the live endpoint (verified 200 with 48 rows); /item_search_2 and the
+    // keyword alias are kept as documented fallbacks — a 404 simply moves to the next path.
+    tries: [
+      { path: '/item_search', param: 'q' },
+      { path: '/item_search_2', param: 'q' },
+      { path: '/item_search', param: 'keyword' },
+      { path: '/item_search_2', param: 'keyword' },
+    ],
+  },
   {
     id: 'datamenu',
     label: 'Alibaba API (DataMenu)',
@@ -47,20 +65,6 @@ export const PROVIDERS = [
     freeTier: 'BASIC $0.00',
     tries: [
       { path: '/search', param: 'keyword' },
-      { path: '/search', param: 'q' },
-    ],
-  },
-  {
-    id: 'datahub',
-    label: 'Alibaba DataHub (eCommerce DataHub)',
-    host: (process.env.ALIBABA_RAPIDAPI_HOST || 'alibaba-datahub.p.rapidapi.com').trim(),
-    marketplace: 'Alibaba.com',
-    subscribeUrl: 'https://rapidapi.com/ecommdatahub/api/alibaba-datahub/pricing',
-    docsUrl: 'https://rapidapi.com/ecommdatahub/api/alibaba-datahub',
-    freeTier: 'trial on the pricing page',
-    tries: [
-      { path: '/item_search', param: 'q' },
-      { path: '/v1/item_search', param: 'q' },
       { path: '/search', param: 'q' },
     ],
   },
@@ -126,18 +130,50 @@ function providersFor(requested) {
 }
 
 const winnerCache = new Map(); // query → { at, providerId }
+const keyWinnerCache = new Map(); // query → { at, key }
 const WINNER_TTL_MS = 10 * 60 * 1000;
 
 export function resetProviderCache() {
   winnerCache.clear();
+  keyWinnerCache.clear();
 }
 
-export function rapidApiKey() {
-  return String(process.env.RAPIDAPI_KEY || '').trim();
+/**
+ * Key chain, highest priority first:
+ *   1. the admin-saved key from Settings (passed in by the route)
+ *   2. the active default key in server/config/rapidapiKey.js
+ *   3. process.env.RAPIDAPI_KEY (legacy — only used when the first two fail)
+ */
+export function rapidApiKeyChain(explicit = []) {
+  const chain = [];
+  const push = (value, source) => {
+    const key = String(value || '').trim();
+    if (key && !chain.some((entry) => entry.key === key)) chain.push({ key, source });
+  };
+  (Array.isArray(explicit) ? explicit : [explicit]).forEach((k) => push(k, 'settings'));
+  push(DEFAULT_RAPIDAPI_KEY, 'default');
+  push(process.env.RAPIDAPI_KEY, 'env');
+  return chain;
+}
+
+export function rapidApiKeys(explicit = []) {
+  return rapidApiKeyChain(explicit).map((entry) => entry.key);
+}
+
+export function rapidApiKey(explicit = []) {
+  return rapidApiKeys(explicit)[0] || '';
 }
 
 export function rapidApiConfigured() {
-  return rapidApiKey().length > 0;
+  return rapidApiKeys().length > 0;
+}
+
+export function rapidApiKeySource(savedKey) {
+  const saved = String(savedKey || '').trim();
+  if (saved) return 'settings';
+  if (DEFAULT_RAPIDAPI_KEY) return 'default';
+  if (String(process.env.RAPIDAPI_KEY || '').trim()) return 'env';
+  return null;
 }
 
 /* ------------------------------------------------------------------------------------------ */
@@ -323,9 +359,17 @@ export function parseMoq(quantityModule, fallbackTiers) {
     if (n) return Math.max(1, Math.round(n));
   }
   if (quantityModule && typeof quantityModule === 'object' && !Array.isArray(quantityModule)) {
-    const direct = firstNum(pick(quantityModule, [
-      'minOrderQuantity', 'minOrder', 'moq', 'minQuantity', 'minAmount', 'startQuantity', 'beginAmount', 'minOrderQuantityValue',
-    ]));
+    const direct = firstNum(
+      pick(quantityModule, [
+        'minOrderQuantity', 'minOrder', 'moq', 'minQuantity', 'minAmount', 'startQuantity', 'beginAmount', 'minOrderQuantityValue',
+        'minOrder.quantity', 'minOrder.minQuantity', 'minOrder.value',
+      ]),
+      // `minOrder` may itself be an object: { quantity: "1", unit: "pair" }
+      (() => {
+        const inner = quantityModule.minOrder;
+        return inner && typeof inner === 'object' ? firstNum(inner.quantity, inner.value, inner.minQuantity) : null;
+      })()
+    );
     if (direct) return Math.max(1, Math.round(direct));
   }
   if (Array.isArray(quantityModule)) {
@@ -426,7 +470,48 @@ const MARKET_BENCHMARK_PRICE = {
  * Supports the DataMenu flat shape (productTitle / productPrice / minOrder / companyName …)
  * and the DataHub nested shape (title / sku.def.priceModule / seller …).
  */
-export function mapRapidItem(raw, index = 0, provider = {}) {
+/**
+ * Alibaba DataHub returns one row as { item: {...}, seller: {...}, company: {...} }.
+ * Flatten that envelope into the field names the card builder understands, keeping the real
+ * store age, store scores, gold / Trade Assurance / verified flags and country.
+ */
+export function normalizeLiveRow(raw) {
+  if (!raw || typeof raw !== 'object') return raw;
+  const inner = raw.item;
+  if (!inner || typeof inner !== 'object' || (!inner.title && !inner.image)) return raw;
+
+  const seller = raw.seller && typeof raw.seller === 'object' ? raw.seller : {};
+  const company = raw.company && typeof raw.company === 'object' ? raw.company : {};
+  const status = company.status && typeof company.status === 'object' ? company.status : {};
+  const scores = Array.isArray(seller.storeEvaluates)
+    ? seller.storeEvaluates.map((e) => Number.parseFloat(String(e?.score))).filter((n) => Number.isFinite(n) && n > 0)
+    : [];
+  const avgScore = scores.length ? scores.reduce((a, b) => a + b, 0) / scores.length : null;
+
+  return {
+    ...inner,
+    itemId: inner.itemId || inner.id,
+    title: inner.title,
+    image: inner.image || (Array.isArray(inner.images) ? inner.images[0] : null),
+    itemUrl: inner.itemUrl || inner.url,
+    seller: {
+      companyName: company.companyName || seller.companyName || seller.storeName,
+      yearsOnAlibaba: seller.storeAge ?? company.yearsOnAlibaba,
+      rating: avgScore,
+      goldSupplier: Boolean(status.gold),
+      tradeAssurance: status.tradeAssurance === '1' || status.tradeAssurance === 1 || status.tradeAssurance === true,
+      verified: Boolean(status.verified) || Boolean(status.assessed),
+      country: company.companyAddress?.country || company.companyAddress?.countryCode,
+      storeUrl: seller.storeUrl,
+      employees: company.companyEmployeesCount,
+      buildingSize: company.companyBuildingSize,
+    },
+    companyURL: seller.storeUrl,
+  };
+}
+
+export function mapRapidItem(rawRow, index = 0, provider = {}) {
+  const raw = normalizeLiveRow(rawRow);
   if (!raw || typeof raw !== 'object') return null;
   const marketplace = provider.marketplace || 'Alibaba.com';
 
@@ -603,12 +688,20 @@ const EMPTY = (page) => ({ items: [], page });
  * Tries the pinned provider, or every provider in `auto` mode (first success wins, then cached).
  * Returns { ok, items, provider, status, requestUrl, attempts, reason, message, … }.
  */
-export async function fetchLiveAlibaba({ q = '', page = 1, provider = null, timeoutMs = 9000, dedupe = true, seen = null } = {}) {
-  const key = rapidApiKey();
+export async function fetchLiveAlibaba({ q = '', page = 1, provider = null, timeoutMs = 15000, dedupe = true, seen = null, apiKeys = null } = {}) {
   const query = String(q || '').trim();
   const pageNum = Math.max(1, Math.min(50, Number(page) || 1));
-  if (!key) {
-    return { ...EMPTY(pageNum), ok: false, reason: 'missing-RAPIDAPI_KEY', message: 'RAPIDAPI_KEY is not set in the server environment', status: null, attempts: [] };
+  let keyChain = rapidApiKeyChain(apiKeys);
+  if (keyChain.length > 1) {
+    const cachedKey = keyWinnerCache.get(query);
+    if (cachedKey && Date.now() - cachedKey.at < WINNER_TTL_MS) {
+      const first = keyChain.find((e) => e.key === cachedKey.key);
+      if (first) keyChain = [first, ...keyChain.filter((e) => e.key !== first.key)];
+    }
+  }
+  const keys = keyChain;
+  if (!keys.length) {
+    return { ...EMPTY(pageNum), ok: false, reason: 'missing-RAPIDAPI_KEY', message: 'No RapidAPI key configured (Settings, default, or env)', status: null, attempts: [] };
   }
   if (!query) {
     return { ...EMPTY(pageNum), ok: false, reason: 'missing-query', message: 'No keyword supplied', status: null, attempts: [] };
@@ -627,112 +720,137 @@ export async function fetchLiveAlibaba({ q = '', page = 1, provider = null, time
   }
 
   const attempts = [];
-  const deadline = Date.now() + timeoutMs * 2;
-
-  // Stage 1 — every candidate's first path in parallel; first usable answer wins.
-  const firstTries = await Promise.all(
-    candidates.map((p) => callProvider(p, p.tries[0], { key, query, page: pageNum, timeoutMs }))
-  );
-
   const usable = (r) => {
-    if (!r.ok || !r.json) return false;
+    if (!r || !r.ok || !r.json) return false;
     const list = findList(r.json);
     return Array.isArray(list) && list.length > 0;
   };
+  const keyLevelFailure = (httpStatus) => httpStatus === 401 || httpStatus === 403 || httpStatus === 429;
 
-  let hit = firstTries.find(usable) || null;
-  attempts.push(...firstTries.map((r) => ({ provider: r.provider.id, host: r.provider.host, path: r.attempt.path, param: r.attempt.param, url: r.url, httpStatus: r.status, message: r.message })));
+  // Try each key in the chain: Settings → active default → legacy env.
+  for (let k = 0; k < keys.length; k += 1) {
+    const { key, source: keySource } = keys[k];
+    const keyMasked = maskRapidApiKey(key);
+    const deadline = Date.now() + timeoutMs * 2;
 
-  // Stage 2 — only if nothing usable: retry the other documented paths for providers that answered
-  // 200/404 (i.e. the key is subscribed but the path/param guess was wrong).
-  if (!hit && Date.now() < deadline) {
-    const retriable = firstTries.filter((r) => r.ok || r.status === 404 || r.status === 400);
-    for (const r of retriable) {
-      for (const attempt of r.provider.tries.slice(1)) {
-        const second = await callProvider(r.provider, attempt, { key, query, page: pageNum, timeoutMs });
-        attempts.push({ provider: second.provider.id, host: second.provider.host, path: attempt.path, param: attempt.param, url: second.url, httpStatus: second.status, message: second.message });
-        if (usable(second)) { hit = second; break; }
+    // Stage 1 — every candidate's first path in parallel; first usable answer wins.
+    const firstTries = await Promise.all(
+      candidates.map((p) => callProvider(p, p.tries[0], { key, query, page: pageNum, timeoutMs }))
+    );
+    attempts.push(...firstTries.map((r) => ({
+      key: keyMasked, provider: r.provider.id, host: r.provider.host, path: r.attempt.path, param: r.attempt.param,
+      url: r.url, httpStatus: r.status, message: r.message,
+    })));
+
+    let hit = firstTries.find(usable) || null;
+
+    // Stage 2 — nothing usable: retry the other documented paths for providers that answered
+    // 200/400/404 (subscribed, but the path/param guess was wrong for this deployment).
+    if (!hit && Date.now() < deadline) {
+      const retriable = firstTries.filter((r) => r.ok || r.status === 404 || r.status === 400);
+      for (const r of retriable) {
+        for (const attempt of r.provider.tries.slice(1)) {
+          const second = await callProvider(r.provider, attempt, { key, query, page: pageNum, timeoutMs });
+          attempts.push({
+            key: keyMasked, provider: second.provider.id, host: second.provider.host, path: attempt.path, param: attempt.param,
+            url: second.url, httpStatus: second.status, message: second.message,
+          });
+          if (usable(second)) { hit = second; break; }
+        }
+        if (hit) break;
       }
-      if (hit) break;
     }
+
+    if (hit) {
+      const list = findList(hit.json);
+      const totalResults = firstNum(pick(hit.json, [
+        'data.result.totalResults', 'data.totalResults', 'result.totalResults', 'totalResults', 'total', 'data.total', 'totalCount',
+      ])) || null;
+
+      // Page 1 is a fresh search; pages 2+ inherit the seen-set so Load More never repeats a card.
+      if (pageNum === 1) seenByQuery.delete(query);
+      const tracker = seen || (dedupe ? seenFor(query) : { ids: new Set(), images: new Set() });
+
+      const ids = new Set();
+      const images = new Set();
+      const items = [];
+      let skipped = 0;
+
+      list.forEach((row, i) => {
+        const mapped = mapRapidItem(row, i, hit.provider);
+        if (!mapped) { skipped += 1; return; }
+        if (ids.has(mapped.itemId) || images.has(mapped.image)) { skipped += 1; return; }
+        if (tracker.ids.has(mapped.itemId) || tracker.images.has(mapped.image)) { skipped += 1; return; }
+        ids.add(mapped.itemId);
+        images.add(mapped.image);
+        tracker.ids.add(mapped.itemId);
+        tracker.images.add(mapped.image);
+        items.push(mapped);
+      });
+
+      winnerCache.set(query, { at: Date.now(), providerId: hit.provider.id });
+      keyWinnerCache.set(query, { at: Date.now(), key });
+      const providerMeta = {
+        id: hit.provider.id, label: hit.provider.label, host: hit.provider.host,
+        marketplace: hit.provider.marketplace, subscribeUrl: hit.provider.subscribeUrl,
+      };
+
+      if (!items.length) {
+        return {
+          ...EMPTY(pageNum),
+          ok: false,
+          reason: skipped ? 'all-duplicates-or-unparsable' : 'rapidapi-empty-result',
+          message: skipped
+            ? `All ${list.length} rows on this page were duplicates or carried no price/photo`
+            : 'The provider answered 200 but returned no rows',
+          status: hit.status,
+          requestUrl: hit.url,
+          attempts,
+          provider: providerMeta,
+          keySource,
+          keyMasked,
+          totalResults,
+        };
+      }
+
+      return {
+        ok: true,
+        reason: null,
+        message: null,
+        status: hit.status,
+        requestUrl: hit.url,
+        attempts,
+        provider: providerMeta,
+        keyMasked,
+        keySource,
+        items,
+        page: pageNum,
+        totalResults,
+        rawCount: list.length,
+        dedupedOut: skipped,
+        hasMore: Boolean(totalResults && pageNum * list.length < totalResults) || items.length >= 12,
+      };
+    }
+
+    // Only walk to the next key when this one was rejected / rate-limited everywhere.
+    const allKeyLevel = attempts.length > 0 && attempts.every((a) => keyLevelFailure(a.httpStatus));
+    if (!allKeyLevel) break;
   }
 
-  if (!hit) {
-    // Nothing usable: report the most informative failure (a real HTTP status beats a timeout).
-    const informative = attempts.find((a) => a.httpStatus && a.httpStatus !== 404) || attempts[0] || null;
-    const reason = informative
-      ? `rapidapi-${informative.httpStatus ?? 'error'}: ${informative.message || 'no usable response'}`
-      : 'no-provider-answered';
-    return {
-      ...EMPTY(pageNum),
-      ok: false,
-      reason,
-      message: informative?.message || 'No Alibaba.com provider returned usable rows',
-      status: informative?.httpStatus ?? null,
-      requestUrl: informative?.url || null,
-      attempts,
-      providerList: providerList(),
-    };
-  }
-
-  const list = findList(hit.json);
-  const totalResults = firstNum(pick(hit.json, [
-    'data.result.totalResults', 'data.totalResults', 'result.totalResults', 'totalResults', 'total', 'data.total', 'totalCount',
-  ])) || null;
-
-  // Page 1 is a fresh search; pages 2+ inherit the seen-set so Load More never repeats a card.
-  if (pageNum === 1) seenByQuery.delete(query);
-  const tracker = seen || (dedupe ? seenFor(query) : { ids: new Set(), images: new Set() });
-
-  const ids = new Set();
-  const images = new Set();
-  const items = [];
-  let skipped = 0;
-
-  list.forEach((raw, i) => {
-    const mapped = mapRapidItem(raw, i, hit.provider);
-    if (!mapped) { skipped += 1; return; }
-    if (ids.has(mapped.itemId) || images.has(mapped.image)) { skipped += 1; return; }
-    if (tracker.ids.has(mapped.itemId) || tracker.images.has(mapped.image)) { skipped += 1; return; }
-    ids.add(mapped.itemId);
-    images.add(mapped.image);
-    tracker.ids.add(mapped.itemId);
-    tracker.images.add(mapped.image);
-    items.push(mapped);
-  });
-
-  winnerCache.set(query, { at: Date.now(), providerId: hit.provider.id });
-
-  if (!items.length) {
-    return {
-      ...EMPTY(pageNum),
-      ok: false,
-      reason: skipped ? 'all-duplicates-or-unparsable' : 'rapidapi-empty-result',
-      message: skipped
-        ? `All ${list.length} rows on this page were duplicates or carried no price/photo`
-        : 'The provider answered 200 but returned no rows',
-      status: hit.status,
-      requestUrl: hit.url,
-      attempts,
-      provider: { id: hit.provider.id, label: hit.provider.label, host: hit.provider.host, marketplace: hit.provider.marketplace, subscribeUrl: hit.provider.subscribeUrl },
-      totalResults,
-    };
-  }
-
+  const informative = attempts.find((a) => a.httpStatus && a.httpStatus !== 404) || attempts[0] || null;
+  const reason = informative
+    ? `rapidapi-${informative.httpStatus ?? 'error'}: ${informative.message || 'no usable response'}`
+    : 'no-provider-answered';
   return {
-    ok: true,
-    reason: null,
-    message: null,
-    status: hit.status,
-    requestUrl: hit.url,
+    ...EMPTY(pageNum),
+    ok: false,
+    reason,
+    message: informative?.message || 'No Alibaba.com provider returned usable rows',
+    status: informative?.httpStatus ?? null,
+    requestUrl: informative?.url || null,
     attempts,
-    provider: { id: hit.provider.id, label: hit.provider.label, host: hit.provider.host, marketplace: hit.provider.marketplace, subscribeUrl: hit.provider.subscribeUrl },
-    items,
-    page: pageNum,
-    totalResults,
-    rawCount: list.length,
-    dedupedOut: skipped,
-    hasMore: Boolean(totalResults && pageNum * list.length < totalResults) || items.length >= 12,
+    providerList: providerList(),
+    keysTried: rapidApiKeys(apiKeys).map(maskRapidApiKey),
   };
 }
 
@@ -743,26 +861,38 @@ export const fetchRapidAlibabaSearch = fetchLiveAlibaba;
  * Diagnostic: hit every Alibaba.com provider once and report the raw status of each.
  * Never returns cards — it only tells you which subscription is alive.
  */
-export async function probeAlibabaProviders({ q = 'shoes', timeoutMs = 8000 } = {}) {
-  const key = rapidApiKey();
-  const out = [];
-  for (const provider of PROVIDERS) {
-    const r = await callProvider(provider, provider.tries[0], { key, query: q, page: 1, timeoutMs });
+export async function probeAlibabaProviders({ q = 'shoes', timeoutMs = 10000, apiKeys = null } = {}) {
+  const keys = rapidApiKeys(apiKeys);
+  const key = keys[0] || '';
+  const results = await Promise.all(
+    PROVIDERS.map((provider) => callProvider(provider, provider.tries[0], { key, query: q, page: 1, timeoutMs }))
+  );
+  const out = results.map((r, i) => {
+    const provider = PROVIDERS[i];
     const list = r.json ? findList(r.json) : [];
-    out.push({
+    return {
       id: provider.id,
       label: provider.label,
       host: provider.host,
+      path: provider.tries[0].path,
+      param: provider.tries[0].param,
       subscribeUrl: provider.subscribeUrl,
       url: r.url,
       httpStatus: r.status,
-      subscribed: r.status !== 401 && r.status !== 403,
+      subscribed: r.status === 200,
       rows: Array.isArray(list) ? list.length : 0,
       message: r.message,
       bodyPreview: typeof r.text === 'string' ? r.text.slice(0, 240) : '',
-    });
-  }
-  return { keyConfigured: Boolean(key), query: q, checkedAt: new Date().toISOString(), providers: out };
+    };
+  });
+  return {
+    keyConfigured: Boolean(key),
+    keyMasked: maskRapidApiKey(key),
+    keysInChain: keys.map(maskRapidApiKey),
+    query: q,
+    checkedAt: new Date().toISOString(),
+    providers: out,
+  };
 }
 
 /* ------------------------------------------------------------------------------------------ */

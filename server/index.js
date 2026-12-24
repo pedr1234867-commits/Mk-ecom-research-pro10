@@ -58,7 +58,8 @@ import {
   POD_BASE_COSTS as ETSY_POD_BASE_COSTS,
 } from './engines/etsyEngine.js';
 import { ALIBABA_CATEGORIES, ALIBABA_CATALOG, SUPPLIER_QUALITY_GATE, queryAlibabaCatalog, enrichAlibabaItem } from './engines/alibabaEngine.js';
-import { fetchRapidAlibabaSearch, liveMatchesSub, rapidApiConfigured, RAPIDAPI_HOST, ALIBABA_SUBFILTERS, probeAlibabaProviders, providerList } from './engines/rapidAlibaba.js';
+import { fetchRapidAlibabaSearch, liveMatchesSub, rapidApiConfigured, RAPIDAPI_HOST, ALIBABA_SUBFILTERS, probeAlibabaProviders, providerList, rapidApiKeySource } from './engines/rapidAlibaba.js';
+import { maskRapidApiKey } from './config/rapidapiKey.js';
 import { calculateAlibabaProfit } from '../src/utils/alibabaProfit.js';
 import { probeEtsyFreeSources } from './engines/etsyIndexProbe.js';
 import { REFERENCE_CATALOG } from '../api/_data/catalog.js';
@@ -3321,7 +3322,15 @@ export function createApp() {
   // ---------------------------------------------------------------------------
   app.get('/api/alibaba-live-probe', async (req, res) => {
     try {
-      const probe = await probeAlibabaProviders({ q: String(req.query.q || 'shoes'), timeoutMs: 8000 });
+      let savedProbeKey = '';
+      try {
+        savedProbeKey = String(readStore()?.settings?.apiKeys?.rapidApiKey || '').trim();
+      } catch { /* ignore */ }
+      const probe = await probeAlibabaProviders({
+        q: String(req.query.q || 'shoes'),
+        timeoutMs: 12000,
+        apiKeys: savedProbeKey ? [savedProbeKey] : [],
+      });
       res.json({ ok: probe.providers.some((p) => p.httpStatus === 200), ...probe });
     } catch (err) {
       res.status(500).json({ ok: false, error: err.message || 'probe failed', providers: [] });
@@ -3345,7 +3354,16 @@ export function createApp() {
     const DEFAULT_LIVE_QUERY = 'hot sale';
     const liveQuery = [SUB_QUERY[sub] || '', query || categoryQuery || DEFAULT_LIVE_QUERY].filter(Boolean).join(' ').trim();
 
-    const live = await fetchRapidAlibabaSearch({ q: liveQuery, page, timeoutMs: 12000 });
+    // Key priority: the RapidAPI key saved by the admin in Settings → the active default key in
+    // server/config/rapidapiKey.js → the legacy RAPIDAPI_KEY env var (only if both are rejected).
+    let savedRapidApiKey = '';
+    try {
+      const store = readStore();
+      savedRapidApiKey = String(store?.settings?.apiKeys?.rapidApiKey || '').trim();
+    } catch { /* settings unavailable → fall through to the default key */ }
+    const rapidKeys = savedRapidApiKey ? [savedRapidApiKey] : [];
+
+    const live = await fetchRapidAlibabaSearch({ q: liveQuery, page, timeoutMs: 15000, apiKeys: rapidKeys });
     const liveStatus = {
       provider: live.provider?.label || 'Alibaba.com via RapidAPI',
       providerId: live.provider?.id || null,
@@ -3355,6 +3373,8 @@ export function createApp() {
       endpoint: live.requestUrl || `https://${live.provider?.host || RAPIDAPI_HOST}/`,
       requestUrl: live.requestUrl || null,
       keyConfigured: rapidApiConfigured(),
+      keySource: rapidApiKeySource(savedRapidApiKey),
+      keyMasked: live.keyMasked || maskRapidApiKey(savedRapidApiKey),
       httpStatus: live.status ?? null,
       ok: Boolean(live.ok),
       reason: live.reason || null,

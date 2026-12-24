@@ -13,13 +13,18 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { existsSync, readFileSync } from 'node:fs';
+import { DEFAULT_RAPIDAPI_KEY } from '../server/config/rapidapiKey.js';
 
 import {
   PROVIDERS,
-  RAPIDAPI_HOST, // = PROVIDERS[0].host (DataMenu Alibaba API)
+  RAPIDAPI_HOST, // = PROVIDERS[0].host (Alibaba DataHub)
   fetchRapidAlibabaSearch,
   probeAlibabaProviders,
   providerList,
+  rapidApiConfigured,
+  rapidApiKeySource,
+  rapidApiKeys,
+  normalizeLiveRow,
   resetProviderCache,
   mapRapidItem,
   parseMoq,
@@ -27,7 +32,6 @@ import {
   parseSeller,
   resetRapidDedupe,
   liveMatchesSub,
-  rapidApiConfigured,
   toHdImageUrl,
 } from '../server/engines/rapidAlibaba.js';
 
@@ -99,10 +103,11 @@ function stubFetch(handler) {
 /*  (a) request shaping                                                                      */
 /* ----------------------------------------------------------------------------------------- */
 
-test('TASK 48: the request hits alibaba-datahub with the env key and the rapidapi host header', async () => {
+test('TASK 51: the DataHub call uses the key chain (settings → active default) with the rapidapi host header', async () => {
   resetRapidDedupe();
-  process.env.RAPIDAPI_KEY = 'test-key-not-a-real-secret';
+  process.env.RAPIDAPI_KEY = 'legacy-env-key-not-subscribed';
   const spy = stubFetch(() => ({ body: pagePayload([row()]) }));
+  process.env.__TEST = '1';
   try {
     const res = await fetchRapidAlibabaSearch({ q: 'hiking boots', page: 3, provider: 'datahub' });
     assert.equal(res.ok, true, res.reason || '');
@@ -112,7 +117,8 @@ test('TASK 48: the request hits alibaba-datahub with the env key and the rapidap
     assert.ok(url.startsWith(`https://${datahubHost}/item_search`), url);
     assert.ok(url.includes('q=hiking%20boots'), url);
     assert.ok(url.includes('page=3'), url);
-    assert.equal(init.headers['x-rapidapi-key'], 'test-key-not-a-real-secret');
+    // the active default key wins over the legacy env key
+    assert.equal(init.headers['x-rapidapi-key'], DEFAULT_RAPIDAPI_KEY);
     assert.equal(init.headers['x-rapidapi-host'], PROVIDERS.find((p) => p.id === 'datahub').host);
   } finally {
     spy.restore();
@@ -120,17 +126,41 @@ test('TASK 48: the request hits alibaba-datahub with the env key and the rapidap
   }
 });
 
-test('TASK 48: with no RAPIDAPI_KEY the engine refuses to call out and reports it honestly', async () => {
+test('TASK 51: the key chain order is settings → active default → legacy env', () => {
   delete process.env.RAPIDAPI_KEY;
-  assert.equal(rapidApiConfigured(), false);
-  const spy = stubFetch(() => ({ body: pagePayload([row()]) }));
+  assert.deepEqual(rapidApiKeys(['admin-key']), ['admin-key', DEFAULT_RAPIDAPI_KEY]);
+  assert.deepEqual(rapidApiKeys([]), [DEFAULT_RAPIDAPI_KEY]);
+  process.env.RAPIDAPI_KEY = 'legacy';
+  assert.deepEqual(rapidApiKeys([]), [DEFAULT_RAPIDAPI_KEY, 'legacy']);
+  assert.equal(rapidApiConfigured(), true, 'the active default key always exists');
+  assert.equal(rapidApiKeySource('admin-key'), 'settings');
+  assert.equal(rapidApiKeySource(''), 'default');
+  delete process.env.RAPIDAPI_KEY;
+});
+
+test('TASK 51: a rejected key (403) automatically walks to the next key in the chain', async () => {
+  resetRapidDedupe();
+  resetProviderCache();
+  process.env.RAPIDAPI_KEY = 'legacy-rejected';
+  const original = globalThis.fetch;
+  const seenKeys = [];
+  globalThis.fetch = async (url, init = {}) => {
+    const key = init.headers['x-rapidapi-key'];
+    seenKeys.push(key);
+    if (key === 'admin-rejected') {
+      return { ok: false, status: 403, text: async () => '{"message":"You are not subscribed to this API."}' };
+    }
+    return { ok: true, status: 200, text: async () => JSON.stringify(pagePayload([row()])) };
+  };
   try {
-    const res = await fetchRapidAlibabaSearch({ q: 'boots', page: 1 });
-    assert.equal(res.ok, false);
-    assert.equal(res.reason, 'missing-RAPIDAPI_KEY');
-    assert.equal(spy.calls.length, 0, 'no network call without a key');
+    const res = await fetchRapidAlibabaSearch({ q: 'boots', page: 1, provider: 'datahub', apiKeys: ['admin-rejected'] });
+    assert.equal(res.ok, true, res.reason || '');
+    assert.equal(res.keySource, 'default', 'the second key in the chain is the active default');
+    assert.equal(seenKeys[0], 'admin-rejected', 'settings key is tried first');
+    assert.ok(seenKeys.includes(DEFAULT_RAPIDAPI_KEY), 'active default key is used after the rejection');
   } finally {
-    spy.restore();
+    globalThis.fetch = original;
+    delete process.env.RAPIDAPI_KEY;
   }
 });
 
@@ -365,12 +395,18 @@ test('TASK 49: successful calls report the HTTP status back to the route', async
   }
 });
 
-test('TASK 48: no API key is hardcoded anywhere in the server or client source', () => {
+test('TASK 51: the RapidAPI key literal lives only in server/config/rapidapiKey.js', () => {
   for (const file of ['../server/index.js', '../server/engines/rapidAlibaba.js', '../src/components/AlibabaSourcingView.tsx']) {
     const text = readFileSync(new URL(file, import.meta.url), 'utf8');
     assert.doesNotMatch(text, /x-rapidapi-key['"]?\s*:\s*['"][A-Za-z0-9]{20,}/i, `${file} hardcodes a key`);
-    assert.doesNotMatch(text, /RAPIDAPI_KEY\s*=\s*['"]/, `${file} hardcodes a key`);
+    assert.doesNotMatch(text, /[a-z0-9]{8,}msh[a-z0-9]{10,}/i, `${file} embeds the live key`);
   }
+  const config = readFileSync(new URL('../server/config/rapidapiKey.js', import.meta.url), 'utf8');
+  assert.match(config, /DEFAULT_RAPIDAPI_KEY\s*=\s*'[a-z0-9]{8,}msh[a-z0-9]{10,}'/i, 'the active key is a documented constant');
+  assert.equal(DEFAULT_RAPIDAPI_KEY.length > 30, true);
+  // and the key never reaches the browser bundle
+  const view = readFileSync(new URL('../src/components/AlibabaSourcingView.tsx', import.meta.url), 'utf8');
+  assert.doesNotMatch(view, new RegExp(DEFAULT_RAPIDAPI_KEY));
 });
 
 test('TASK 48: the card keeps every figure the task requires and tolerates unknown supplier data', () => {
@@ -423,11 +459,11 @@ test('TASK 49: a 404 on the documented path retries the provider\'s other paths'
     };
   };
   try {
-    const res = await fetchRapidAlibabaSearch({ q: 'boots', page: 1, provider: 'datahub' });
-    assert.equal(res.ok, true, 'second path succeeded');
-    assert.equal(seen.length, 2);
+    const res = await fetchRapidAlibabaSearch({ q: 'boots', page: 1, provider: 'datahub', apiKeys: ['only-key'] });
+    assert.equal(res.ok, true, res.reason || 'a later documented path succeeded');
+    assert.ok(seen.length >= 2, `expected a retry, saw ${seen.length}`);
     assert.match(seen[0], /\/item_search\?/);
-    assert.match(seen[1], /\/v1\/item_search\?/);
+    assert.match(seen[1], /\/item_search_2\?/);
   } finally {
     globalThis.fetch = original;
     delete process.env.RAPIDAPI_KEY;
@@ -528,4 +564,92 @@ test('TASK 50: the UI lists the subscribe links and the per-provider status tabl
   assert.match(view, /Subscribe: \{p\.label\}/);
   assert.match(view, /data-alibaba-provider-links/);
   assert.match(view, /liveStatus\.attempts/);
+});
+
+/* ----------------------------------------------------------------------------------------- */
+/*  the real Alibaba DataHub envelope: { item, seller, company }                              */
+/* ----------------------------------------------------------------------------------------- */
+
+const datahubRow = () => ({
+  item: {
+    itemId: '1600144892214',
+    title: 'GUYISA Brand Work Boot Fashion Black Anti Slip Waterproof Leather Steel Toe Safety Shoes for Men',
+    itemUrl: '//www.alibaba.com/product-detail/_1600144892214.html',
+    image: '//s.alicdn.com/@sc04/kf/H2d36595727eb48989987473eac0301cbv.jpg',
+    sku: {
+      def: {
+        priceModule: {
+          price: '9.51-10.99',
+          priceFormatted: '$9.51-10.99',
+          priceList: [
+            { price: '10.99', minQuantity: 1, maxQuantity: 99, unit: 'pair' },
+            { price: '10.63', minQuantity: 100, maxQuantity: 499, unit: 'pairs' },
+            { price: '10.03', minQuantity: 500, maxQuantity: 9999, unit: 'pairs' },
+            { price: '9.51', minQuantity: 10000, maxQuantity: -1, unit: 'pairs' },
+          ],
+        },
+        quantityModule: { minOrder: { quantity: '1', unit: 'pair', quantityFormatted: '1 pair' } },
+      },
+    },
+  },
+  seller: {
+    storeUrl: '//jingtushoes.en.alibaba.com/',
+    storeAge: '9',
+    storeEvaluates: [
+      { title: 'Product as Described', score: '4.7' },
+      { title: 'Store Service', score: '4.6' },
+      { title: 'On time Shipping', score: '4.6' },
+      { title: 'Product Review', score: '4.8' },
+    ],
+  },
+  company: {
+    companyName: 'Weifang Zhonghai Shoes Industry Co., Ltd.',
+    status: { assessed: true, gold: true, verified: false, tradeAssurance: '1' },
+    companyAddress: { country: 'China', countryCode: 'CN' },
+  },
+});
+
+test('TASK 51: the DataHub { item, seller, company } envelope maps into a complete card', () => {
+  const row2 = datahubRow();
+  const flat = normalizeLiveRow(row2);
+  assert.equal(flat.title, row2.item.title, 'title lifted out of item');
+  assert.equal(flat.moq ?? undefined, undefined, 'moq comes from the sku module, not the envelope');
+
+  const item = mapRapidItem(row2, 0, { id: 'datahub', label: 'Alibaba DataHub', marketplace: 'Alibaba.com' });
+  assert.equal(item.itemId, '1600144892214');
+  assert.match(item.title, /GUYISA Brand Work Boot/);
+  assert.equal(item.image, 'https://s.alicdn.com/@sc04/kf/H2d36595727eb48989987473eac0301cbv.jpg', 'HD photo, https, no thumbnail suffix');
+  assert.equal(item.moq, 1, 'MOQ read from quantityModule.minOrder.quantity');
+  assert.deepEqual(item.priceRange, { min: 9.51, max: 10.99, currency: 'USD' });
+  assert.deepEqual(item.tiers.map((t) => [t.minQty, t.unitPriceUsd]), [[1, 10.99], [500, 10.03], [10000, 9.51]]);
+  assert.equal(item.supplier.label, 'Weifang Zhonghai Shoes Industry Co., Ltd.');
+  assert.equal(item.supplier.years, 9, 'storeAge → years on Alibaba');
+  assert.equal(item.supplier.rating, 4.68, 'average of the store scores');
+  assert.equal(item.supplier.goldSupplier, true);
+  assert.equal(item.supplier.tradeAssurance, true);
+  assert.equal(item.supplierQuality.verified, true);
+  assert.equal(item.alibabaUrl, 'https://www.alibaba.com/product-detail/_1600144892214.html');
+  assert.ok(item.profit.netProfitPerUnitUsd > 0);
+  assert.ok(item.profit.marginPct > 0);
+  assert.ok(item.demand.monthlyUnits > 0);
+  assert.equal(item.category, 'footwear');
+});
+
+test('TASK 51: DataHub is the first provider and its documented paths are tried in order', () => {
+  assert.equal(PROVIDERS[0].id, 'datahub');
+  assert.equal(PROVIDERS[0].host, 'alibaba-datahub.p.rapidapi.com');
+  const paths = PROVIDERS[0].tries.map((t) => `${t.path}?${t.param}`);
+  assert.deepEqual(paths, ['/item_search?q', '/item_search_2?q', '/item_search?keyword', '/item_search_2?keyword']);
+});
+
+test('TASK 51: the route asks the settings store for the admin RapidAPI key before falling back', () => {
+  const server = readServer();
+  const route = server.slice(
+    server.indexOf("app.get('/api/alibaba-search'"),
+    server.indexOf("app.post('/api/alibaba/profit'")
+  );
+  assert.match(route, /settings\?\.apiKeys\?\.rapidApiKey/, 'admin-saved key is read first');
+  assert.match(route, /apiKeys: rapidKeys/, 'the chain is handed to the engine');
+  assert.match(route, /keySource/);
+  assert.match(route, /keyMasked/);
 });
