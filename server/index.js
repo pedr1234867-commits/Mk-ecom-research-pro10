@@ -3462,7 +3462,11 @@ export function createApp() {
       },
       subfilters: ALIBABA_SUBFILTERS.map(({ key, label }) => ({ key, label })),
       categories: ALIBABA_CATEGORIES,
-      categoryCounts: {},
+      // live counts from the rows actually returned (never an empty pill rail)
+      categoryCounts: items.reduce((acc, i) => {
+        acc[i.category] = (acc[i.category] || 0) + 1;
+        return acc;
+      }, {}),
       verifiedSupplierCount: new Set(items.filter((i) => i.supplierQuality?.verified).map((i) => i.supplier.label)).size,
       averageMarginPct: items.length
         ? Math.round((items.reduce((sum, i) => sum + (i.profit.marginPct ?? 0), 0) / items.length) * 10) / 10

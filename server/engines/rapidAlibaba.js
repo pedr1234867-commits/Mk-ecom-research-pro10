@@ -560,7 +560,11 @@ export function mapRapidItem(rawRow, index = 0, provider = {}) {
   const weightKg = Math.round((WEIGHT_BY_CATEGORY[category] || 0.6) * (0.8 + ((index % 5) * 0.1)) * 100) / 100;
   const unitCost = price.tiers[0].unitPriceUsd;
   const multiplier = RETAIL_MULTIPLIER[category] || 4.0;
-  const retail = Math.round(Math.max(unitCost * 1.6, unitCost * multiplier) * 100) / 100;
+  const ddpEstimate = estimateDdpShipping(category, weightKg);
+  // Suggested retail must clear landed cost + marketplace fees, otherwise a cheap-but-heavy
+  // listing would show a negative margin and look like bad advice.
+  const landedFloor = Math.round((unitCost + ddpEstimate) * 2.2 * 100) / 100;
+  const retail = Math.round(Math.min(unitCost * 12, Math.max(unitCost * 1.6, unitCost * multiplier, landedFloor)) * 100) / 100;
   const benchmarkUnits = soldUnits
     ? Math.max(10, Math.round(soldUnits / 6))
     : Math.round((BENCHMARK_BY_CATEGORY[category] || 1500) * (0.8 + ((index % 7) * 0.06)));
@@ -577,7 +581,7 @@ export function mapRapidItem(rawRow, index = 0, provider = {}) {
     moq,
     tiers: price.tiers,
     weightKg,
-    ddpShippingUsd: estimateDdpShipping(category, weightKg),
+    ddpShippingUsd: ddpEstimate,
     leadTimeDays: 8 + (index % 12),
     supplier: seller,
     retail: { priceUsd: retail, marketplace: resaleMarketplace, benchmarkUnits, benchmarkPrice },

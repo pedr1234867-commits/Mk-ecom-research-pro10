@@ -301,7 +301,7 @@ const AlibabaProductCard: React.FC<{
             <Star className="w-2.5 h-2.5" /> {item.supplier.rating ?? 'n/a'}
           </span>
           <span className="inline-flex items-center gap-0.5 rounded-md bg-[#0F1614] border border-[#1E2B27] px-1.5 py-0.5 text-[9px] font-semibold text-slate-300">
-            <Clock className="w-2.5 h-2.5" /> {item.supplier.responseHours ?? 'n/a'}h
+            <Clock className="w-2.5 h-2.5" /> {item.supplier.responseHours != null ? `${item.supplier.responseHours}h` : 'n/a'}
           </span>
         </div>
 
