@@ -225,26 +225,77 @@ test('a blank product title short-circuits without any request', async () => {
   }
 });
 
-test('a stored placeholder key never hides the working subscription behind it', async () => {
+test('a stored placeholder key never hides the hardcoded working key', async () => {
   resetMarketPriceCache();
   const keysSeen = [];
   const restore = stubFetch((url, init) => {
     keysSeen.push(init?.headers?.['x-rapidapi-key']);
-    const key = init?.headers?.['x-rapidapi-key'];
-    if (key === 'mock-key') return jsonResponse({ message: 'You are not subscribed to this API.' }, 403);
     if (url.includes('real-time-amazon-data')) return jsonResponse(AMAZON_PAYLOAD);
     return jsonResponse({ message: 'Too many requests' }, 429);
   });
   try {
-    const bench = await fetchMarketBenchmarks({ title: 'Work Boots', buckets: ['amazon'], apiKeys: ['mock-key'] });
+    const bench = await fetchMarketBenchmarks({
+      title: 'Work Boots',
+      buckets: ['amazon'],
+      apiKeys: ['PASTE_FULL_1F3D_KEY_HERE', 'mock-key'],
+    });
     assert.equal(bench.ok, true);
     assert.equal(bench.benchmarks.amazon.avg, 72.49);
-    assert.ok(keysSeen.includes('mock-key'));
-    assert.ok(keysSeen.includes(DEFAULT_RAPIDAPI_KEY));
+    assert.equal(keysSeen.includes('PASTE_FULL_1F3D_KEY_HERE'), false, 'placeholder is never sent');
+    assert.equal(keysSeen.includes('mock-key'), false, 'placeholder is never sent');
+    assert.equal(keysSeen[0], DEFAULT_RAPIDAPI_KEY, 'hardcoded key is used first');
     assert.equal(bench.benchmarks.amazon.keySource, 'default');
   } finally {
     restore();
   }
+});
+
+test('a dirty Settings value (trailing quote) is cleaned and still wins as the settings key', async () => {
+  resetMarketPriceCache();
+  const quoted = `${DEFAULT_RAPIDAPI_KEY}'`;
+  const keysSeen = [];
+  const restore = stubFetch((url, init) => {
+    keysSeen.push(init?.headers?.['x-rapidapi-key']);
+    if (url.includes('real-time-amazon-data')) return jsonResponse(AMAZON_PAYLOAD);
+    return jsonResponse({ message: 'nope' }, 403);
+  });
+  try {
+    const bench = await fetchMarketBenchmarks({ title: 'Work Boots', buckets: ['amazon'], apiKeys: [quoted] });
+    assert.equal(bench.ok, true);
+    assert.deepEqual(keysSeen, [DEFAULT_RAPIDAPI_KEY], 'the stray quote is stripped, not sent');
+    assert.equal(bench.benchmarks.amazon.keySource, 'settings');
+  } finally {
+    restore();
+  }
+});
+
+test('both live engines pin the hardcoded active key ahead of process.env.RAPIDAPI_KEY', async () => {
+  const { rapidApiKeys } = await import('../server/engines/rapidAlibaba.js');
+  const { HARDCODED_RAPIDAPI_KEY: alibabaKey } = await import('../server/engines/alibabaEngine.js');
+  const { HARDCODED_RAPIDAPI_KEY: rapidKey } = await import('../server/engines/rapidAlibaba.js');
+  const { HARDCODED_RAPIDAPI_KEY: marketKey } = await import('../server/engines/marketPriceEngine.js');
+  assert.equal(alibabaKey, DEFAULT_RAPIDAPI_KEY);
+  assert.equal(rapidKey, DEFAULT_RAPIDAPI_KEY);
+  assert.equal(marketKey, DEFAULT_RAPIDAPI_KEY);
+  assert.match(alibabaKey, /^1f3d0206[a-z0-9]+19bf$/i);
+
+  const had = process.env.RAPIDAPI_KEY;
+  process.env.RAPIDAPI_KEY = 'envonly0123456789abcdefgh';
+  try {
+    const chain = rapidApiKeys([]);
+    assert.equal(chain[0], DEFAULT_RAPIDAPI_KEY, 'hardcoded key is the primary server fallback');
+    assert.equal(chain[1], 'envonly0123456789abcdefgh', 'env key stays as the last resort');
+  } finally {
+    if (had === undefined) delete process.env.RAPIDAPI_KEY;
+    else process.env.RAPIDAPI_KEY = had;
+  }
+
+  // the literal must live in server code only — never in the client bundle
+  const view = readView();
+  assert.equal(view.includes('1f3d0206'), false, 'client code must not contain the key');
+  const cfg = readFileSync(new URL('../server/config/rapidapiKey.js', import.meta.url), 'utf8');
+  assert.match(cfg, /export const HARDCODED_RAPIDAPI_KEY = DEFAULT_RAPIDAPI_KEY;/);
+  assert.match(cfg, /if \(key\.length < 20\) return '';/);
 });
 
 /* ----------------------------------- freight model -------------------------------- */

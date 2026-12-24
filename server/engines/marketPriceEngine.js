@@ -17,7 +17,18 @@
  * (403 = not subscribed, 429 = quota, 404 = wrong path) and the UI keeps its EST label.
  */
 
-import { resolveRapidApiKeyChain, maskRapidApiKey } from '../config/rapidapiKey.js';
+import {
+  HARDCODED_RAPIDAPI_KEY as HARDCODED_KEY,
+  resolveRapidApiKeyChain,
+  maskRapidApiKey,
+} from '../config/rapidapiKey.js';
+
+/**
+ * PRIMARY SERVER FALLBACK KEY (hardcoded, subscribed) — same credential and same order as the
+ * Alibaba engine: Settings key → this key → process.env.RAPIDAPI_KEY. Only the masked form is
+ * ever returned in API payloads.
+ */
+export const HARDCODED_RAPIDAPI_KEY = HARDCODED_KEY;
 
 export const RETAIL_PROVIDERS = [
   {

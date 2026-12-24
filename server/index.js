@@ -58,7 +58,17 @@ import {
   POD_BASE_COSTS as ETSY_POD_BASE_COSTS,
 } from './engines/etsyEngine.js';
 import { ALIBABA_CATEGORIES, ALIBABA_CATALOG, SUPPLIER_QUALITY_GATE, queryAlibabaCatalog, enrichAlibabaItem } from './engines/alibabaEngine.js';
-import { fetchRapidAlibabaSearch, liveMatchesSub, rapidApiConfigured, RAPIDAPI_HOST, ALIBABA_SUBFILTERS, probeAlibabaProviders, providerList, rapidApiKeySource } from './engines/rapidAlibaba.js';
+import {
+  fetchRapidAlibabaSearch,
+  liveMatchesSub,
+  rapidApiConfigured,
+  RAPIDAPI_HOST,
+  ALIBABA_SUBFILTERS,
+  probeAlibabaProviders,
+  providerList,
+  rapidApiKeySource,
+  rapidApiKeyChain,
+} from './engines/rapidAlibaba.js';
 import { maskRapidApiKey } from './config/rapidapiKey.js';
 import { fetchMarketBenchmarks, probeRetailProviders, retailerQueryFor } from './engines/marketPriceEngine.js';
 import { calculateAlibabaProfit } from '../src/utils/alibabaProfit.js';
@@ -3440,8 +3450,10 @@ export function createApp() {
       endpoint: live.requestUrl || `https://${live.provider?.host || RAPIDAPI_HOST}/`,
       requestUrl: live.requestUrl || null,
       keyConfigured: rapidApiConfigured(),
-      keySource: rapidApiKeySource(savedRapidApiKey),
-      keyMasked: live.keyMasked || maskRapidApiKey(savedRapidApiKey),
+      keySource: live.keySource || rapidApiKeySource(savedRapidApiKey),
+      keyMasked: live.keyMasked || live.attempts?.[0]?.key || maskRapidApiKey(savedRapidApiKey),
+      keysTried: live.keysTried || rapidApiKeyChain(rapidKeys).map((e) => ({ source: e.source, mask: maskRapidApiKey(e.key) })),
+      quotaExceeded: Boolean(live.keyQuotaExceeded) || /quota/i.test(String(live.message || '')),
       httpStatus: live.status ?? null,
       ok: Boolean(live.ok),
       reason: live.reason || null,

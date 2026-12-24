@@ -219,6 +219,10 @@ interface CatalogueResponse {
     endpoint: string;
     requestUrl: string | null;
     keyConfigured: boolean;
+    keySource?: string | null;
+    keyMasked?: string | null;
+    quotaExceeded?: boolean;
+    keysTried?: { source: string; mask: string | null }[];
     httpStatus: number | null;
     ok: boolean;
     reason: string | null;
@@ -1158,6 +1162,39 @@ export const AlibabaSourcingView: React.FC = () => {
               >
                 <div className="font-extrabold text-rose-200">
                   Live Alibaba.com data unavailable — no products are shown rather than fake ones
+                </div>
+                {meta.liveStatus.quotaExceeded ? (
+                  <div
+                    data-alibaba-quota-banner="true"
+                    className="mt-1 rounded-lg border border-amber-400/50 bg-amber-500/10 px-2 py-1 text-[10.5px] font-bold text-amber-100"
+                  >
+                    RapidAPI monthly quota exceeded on{' '}
+                    <span className="font-mono">
+                      {meta.liveStatus.keySource === 'settings' ? 'Settings key' : 'hardcoded fallback key'}{' '}
+                      {meta.liveStatus.keyMasked || ''}
+                    </span>{' '}
+                    — the plan, not the key, is the limit.{' '}
+                    <a
+                      href={meta.liveStatus.subscribeUrl || 'https://rapidapi.com/ecommdatahub/api/alibaba-datahub/pricing'}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="underline"
+                    >
+                      Upgrade the Alibaba data plan
+                    </a>{' '}
+                    or wait for the monthly reset.
+                  </div>
+                ) : null}
+                <div className="mt-1 text-[9.5px] text-rose-200/80">
+                  key in use:{' '}
+                  <span className="font-mono">
+                    {meta.liveStatus.keySource || 'n/a'} {meta.liveStatus.keyMasked || ''}
+                  </span>
+                  {meta.liveStatus.keysTried?.length ? (
+                    <span className="ml-1 text-rose-200/60">
+                      (chain: {meta.liveStatus.keysTried.map((k) => k.source).join(' → ')})
+                    </span>
+                  ) : null}
                 </div>
                 {meta.liveStatus.attempts?.length ? (
                   <div className="mt-1.5 overflow-x-auto">

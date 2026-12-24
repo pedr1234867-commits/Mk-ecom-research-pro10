@@ -31,7 +31,20 @@ import {
   estimateDdpShipping,
   estimateRetailDemand,
 } from './alibabaEngine.js';
-import { DEFAULT_RAPIDAPI_KEY, maskRapidApiKey, resolveRapidApiKeyChain } from '../config/rapidapiKey.js';
+import {
+  DEFAULT_RAPIDAPI_KEY,
+  HARDCODED_RAPIDAPI_KEY as HARDCODED_KEY,
+  maskRapidApiKey,
+  resolveRapidApiKeyChain,
+} from '../config/rapidapiKey.js';
+
+/**
+ * PRIMARY SERVER FALLBACK KEY (hardcoded, subscribed).
+ * Order for every live Alibaba call: Settings key → this key → process.env.RAPIDAPI_KEY.
+ * Compiled into the server bundle so a Vercel deploy can never 403 on a missing env var.
+ * Never sent to the client: only maskRapidApiKey() output leaves this module.
+ */
+export const HARDCODED_RAPIDAPI_KEY = HARDCODED_KEY;
 
 /* ------------------------------------------------------------------------------------------ */
 /*  provider registry                                                                          */
@@ -161,11 +174,10 @@ export function rapidApiConfigured() {
 }
 
 export function rapidApiKeySource(savedKey) {
-  const saved = String(savedKey || '').trim();
-  if (saved) return 'settings';
-  if (DEFAULT_RAPIDAPI_KEY) return 'default';
-  if (String(process.env.RAPIDAPI_KEY || '').trim()) return 'env';
-  return null;
+  // Report the source of the key that will actually be tried: a dirty/placeholder Settings value
+  // is filtered out by the chain, so the hardcoded key (or env) is honestly named here.
+  const chain = resolveRapidApiKeyChain(savedKey ? [savedKey] : []);
+  return chain[0]?.source || null;
 }
 
 /* ------------------------------------------------------------------------------------------ */
@@ -833,10 +845,15 @@ export async function fetchLiveAlibaba({ q = '', page = 1, provider = null, time
     if (!allKeyLevel) break;
   }
 
-  const informative = attempts.find((a) => a.httpStatus && a.httpStatus !== 404) || attempts[0] || null;
+  // Prefer a quota / subscription answer over a 404 when explaining the failure.
+  const quotaHit = attempts.find((a) => a.httpStatus === 429);
+  const informative = quotaHit || attempts.find((a) => a.httpStatus && a.httpStatus !== 404) || attempts[0] || null;
+  const quotaMessage = /quota/i.test(informative?.message || '');
   const reason = informative
     ? `rapidapi-${informative.httpStatus ?? 'error'}: ${informative.message || 'no usable response'}`
     : 'no-provider-answered';
+  const informativeKey = informative?.key || null;
+  const informativeEntry = keys.find((e) => maskRapidApiKey(e.key) === informativeKey) || keys[keys.length - 1] || null;
   return {
     ...EMPTY(pageNum),
     ok: false,
@@ -846,7 +863,10 @@ export async function fetchLiveAlibaba({ q = '', page = 1, provider = null, time
     requestUrl: informative?.url || null,
     attempts,
     providerList: providerList(),
-    keysTried: rapidApiKeys(apiKeys).map(maskRapidApiKey),
+    keyMasked: informativeKey,
+    keySource: informativeEntry?.source || null,
+    keyQuotaExceeded: Boolean(quotaHit && quotaMessage),
+    keysTried: keys.map((e) => ({ source: e.source, mask: maskRapidApiKey(e.key) })),
   };
 }
 

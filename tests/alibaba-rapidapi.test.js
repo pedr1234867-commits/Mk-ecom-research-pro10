@@ -126,41 +126,89 @@ test('TASK 51: the DataHub call uses the key chain (settings → active default)
   }
 });
 
-test('TASK 51: the key chain order is settings → active default → legacy env', () => {
+test('TASK 51: the key chain order is settings → hardcoded active key → legacy env', () => {
   delete process.env.RAPIDAPI_KEY;
-  assert.deepEqual(rapidApiKeys(['admin-key']), ['admin-key', DEFAULT_RAPIDAPI_KEY]);
+  const settingsKey = 'adminkey0123456789abcdef';
+  assert.deepEqual(rapidApiKeys([settingsKey]), [settingsKey, DEFAULT_RAPIDAPI_KEY]);
   assert.deepEqual(rapidApiKeys([]), [DEFAULT_RAPIDAPI_KEY]);
-  process.env.RAPIDAPI_KEY = 'legacy';
-  assert.deepEqual(rapidApiKeys([]), [DEFAULT_RAPIDAPI_KEY, 'legacy']);
-  assert.equal(rapidApiConfigured(), true, 'the active default key always exists');
-  assert.equal(rapidApiKeySource('admin-key'), 'settings');
+  process.env.RAPIDAPI_KEY = 'legacyenv0123456789abcdef';
+  assert.deepEqual(rapidApiKeys([]), [DEFAULT_RAPIDAPI_KEY, 'legacyenv0123456789abcdef']);
+  assert.equal(rapidApiConfigured(), true, 'the hardcoded active key always exists');
+  assert.equal(rapidApiKeySource(settingsKey), 'settings');
   assert.equal(rapidApiKeySource(''), 'default');
   delete process.env.RAPIDAPI_KEY;
+});
+
+test('TASK 52: the hardcoded key outranks RAPIDAPI_KEY and placeholders are rejected', () => {
+  delete process.env.RAPIDAPI_KEY;
+  process.env.RAPIDAPI_KEY = 'rotatedenv0123456789abcdef';
+  try {
+    const chain = rapidApiKeys(['PASTE_FULL_1F3D_KEY_HERE', 'mock-key', '']);
+    assert.deepEqual(chain, [DEFAULT_RAPIDAPI_KEY, 'rotatedenv0123456789abcdef']);
+    assert.equal(chain[0], DEFAULT_RAPIDAPI_KEY, 'hardcoded key comes first');
+    assert.equal(chain.indexOf(DEFAULT_RAPIDAPI_KEY) < chain.indexOf('rotatedenv0123456789abcdef'), true);
+  } finally {
+    delete process.env.RAPIDAPI_KEY;
+  }
 });
 
 test('TASK 51: a rejected key (403) automatically walks to the next key in the chain', async () => {
   resetRapidDedupe();
   resetProviderCache();
-  process.env.RAPIDAPI_KEY = 'legacy-rejected';
+  process.env.RAPIDAPI_KEY = 'legacyrejected0123456789ab';
   const original = globalThis.fetch;
   const seenKeys = [];
   globalThis.fetch = async (url, init = {}) => {
     const key = init.headers['x-rapidapi-key'];
     seenKeys.push(key);
-    if (key === 'admin-rejected') {
+    if (key === 'adminrejected0123456789abcd') {
       return { ok: false, status: 403, text: async () => '{"message":"You are not subscribed to this API."}' };
     }
     return { ok: true, status: 200, text: async () => JSON.stringify(pagePayload([row()])) };
   };
   try {
-    const res = await fetchRapidAlibabaSearch({ q: 'boots', page: 1, provider: 'datahub', apiKeys: ['admin-rejected'] });
+    const res = await fetchRapidAlibabaSearch({ q: 'boots', page: 1, provider: 'datahub', apiKeys: ['adminrejected0123456789abcd'] });
     assert.equal(res.ok, true, res.reason || '');
     assert.equal(res.keySource, 'default', 'the second key in the chain is the active default');
-    assert.equal(seenKeys[0], 'admin-rejected', 'settings key is tried first');
+    assert.equal(seenKeys[0], 'adminrejected0123456789abcd', 'settings key is tried first');
     assert.ok(seenKeys.includes(DEFAULT_RAPIDAPI_KEY), 'active default key is used after the rejection');
   } finally {
     globalThis.fetch = original;
     delete process.env.RAPIDAPI_KEY;
+  }
+});
+
+test('TASK 52: a dirty settings key is filtered, so keySource reports the hardcoded key honestly', () => {
+  delete process.env.RAPIDAPI_KEY;
+  assert.equal(rapidApiKeySource('PASTE_FULL_1F3D_KEY_HERE'), 'default');
+  assert.equal(rapidApiKeySource('mock-key'), 'default');
+  assert.equal(rapidApiKeySource(`${DEFAULT_RAPIDAPI_KEY}'`), 'settings');
+  assert.equal(rapidApiKeySource(''), 'default');
+});
+
+test('TASK 52: parent 429 quota answer is surfaced as a quota failure on the hardcoded key', async () => {
+  resetRapidDedupe();
+  resetProviderCache();
+  const original = globalThis.fetch;
+  globalThis.fetch = async () => ({
+    ok: false,
+    status: 429,
+    text: async () =>
+      '{"message":"You have exceeded the MONTHLY quota for Requests on your current plan, BASIC. Upgrade your plan at https://rapidapi.com/"}',
+  });
+  try {
+    const res = await fetchRapidAlibabaSearch({ q: 'boots', page: 1, provider: 'datahub', apiKeys: ['PASTE_FULL_1F3D_KEY_HERE'] });
+    assert.equal(res.ok, false);
+    assert.equal(res.status, 429);
+    assert.match(res.reason, /429/);
+    assert.match(res.message, /MONTHLY quota/i);
+    assert.equal(res.keyQuotaExceeded, true);
+    assert.equal(res.keySource, 'default', 'the placeholder settings value never wins');
+    assert.equal(res.keyMasked, `${DEFAULT_RAPIDAPI_KEY.slice(0, 8)}…${DEFAULT_RAPIDAPI_KEY.slice(-4)}`);
+    assert.deepEqual(res.keysTried, [{ source: 'default', mask: `${DEFAULT_RAPIDAPI_KEY.slice(0, 8)}…${DEFAULT_RAPIDAPI_KEY.slice(-4)}` }]);
+    assert.equal(res.items.length, 0, 'no card is invented while the quota is exhausted');
+  } finally {
+    globalThis.fetch = original;
   }
 });
 
@@ -652,4 +700,13 @@ test('TASK 51: the route asks the settings store for the admin RapidAPI key befo
   assert.match(route, /apiKeys: rapidKeys/, 'the chain is handed to the engine');
   assert.match(route, /keySource/);
   assert.match(route, /keyMasked/);
+});
+
+test('TASK 52: the UI shows the quota state and the key actually in use', () => {
+  const view = readView();
+  assert.match(view, /data-alibaba-quota-banner/);
+  assert.match(view, /monthly quota exceeded/i);
+  assert.match(view, /hardcoded fallback key/);
+  assert.match(view, /key in use:/);
+  assert.match(view, /keysTried\?\.length/);
 });

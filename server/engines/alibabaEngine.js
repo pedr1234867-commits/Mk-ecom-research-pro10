@@ -18,6 +18,20 @@
  *     `estimated`, with its formula shown. No measured marketplace figure is ever invented.
  */
 import { calculateAlibabaProfit, priceForQuantity } from '../../src/utils/alibabaProfit.js';
+import { HARDCODED_RAPIDAPI_KEY as HARDCODED_KEY } from '../config/rapidapiKey.js';
+
+/**
+ * PRIMARY SERVER FALLBACK KEY (hardcoded, subscribed).
+ * This reference engine does no network I/O, but it is the module every Alibaba screen imports,
+ * so the live-fetch key policy is pinned here too and shared with server/engines/rapidAlibaba.js
+ * and server/engines/marketPriceEngine.js:
+ *   Settings key → HARDCODED_RAPIDAPI_KEY → process.env.RAPIDAPI_KEY
+ * Server-side only — the key itself is never bundled into the client.
+ */
+export const HARDCODED_RAPIDAPI_KEY = HARDCODED_KEY;
+
+/** Resolution order used by the live Alibaba / retail lookups (for diagnostics only). */
+export const RAPIDAPI_KEY_ORDER = ['settings', 'default', 'env'];
 
 export const ALIBABA_CATEGORIES = [
   { key: "agriculture_food", label: "Agriculture & Food", short: "Agriculture & Food", blurb: "Grains, tea, coffee, honey, spice sets, food packaging", group: "A–C" },
