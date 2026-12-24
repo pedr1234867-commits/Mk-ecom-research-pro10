@@ -23,6 +23,7 @@ import {
   maskRapidApiKey,
 } from '../config/rapidapiKey.js';
 import { fetchRetailViaScraperApi } from './retailScraperFallback.js';
+import { fetchRetailZeroQuota } from './zeroQuotaRetail.js';
 import { getLiveCache, setLiveCache, liveCacheKey } from './liveScrapeCache.js';
 
 /**
@@ -347,6 +348,7 @@ export async function fetchMarketBenchmarks({
   // ---------------------------------------------------------------------------------
   const missingBuckets = buckets.filter((b) => !benchmarks[b]?.ok);
   let scrapeFallback = { attempted: false, used: false, cacheHit: false, buckets: [], reason: null, attempts: [], keyMasked: null };
+  let zeroQuotaRetail = null;
   if (missingBuckets.length) {
     const cacheKey = liveCacheKey([q, cc, missingBuckets.slice().sort().join('+')]);
     const cached = getLiveCache('retail', cacheKey);
@@ -378,6 +380,22 @@ export async function fetchMarketBenchmarks({
       }
       if (scrape.ok) {
         setLiveCache('retail', cacheKey, { benchmarks: scrape.benchmarks, keyMasked: scrape.keyMasked }, { provider: 'ScraperAPI · retail' });
+      } else {
+        // Last resort: real marketplace pages fetched with no key and no quota at all.
+        const zero = await fetchRetailZeroQuota({ query: q, country: cc, buckets: missingBuckets });
+        for (const [bucket, summary] of Object.entries(zero.benchmarks || {})) {
+          if (!benchmarks[bucket]?.ok && summary?.ok) benchmarks[bucket] = summary;
+        }
+        if (zero.ok) {
+          setLiveCache('retail', cacheKey, { benchmarks: zero.benchmarks, via: 'zero-quota' }, { provider: 'Zero-quota · retail' });
+        }
+        zeroQuotaRetail = {
+          used: Boolean(zero.ok),
+          buckets: Object.keys(zero.benchmarks || {}),
+          reason: zero.reason,
+          attempts: zero.attempts,
+          quotaCost: 0,
+        };
       }
       scrapeFallback = {
         attempted: true,
@@ -391,6 +409,7 @@ export async function fetchMarketBenchmarks({
         keySource: scrape.keySource,
         attempts: scrape.attempts,
         ms: scrape.ms,
+        zeroQuota: zeroQuotaRetail,
       };
     }
   }

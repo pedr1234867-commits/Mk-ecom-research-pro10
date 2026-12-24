@@ -71,7 +71,7 @@ import {
   mapRapidItem,
 } from './engines/rapidAlibaba.js';
 import { fetchAlibabaViaScraperApi } from './engines/alibabaScraperFallback.js';
-import { getLiveCache, setLiveCache, liveCacheKey } from './engines/liveScrapeCache.js';
+import { getLiveCache, setLiveCache, liveCacheKey, LIVE_CACHE_TTL_7D_MS } from './engines/liveScrapeCache.js';
 import { maskRapidApiKey } from './config/rapidapiKey.js';
 import { fetchMarketBenchmarks, probeRetailProviders, retailerQueryFor } from './engines/marketPriceEngine.js';
 import { calculateAlibabaProfit } from '../src/utils/alibabaProfit.js';
@@ -3392,7 +3392,7 @@ export function createApp() {
           ? [
               `Live retail prices for “${payload.query}” from ${payload.liveSources.join(', ')} — median $${payload.marketMedianUsd}.`,
               payload.scrapeFallback?.used
-                ? `RapidAPI retail feeds were unavailable, so these prices came from ScraperAPI${payload.scrapeFallback.cacheHit ? ' (24 h cache)' : ''} — ${payload.scrapeFallback.buckets?.join(', ')}.`
+                ? `RapidAPI retail feeds were unavailable, so these prices came from ScraperAPI${payload.scrapeFallback.cacheHit ? ' (cache)' : ''} — ${payload.scrapeFallback.buckets?.join(', ')}.`
                 : null,
               'Amazon / eBay / DTC prices are the marketplace listings themselves; the median is what the profit modal pre-fills.',
             ]
@@ -3428,6 +3428,16 @@ export function createApp() {
 
   // RapidAPI monthly-quota cooldown (module scope, survives warm invocations).
   let rapidQuotaCooldownUntil = 0;
+  // Fallback rows seen per query so "Load More" can never repeat a card across pages.
+  const fallbackSeenByQuery = new Map();
+  const FALLBACK_SEEN_TTL_MS = 30 * 60 * 1000;
+  const fallbackSeenFor = (q, fresh = false) => {
+    const hit = fallbackSeenByQuery.get(q);
+    if (!fresh && hit && Date.now() - hit.at < FALLBACK_SEEN_TTL_MS) return hit;
+    const entry = { at: Date.now(), ids: new Set(), images: new Set() };
+    fallbackSeenByQuery.set(q, entry);
+    return entry;
+  };
 
   app.get('/api/alibaba-search', async (req, res) => {
     const query = String(req.query.q || req.query.query || '').trim();
@@ -3492,7 +3502,7 @@ export function createApp() {
         settingsKeys = readStore()?.settings?.apiKeys || {};
       } catch { /* defaults */ }
       const cacheKey = liveCacheKey([liveQuery, page]);
-      const cached = getLiveCache('alibaba', cacheKey);
+      const cached = getLiveCache('alibaba', cacheKey, { ttlMs: LIVE_CACHE_TTL_7D_MS });
       const fromCache = cached.hit && Array.isArray(cached.payload?.rows) && cached.payload.rows.length
         ? {
             ok: true,
@@ -3502,6 +3512,9 @@ export function createApp() {
             keyMasked: cached.payload.keyMasked || null,
             keySource: cached.payload.keySource || null,
             strategy: cached.payload.strategy || 'cache',
+            via: cached.payload.via || 'scraperapi',
+            zeroQuota: cached.payload.zeroQuota || null,
+            quotaCost: cached.payload.quotaCost ?? null,
             keyConfigured: true,
             ms: 0,
             cacheHit: true,
@@ -3514,8 +3527,7 @@ export function createApp() {
       const scrape = fromCache || (await fetchAlibabaViaScraperApi({ q: liveQuery, page, apiKeys: settingsKeys, timeoutMs: 26000, maxStrategies: 3, budgetMs: 42000 }));
 
       if (scrape.ok) {
-        const seenIds = new Set();
-        const seenImages = new Set();
+        const seen = fallbackSeenFor(liveQuery, page === 1);
         const mapped = [];
         let dropped = 0;
         scrape.rows.forEach((row, index) => {
@@ -3524,12 +3536,15 @@ export function createApp() {
             dropped += 1;
             return;
           }
-          if (seenIds.has(item.itemId) || seenImages.has(String(item.image || '').toLowerCase())) {
+          // Distinct Alibaba listings often share one stock photo, so only treat a photo as a
+          // duplicate when the title matches too; otherwise dedupe purely by listing id.
+          const imageKey = `${String(item.image || '').toLowerCase()}|${String(item.title || '').toLowerCase().replace(/\s+/g, ' ').trim()}`;
+          if (seen.ids.has(item.itemId) || seen.images.has(imageKey)) {
             dropped += 1;
             return;
           }
-          seenIds.add(item.itemId);
-          seenImages.add(String(item.image || '').toLowerCase());
+          seen.ids.add(item.itemId);
+          seen.images.add(imageKey);
           mapped.push({ ...item, liveSource: 'scraperapi:alibaba' });
         });
 
@@ -3554,17 +3569,23 @@ export function createApp() {
             setLiveCache('alibaba', cacheKey, {
               rows: scrape.rows,
               provider: scrape.provider,
-              keyMasked: scrape.keyMasked,
-              keySource: scrape.keySource,
+              keyMasked: scrape.keyMasked || null,
+              keySource: scrape.keySource || null,
               strategy: scrape.strategy,
-            }, { provider: 'ScraperAPI · Alibaba' });
+              via: scrape.via || 'scraperapi',
+              zeroQuota: scrape.zeroQuota || null,
+              quotaCost: scrape.quotaCost ?? null,
+            }, { provider: scrape.via === 'zero-quota' ? 'Zero-quota · Alibaba' : 'ScraperAPI · Alibaba', ttlMs: LIVE_CACHE_TTL_7D_MS });
           }
           scrapeFallback = {
             used: true,
             source: 'scraperapi-alibaba',
             cacheHit: Boolean(scrape.cacheHit),
             cachedAt: scrape.cachedAt || null,
-            cacheTtlHours: 24,
+            cacheTtlHours: 24 * 7,
+            via: scrape.via || 'scraperapi',
+            zeroQuota: scrape.zeroQuota || null,
+            quotaCost: scrape.quotaCost ?? null,
             strategy: scrape.strategy || null,
             keyMasked: scrape.keyMasked || null,
             keySource: scrape.keySource || null,
@@ -3584,6 +3605,7 @@ export function createApp() {
           message: scrape.message || null,
           blocked: Boolean(scrape.blocked),
           keyMasked: scrape.keyMasked || null,
+          zeroQuota: scrape.zeroQuota || null,
           attempts: scrape.attempts || [],
         };
       }
@@ -3608,7 +3630,9 @@ export function createApp() {
       reason: liveOut.ok ? null : live.reason || null,
       message: liveOut.ok ? null : live.message || live.reason || null,
       source: liveSourceTag,
-      via: liveOut.ok && liveSourceTag === 'scraperapi-alibaba' ? 'scraperapi' : 'rapidapi',
+      via: liveOut.ok && liveSourceTag === 'scraperapi-alibaba'
+        ? (scrapeFallback?.via === 'zero-quota' ? 'zero-quota' : 'scraperapi')
+        : 'rapidapi',
       rapidapi: {
         ok: Boolean(live.ok),
         httpStatus: live.status ?? null,
@@ -3722,7 +3746,7 @@ export function createApp() {
       supplierGate: SUPPLIER_QUALITY_GATE,
       notes: [
         liveSourceTag === 'scraperapi-alibaba'
-          ? `Live Alibaba.com results for “${liveQuery}” page ${page} via ScraperAPI → alibaba.com${scrapeFallback?.cacheHit ? ` (served from the 24 h cache, ${scrapeFallback?.cachedAt || ''})` : ` (${scrapeFallback?.strategy || 'live scrape'})`}. RapidAPI was unavailable: ${live.reason || 'quota/subscription'}. Titles, photos, price bands, MOQ, supplier and product links come from the real search page.`
+          ? `Live Alibaba.com results for “${liveQuery}” page ${page} via ${scrapeFallback?.via === 'zero-quota' ? 'Alibaba.com public search pages (zero-quota direct fetch, no API key)' : 'ScraperAPI → alibaba.com'}${scrapeFallback?.cacheHit ? ` (served from the ${scrapeFallback?.via === 'zero-quota' ? '7-day' : '24 h'} cache, ${scrapeFallback?.cachedAt || ''} — 0 upstream calls)` : ` (${scrapeFallback?.strategy || 'live scrape'})`}. RapidAPI was unavailable: ${live.reason || 'quota/subscription'}. Titles, photos, price bands, MOQ, supplier and product links come from the real search page.`
           : `Live Alibaba.com results for “${liveQuery}” page ${page} via ${liveOut.provider?.label || 'RapidAPI'} (${liveOut.provider?.host || RAPIDAPI_HOST}) — HTTP ${liveOut.status ?? 200}. Titles, photos, price bands, MOQ, supplier and product links come straight from the API.`,
         `Duplicates removed on this page: ${liveOut.dedupedOut ?? 0} (deduped by itemId and image URL).`,
         items.length

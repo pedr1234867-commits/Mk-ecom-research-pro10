@@ -37,6 +37,7 @@ import {
   resetLiveCacheMemory,
   clearLiveCache,
   LIVE_CACHE_TTL_MS,
+  LIVE_CACHE_TTL_7D_MS,
 } from '../server/engines/liveScrapeCache.js';
 import { fetchMarketBenchmarks, resetMarketPriceCache } from '../server/engines/marketPriceEngine.js';
 
@@ -259,18 +260,21 @@ test('a key rejected with 403 is skipped and the next key is used', async () => 
   }
 });
 
-test('no ScraperAPI key → honest reason, no request is made', async () => {
-  let calls = 0;
-  const restore = stubFetch(() => {
-    calls += 1;
-    return htmlResponse('', 200);
+test('no ScraperAPI key → goes straight to the zero-quota engine (never to api.scraperapi.com)', async () => {
+  const urls = [];
+  const restore = stubFetch((url) => {
+    urls.push(url);
+    return htmlResponse(ALIBABA_PUNISH_PAGE, 200);
   });
   try {
     const res = await fetchAlibabaViaScraperApi({ q: 'work boots', apiKeys: {} });
     assert.equal(res.ok, false);
     assert.equal(res.reason, 'no-scraperapi-key');
     assert.equal(res.keyConfigured, false);
-    assert.equal(calls, 0);
+    assert.equal(urls.some((u) => u.includes('api.scraperapi.com')), false, 'no paid call without a key');
+    assert.ok(urls.some((u) => u.includes('alibaba.com/countrysearch')), 'zero-quota tier was tried');
+    assert.equal(res.zeroQuota.used, false);
+    assert.match(res.zeroQuota.reason, /alibaba-zero-quota-blocked|no product/i);
   } finally {
     restore();
   }
@@ -445,4 +449,118 @@ test('the retail fallback reports exhausted credits for the market-price path to
   } finally {
     restore();
   }
+});
+
+/* -------------------- TASK 55: zero-quota tier after both paid quotas die ------------------ */
+
+const ZERO_QUOTA_PAGE = `<html><body><script>window.__X__ = ${JSON.stringify({
+  products: {
+    items: [
+      {
+        id: '1601234567890',
+        title: '<strong>Waterproof</strong> Steel Toe Work Boots',
+        url: '//www.alibaba.com/product-detail/waterproof-work-boots_1601234567890.html',
+        image: '//s.alicdn.com/@sc04/kf/Hzero1_300x300.jpg',
+        price: '$7.99-16.99',
+        moq: '1 pair',
+        supplier: { name: 'Zero Quota Boots Co., Ltd.', years: 6, country: 'CN', tradeAssurance: true, orderCount: 940 },
+        review: { score: 4.7, count: 128 },
+      },
+      {
+        id: '1601234567891',
+        title: 'Heavy Duty Safety Boot Men Industrial',
+        url: '//www.alibaba.com/product-detail/safety-boot_1601234567891.html',
+        image: '//s.alicdn.com/@sc04/kf/Hzero2_300x300.jpg',
+        price: '$11.20',
+        moq: '2 pairs',
+        supplier: { name: 'Fujian Safe Footwear Co., Ltd.', years: 9, country: 'CN' },
+        review: { score: 4.5, count: 41 },
+      },
+    ],
+  },
+})}</script></body></html>`;
+
+test('both paid providers dead → the zero-quota tier still returns real Alibaba rows', async () => {
+  const seen = [];
+  const restore = stubFetch((url) => {
+    seen.push(url);
+    if (url.includes('api.scraperapi.com')) {
+      return jsonResponse({ detail: 'Your account is out of credits. Please upgrade your plan.' }, 403);
+    }
+    if (url.includes('alibaba.com/countrysearch')) return htmlResponse(ZERO_QUOTA_PAGE, 200);
+    return htmlResponse(ALIBABA_PUNISH_PAGE, 200);
+  });
+  try {
+    const res = await fetchAlibabaViaScraperApi({ q: 'work boots', page: 1, apiKeys: { scraperApiKey: KEY1 } });
+    assert.equal(res.ok, true);
+    assert.equal(res.via, 'zero-quota');
+    assert.equal(res.quotaCost, 0);
+    assert.match(res.strategy, /^zero-quota:/);
+    assert.equal(res.rows.length, 2);
+    assert.equal(res.rows[0].itemId, '1601234567890');
+    assert.equal(res.rows[0].priceText, 'US$7.99-16.99');
+    assert.equal(res.rows[0].seller.companyName, 'Zero Quota Boots Co., Ltd.');
+    assert.equal(res.rows[0].moq, '1 pair');
+    assert.equal(res.zeroQuota.used, true);
+    assert.equal(res.zeroQuota.rows, 2);
+    // the paid attempt is still reported (honest provenance), it just didn't pay off
+    const paid = res.attempts.filter((a) => String(a.message || a.reason || '').match(/credits|403/i));
+    assert.ok(paid.length >= 1, 'the exhausted ScraperAPI attempt stays visible');
+    assert.ok(paid.every((a) => a.quotaCost !== 0), 'paid attempts are not relabelled as free');
+    assert.ok(seen.some((u) => u.includes('countrysearch/CN/work-boots.html')));
+  } finally {
+    restore();
+  }
+});
+
+test('the zero-quota tier reports the blocked page instead of inventing listings', async () => {
+  const restore = stubFetch((url) => (
+    url.includes('api.scraperapi.com')
+      ? jsonResponse({ detail: 'no credits' }, 403)
+      : htmlResponse(ALIBABA_PUNISH_PAGE, 200)
+  ));
+  try {
+    const res = await fetchAlibabaViaScraperApi({ q: 'work boots', page: 1, apiKeys: { scraperApiKey: KEY1 } });
+    assert.equal(res.ok, false);
+    assert.equal(res.rows.length, 0);
+    assert.ok(res.zeroQuota);
+    assert.equal(res.zeroQuota.used, false);
+    assert.match(String(res.zeroQuota.reason), /blocked|no product/i);
+  } finally {
+    restore();
+  }
+});
+
+test('zero-quota results are cached for 7 days (survive 24 h, expire after 7 d)', () => {
+  resetLiveCacheMemory();
+  clearLiveCache('alibaba');
+  const key = liveCacheKey(['work boots', 1]);
+  const cachedAt = Date.UTC(2026, 0, 1);
+  setLiveCache('alibaba', key, { rows: [{ itemId: '1' }], provider: { id: 'zero-quota-alibaba' }, strategy: 'zero-quota:products-json', via: 'zero-quota' }, {
+    now: cachedAt,
+    provider: 'Zero-quota · Alibaba',
+    ttlMs: LIVE_CACHE_TTL_7D_MS,
+  });
+
+  // 24 h is the *paid* TTL — a zero-quota entry must still be served then (0 upstream calls).
+  const day1 = getLiveCache('alibaba', key, { now: cachedAt + LIVE_CACHE_TTL_MS + 1000 });
+  assert.equal(day1.hit, true);
+  assert.equal(day1.payload.via, 'zero-quota');
+
+  const day6 = getLiveCache('alibaba', key, { now: cachedAt + 6 * LIVE_CACHE_TTL_MS });
+  assert.equal(day6.hit, true, 'still a hit on day 6');
+
+  const day8 = getLiveCache('alibaba', key, { now: cachedAt + 8 * LIVE_CACHE_TTL_MS });
+  assert.equal(day8.hit, false, 'expired after the 7-day window');
+  clearLiveCache('alibaba');
+});
+
+test('the route caches Alibaba fallbacks for 7 days and reports the zero-quota provenance', () => {
+  const src = readServer();
+  assert.match(src, /LIVE_CACHE_TTL_7D_MS/, 'the 7-day TTL is imported');
+  assert.match(src, /getLiveCache\('alibaba', cacheKey, \{ ttlMs: LIVE_CACHE_TTL_7D_MS \}\)/);
+  assert.match(src, /setLiveCache\('alibaba', cacheKey,[\s\S]{0,600}ttlMs: LIVE_CACHE_TTL_7D_MS \}\)/);
+  assert.match(src, /zeroQuota: scrape\.zeroQuota \|\| null/);
+  assert.match(src, /scrapeFallback\?\.via === 'zero-quota' \? 'zero-quota' : 'scraperapi'/);
+  assert.match(src, /fallbackSeenFor\(/, '"load more" keeps a per-query dedupe registry');
 });

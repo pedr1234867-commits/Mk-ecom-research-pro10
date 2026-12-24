@@ -21,6 +21,7 @@
  */
 
 import { scraperApiFetch, maskScraperKey, scraperApiKeyChain } from './scraperApiClient.js';
+import { fetchAlibabaZeroQuota, ZERO_QUOTA_PROVIDER } from './zeroQuotaAlibaba.js';
 
 export const ALIBABA_SEARCH_BASE = 'https://www.alibaba.com/trade/search';
 
@@ -343,10 +344,26 @@ export async function fetchAlibabaViaScraperApi({
   };
   if (!query) return { ...base, reason: 'missing-query' };
   if (!chain.length) {
+    // No ScraperAPI key at all → go straight to the zero-quota engine (still real data).
+    const zero = await fetchAlibabaZeroQuota({ q: query, page, timeoutMs: Math.min(timeoutMs, 15000) });
     return {
       ...base,
-      reason: 'no-scraperapi-key',
-      message: 'No ScraperAPI key configured — add ScraperAPI Key #1 in Admin → Settings or SCRAPERAPI_KEY_1 in env',
+      ok: zero.ok,
+      rows: zero.rows,
+      provider: zero.ok ? zero.provider : null,
+      attempts: zero.attempts,
+      strategy: zero.strategy ? `zero-quota:${zero.strategy}` : null,
+      blocked: zero.blocked,
+      keyConfigured: false,
+      keysCount: 0,
+      via: zero.ok ? 'zero-quota' : null,
+      quotaCost: 0,
+      reason: zero.ok ? null : 'no-scraperapi-key',
+      message: zero.ok
+        ? null
+        : 'No ScraperAPI key configured — add ScraperAPI Key #1 in Admin → Settings or SCRAPERAPI_KEY_1 in env',
+      zeroQuota: { used: zero.ok, rows: zero.rows.length, reason: zero.reason, attempts: zero.attempts },
+      ms: Date.now() - startedAt,
     };
   }
 
@@ -409,10 +426,36 @@ export async function fetchAlibabaViaScraperApi({
     if (!res.ok && res.error === 'no-scraperapi-key') break;
   }
 
+  // ---------------------------------------------------------------------------------
+  //  ZERO-QUOTA ENGINE — RapidAPI quota spent *and* ScraperAPI out of credits:
+  //  read Alibaba's own public SEO grids (no key, no quota) so real cards still render.
+  // ---------------------------------------------------------------------------------
+  const zero = await fetchAlibabaZeroQuota({ q: query, page, timeoutMs: Math.min(timeoutMs, 15000) });
+  if (zero.ok && zero.rows.length) {
+    return {
+      ...base,
+      ok: true,
+      rows: zero.rows,
+      provider: ZERO_QUOTA_PROVIDER,
+      attempts: [...attempts, ...zero.attempts],
+      strategy: `zero-quota:${zero.strategy}`,
+      blocked: false,
+      keyConfigured: chain.length > 0,
+      keysCount: chain.length,
+      keyMasked: attempts.find((a) => a.keyMasked)?.keyMasked || null,
+      keySource: attempts.find((a) => a.keySource)?.keySource || null,
+      via: 'zero-quota',
+      quotaCost: 0,
+      zeroQuota: { used: true, rows: zero.rows.length, strategy: zero.strategy, attempts: zero.attempts },
+      ms: Date.now() - startedAt,
+    };
+  }
+
   const lastStatus = [...attempts].reverse().find((a) => a.httpStatus)?.httpStatus ?? null;
   return {
     ...base,
     attempts,
+    zeroQuota: { used: false, rows: 0, reason: zero.reason, blocked: zero.blocked, attempts: zero.attempts },
     blocked,
     keyMasked: attempts.find((a) => a.keyMasked)?.keyMasked || maskScraperKey(chain[0]?.key) || null,
     keySource: attempts.find((a) => a.keySource)?.keySource || chain[0]?.source || null,

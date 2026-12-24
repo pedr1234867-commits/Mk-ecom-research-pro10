@@ -14,7 +14,8 @@
 
 import { readStore, writeStore } from '../db.js';
 
-export const LIVE_CACHE_TTL_MS = 24 * 60 * 60 * 1000; // 24 hours
+export const LIVE_CACHE_TTL_MS = 24 * 60 * 60 * 1000; // 24 hours (ScraperAPI scrapes)
+export const LIVE_CACHE_TTL_7D_MS = 7 * 24 * 60 * 60 * 1000; // 7 days (zero-quota results)
 export const MAX_ENTRIES_PER_SCOPE = 80;
 
 const memory = new Map(); // `${scope}::${key}` → { payload, cachedAt, provider, hits }
@@ -37,7 +38,8 @@ export function getLiveCache(scope, key, { now = Date.now(), ttlMs = LIVE_CACHE_
   const memKey = `${scope}::${k}`;
 
   const mem = memory.get(memKey);
-  if (mem && now - mem.cachedAt < ttlMs) {
+  const memTtl = mem?.ttlMs || ttlMs;
+  if (mem && now - mem.cachedAt < memTtl) {
     mem.hits = (mem.hits || 0) + 1;
     return { hit: true, payload: mem.payload, cachedAt: mem.cachedAt, cachedAtIso: new Date(mem.cachedAt).toISOString(), ageMs: now - mem.cachedAt, provider: mem.provider, source: 'memory' };
   }
@@ -45,8 +47,9 @@ export function getLiveCache(scope, key, { now = Date.now(), ttlMs = LIVE_CACHE_
   try {
     const store = readStore();
     const entry = store?.liveScrapeCache?.[scope]?.[k];
-    if (entry && Number(entry.cachedAt) && now - Number(entry.cachedAt) < ttlMs) {
-      memory.set(memKey, { payload: entry.payload, cachedAt: Number(entry.cachedAt), provider: entry.provider, hits: (entry.hits || 0) + 1 });
+    const entryTtl = Number(entry?.ttlMs) || ttlMs;
+    if (entry && Number(entry.cachedAt) && now - Number(entry.cachedAt) < entryTtl) {
+      memory.set(memKey, { payload: entry.payload, cachedAt: Number(entry.cachedAt), provider: entry.provider, ttlMs: entryTtl, hits: (entry.hits || 0) + 1 });
       return {
         hit: true,
         payload: entry.payload,
@@ -67,11 +70,16 @@ export function getLiveCache(scope, key, { now = Date.now(), ttlMs = LIVE_CACHE_
   return { hit: false };
 }
 
-export function setLiveCache(scope, key, payload, { now = Date.now(), provider = 'ScraperAPI', meta = null } = {}) {
+export function setLiveCache(
+  scope,
+  key,
+  payload,
+  { now = Date.now(), provider = 'ScraperAPI', meta = null, ttlMs = LIVE_CACHE_TTL_MS } = {}
+) {
   const k = normKey(key);
   if (!k || !payload) return { stored: false };
-  const entry = { payload, cachedAt: now, provider, meta };
-  memory.set(`${scope}::${k}`, { payload, cachedAt: now, provider, hits: 0 });
+  const entry = { payload, cachedAt: now, provider, meta, ttlMs };
+  memory.set(`${scope}::${k}`, { payload, cachedAt: now, provider, ttlMs, meta, hits: 0 });
 
   try {
     const store = readStore();
@@ -97,7 +105,7 @@ export function setLiveCache(scope, key, payload, { now = Date.now(), provider =
 export function pruneLiveCache({ now = Date.now(), ttlMs = LIVE_CACHE_TTL_MS } = {}) {
   let dropped = 0;
   for (const [memKey, entry] of memory) {
-    if (now - entry.cachedAt >= ttlMs) {
+    if (now - entry.cachedAt >= (entry.ttlMs || ttlMs)) {
       memory.delete(memKey);
       dropped += 1;
     }
@@ -107,7 +115,8 @@ export function pruneLiveCache({ now = Date.now(), ttlMs = LIVE_CACHE_TTL_MS } =
     const all = store?.liveScrapeCache || {};
     for (const scope of Object.keys(all)) {
       for (const key of Object.keys(all[scope] || {})) {
-        if (!Number(all[scope][key]?.cachedAt) || now - Number(all[scope][key].cachedAt) >= ttlMs) {
+        const entryTtl = Number(all[scope][key]?.ttlMs) || ttlMs;
+        if (!Number(all[scope][key]?.cachedAt) || now - Number(all[scope][key].cachedAt) >= entryTtl) {
           delete all[scope][key];
           dropped += 1;
         }
@@ -125,19 +134,20 @@ export function liveCacheStats({ now = Date.now(), ttlMs = LIVE_CACHE_TTL_MS } =
     scopes[scope][fresh ? 'fresh' : 'stale'] += 1;
   };
   for (const [memKey, entry] of memory) {
-    bump(memKey.split('::')[0], now - entry.cachedAt < ttlMs);
+    bump(memKey.split('::')[0], now - entry.cachedAt < (entry.ttlMs || ttlMs));
   }
   try {
     const store = readStore();
     for (const scope of Object.keys(store?.liveScrapeCache || {})) {
       for (const key of Object.keys(store.liveScrapeCache[scope] || {})) {
         if (!memory.has(`${scope}::${key}`)) {
-          bump(scope, now - Number(store.liveScrapeCache[scope][key]?.cachedAt || 0) < ttlMs);
+          const entryTtl = Number(store.liveScrapeCache[scope][key]?.ttlMs) || ttlMs;
+          bump(scope, now - Number(store.liveScrapeCache[scope][key]?.cachedAt || 0) < entryTtl);
         }
       }
     }
   } catch { /* ignore */ }
-  return { ttlHours: ttlMs / 3_600_000, scopes, memoryEntries: memory.size };
+  return { ttlHours: ttlMs / 3_600_000, ttl7dHours: LIVE_CACHE_TTL_7D_MS / 3_600_000, scopes, memoryEntries: memory.size };
 }
 
 export function clearLiveCache(scope = null) {
