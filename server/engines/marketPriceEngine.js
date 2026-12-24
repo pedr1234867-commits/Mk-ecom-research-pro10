@@ -319,9 +319,13 @@ export async function fetchMarketBenchmarks({
     liveSources,
     attempts,
     keysTried: chain.map((c) => maskRapidApiKey(c.key)),
-    reason: liveSources.length ? null : (attempts.find((a) => a.httpStatus)?.httpStatus === 403
+    reason: liveSources.length
+      ? null
+      : attempts.some((a) => a.httpStatus === 403)
       ? 'rapidapi-403: not subscribed to a retail price provider'
-      : attempts.find((a) => a.message)?.message || 'no retail provider answered'),
+      : attempts.some((a) => a.httpStatus === 429)
+      ? 'rapidapi-429: rate limited — retry in a minute'
+      : attempts.find((a) => a.message)?.message || 'no retail provider answered',
     providers: RETAIL_PROVIDERS.map(({ id, bucket, label, host, subscribeUrl }) => ({ id, bucket, label, host, subscribeUrl })),
     fetchedAt: new Date().toISOString(),
   };
