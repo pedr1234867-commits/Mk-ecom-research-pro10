@@ -328,6 +328,7 @@ const MarketPriceBar: React.FC<{ item: AlibabaItem; onOpen?: () => void }> = ({ 
       ref={ref}
       data-alibaba-market-bar="true"
       data-alibaba-market-live={live ? 'true' : 'false'}
+      data-alibaba-market-state={loading && !data ? 'loading' : live ? 'live' : data ? 'est' : 'pending'}
       className="mt-2 rounded-lg border border-[#1E2B27] bg-[#0F1614] px-2 py-1.5"
       title={data?.notes?.join(' · ') || 'Live retail prices for the product keywords'}
     >
