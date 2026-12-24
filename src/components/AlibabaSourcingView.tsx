@@ -911,7 +911,7 @@ export const AlibabaSourcingView: React.FC = () => {
               aria-label="Jump to an Alibaba category"
               className="min-w-0 flex-1 sm:flex-none sm:w-[260px] rounded-xl bg-[#0F1614] border border-[#1E2B27] px-2.5 py-2 text-[11px] font-semibold text-slate-200 focus:outline-none focus:border-emerald-500/60"
             >
-              <option value="all">All Categories ({meta?.catalogueSize ?? 0})</option>
+              <option value="all">All Categories ({meta?.live ? (meta?.total ?? items.length) : meta?.catalogueSize ?? 0})</option>
               {['A–C', 'D–H', 'I–P', 'S–Z'].map((grp) => (
                 <optgroup key={grp} label={`${grp} verticals`}>
                   {categories
@@ -925,7 +925,7 @@ export const AlibabaSourcingView: React.FC = () => {
               ))}
             </select>
             <span className="hidden sm:inline text-[10px] font-semibold text-slate-500 whitespace-nowrap">
-              {categories.length} verticals · {meta?.catalogueSize ?? 0} products
+              {categories.length} verticals · {meta?.live ? `${meta?.total ?? items.length} live products` : `${meta?.catalogueSize ?? 0} products`}
             </span>
           </div>
 
