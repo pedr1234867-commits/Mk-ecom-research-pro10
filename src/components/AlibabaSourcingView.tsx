@@ -21,6 +21,96 @@ import {
   Zap,
 } from 'lucide-react';
 import { calculateAlibabaProfit, MARKETPLACE_FEES } from '../utils/alibabaProfit';
+import { DESTINATIONS, SHIPPING_METHODS, estimateDdpPerUnit } from '../utils/alibabaFreight';
+import { Copy, Globe2, Ship } from 'lucide-react';
+
+/* ------------------------------ LIVE MARKET BENCHMARKS ----------------------------- */
+
+export interface MarketBucket {
+  ok: boolean;
+  count: number;
+  avg: number;
+  low: number;
+  high: number;
+  median: number;
+  rating: number | null;
+  reviews: number | null;
+  provider: string;
+  host: string;
+  httpStatus: number;
+  keySource?: string;
+  samples: { title: string; price: number; rating: number | null; reviews: number | null; store: string; url: string | null }[];
+}
+
+export interface MarketBenchmarks {
+  ok: boolean;
+  query: string;
+  keywords?: string;
+  country: string;
+  benchmarks: { amazon?: MarketBucket; ebay?: MarketBucket; dtc?: MarketBucket };
+  marketMedianUsd: number | null;
+  marketAvgUsd: number | null;
+  marketLowUsd: number | null;
+  marketHighUsd: number | null;
+  offersSampled: number;
+  liveSources: string[];
+  reason: string | null;
+  ms?: number;
+  attempts?: { provider: string; host: string; httpStatus: number | null; message: string | null; path?: string }[];
+  providers?: { id: string; bucket: string; label: string; host: string; subscribeUrl: string }[];
+  notes?: string[];
+}
+
+const BENCH_CACHE = new Map<string, MarketBenchmarks>();
+const BENCH_INFLIGHT = new Map<string, Promise<MarketBenchmarks | null>>();
+const benchKey = (item: { title: string }) => item.title.trim().toLowerCase().slice(0, 120);
+
+/** One shared queue so a 36-card page never fires 36 lookups at once. */
+let benchQueue: Promise<unknown> = Promise.resolve();
+
+function fetchBenchmarks(item: { title: string }, country = 'US'): Promise<MarketBenchmarks | null> {
+  const key = `${benchKey(item)}|${country}`;
+  if (BENCH_CACHE.has(key)) return Promise.resolve(BENCH_CACHE.get(key) || null);
+  if (BENCH_INFLIGHT.has(key)) return BENCH_INFLIGHT.get(key)!;
+  const run = benchQueue.then(async () => {
+    try {
+      const res = await fetch(`/api/alibaba/market-price?title=${encodeURIComponent(item.title)}&country=${country}`);
+      const data = (await res.json()) as MarketBenchmarks;
+      BENCH_CACHE.set(key, data);
+      return data;
+    } catch {
+      return null;
+    }
+  });
+  benchQueue = run.catch(() => null);
+  BENCH_INFLIGHT.set(key, run as Promise<MarketBenchmarks | null>);
+  run.finally(() => BENCH_INFLIGHT.delete(key));
+  return run as Promise<MarketBenchmarks | null>;
+}
+
+export function useMarketBenchmarks(item: { title: string } | null, country = 'US', enabled = true) {
+  const [state, setState] = useState<{ data: MarketBenchmarks | null; loading: boolean }>(() => ({
+    data: item ? BENCH_CACHE.get(`${benchKey(item)}|${country}`) || null : null,
+    loading: false,
+  }));
+  useEffect(() => {
+    if (!item || !enabled) return;
+    const cached = BENCH_CACHE.get(`${benchKey(item)}|${country}`);
+    if (cached) {
+      setState({ data: cached, loading: false });
+      return;
+    }
+    let alive = true;
+    setState({ data: null, loading: true });
+    fetchBenchmarks(item, country).then((data) => {
+      if (alive) setState({ data, loading: false });
+    });
+    return () => {
+      alive = false;
+    };
+  }, [item?.title, country, enabled]);
+  return state;
+}
 
 /* -------------------------------------- TYPES -------------------------------------- */
 
@@ -205,6 +295,91 @@ const Metric: React.FC<{
   </div>
 );
 
+/* ---------------------------- REAL MARKET PRICE BAR (card) ------------------------- */
+
+const fmt = (v: number | null | undefined) =>
+  v === null || v === undefined || (v as unknown) === '' || !Number.isFinite(Number(v)) ? null : `$${Number(v).toFixed(2)}`;
+
+const MarketPriceBar: React.FC<{ item: AlibabaItem; onOpen?: () => void }> = ({ item, onOpen }) => {
+  const ref = useRef<HTMLDivElement | null>(null);
+  const [visible, setVisible] = useState(false);
+  useEffect(() => {
+    const node = ref.current;
+    if (!node || typeof IntersectionObserver === 'undefined') {
+      setVisible(true);
+      return;
+    }
+    const io = new IntersectionObserver(
+      (entries) => entries.forEach((e) => e.isIntersecting && setVisible(true)),
+      { rootMargin: '250px' }
+    );
+    io.observe(node);
+    return () => io.disconnect();
+  }, []);
+
+  const { data, loading } = useMarketBenchmarks(item, 'US', visible);
+  const amz = data?.benchmarks?.amazon;
+  const ebay = data?.benchmarks?.ebay;
+  const dtc = data?.benchmarks?.dtc;
+  const live = Boolean(data?.ok && data.marketMedianUsd);
+
+  return (
+    <div
+      ref={ref}
+      data-alibaba-market-bar="true"
+      data-alibaba-market-live={live ? 'true' : 'false'}
+      className="mt-2 rounded-lg border border-[#1E2B27] bg-[#0F1614] px-2 py-1.5"
+      title={data?.notes?.join(' · ') || 'Live retail prices for the product keywords'}
+    >
+      <div className="flex items-center justify-between text-[9px] uppercase tracking-wide text-slate-500">
+        <span className="inline-flex items-center gap-1">
+          <Globe2 className="w-2.5 h-2.5" /> Real market price
+        </span>
+        <span className={live ? 'text-emerald-400 font-bold' : 'text-amber-400/90'}>
+          {loading ? 'looking up…' : live ? 'LIVE' : data ? 'EST (feed offline)' : 'EST'}
+        </span>
+      </div>
+      {loading && !data ? (
+        <div className="mt-1 h-[14px] w-full animate-pulse rounded bg-[#131A22]" />
+      ) : live ? (
+        <div className="mt-1 flex flex-wrap items-center gap-1 text-[9.5px] tabular-nums">
+          {amz && (
+            <span className="rounded border border-emerald-500/30 bg-emerald-500/10 px-1 py-0.5 font-bold text-emerald-300">
+              AMZ {fmt(amz.avg)}
+              {amz.rating ? <span className="ml-1 text-emerald-200/70">{amz.rating}★</span> : null}
+              {amz.reviews ? <span className="ml-0.5 text-emerald-200/60">({compact(amz.reviews)})</span> : null}
+            </span>
+          )}
+          {ebay && (
+            <span className="rounded border border-sky-500/30 bg-sky-500/10 px-1 py-0.5 font-bold text-sky-300">
+              eBay {fmt(ebay.median)}
+            </span>
+          )}
+          {dtc && (
+            <span className="rounded border border-violet-500/30 bg-violet-500/10 px-1 py-0.5 font-bold text-violet-300">
+              DTC {fmt(dtc.median)}
+            </span>
+          )}
+          <span className="rounded border border-amber-500/40 bg-amber-500/10 px-1 py-0.5 font-bold text-amber-200">
+            median {fmt(data?.marketMedianUsd)}
+          </span>
+        </div>
+      ) : (
+        <div className="mt-1 flex items-center justify-between gap-1 text-[9px] text-slate-500">
+          <span className="truncate">
+            {data ? `no live retail feed (${data.reason || 'n/a'}) · estimate shown` : 'live retail price pending'}
+          </span>
+          {onOpen ? (
+            <button type="button" onClick={onOpen} className="shrink-0 font-bold text-emerald-400 hover:text-emerald-300">
+              details
+            </button>
+          ) : null}
+        </div>
+      )}
+    </div>
+  );
+};
+
 /* ---------------------------------- PRODUCT CARD ---------------------------------- */
 
 const AlibabaProductCard: React.FC<{
@@ -331,6 +506,8 @@ const AlibabaProductCard: React.FC<{
           </div>
         </div>
 
+        <MarketPriceBar item={item} onOpen={() => onCalculateProfit(item)} />
+
         <div className="mt-1 flex items-center justify-between gap-2 text-[9px] text-slate-500 tabular-nums">
           <span>DDP ${item.ddpShippingUsd.toFixed(2)}/unit</span>
           <span>·</span>
@@ -449,14 +626,27 @@ const AlibabaProductCard: React.FC<{
 const ProfitDrawer: React.FC<{ item: AlibabaItem; onClose: () => void }> = ({ item, onClose }) => {
   const [orderQty, setOrderQty] = useState(String(item.moq));
   const [unitCost, setUnitCost] = useState(String(item.moqTier?.unitPriceUsd ?? ''));
-  const [shipping, setShipping] = useState(String(item.ddpShippingUsd ?? 0));
   const [retail, setRetail] = useState(String(item.retail.priceUsd ?? ''));
   const [extra, setExtra] = useState('0');
   const [marketplace, setMarketplace] = useState(item.retail.marketplace || 'amazon');
   const [monthlyUnits, setMonthlyUnits] = useState(String(item.demand.monthlyUnits ?? ''));
   const [costLocked, setCostLocked] = useState(false);
+  const [retailLocked, setRetailLocked] = useState(false);
 
-  // Order quantity always re-prices from the published bands unless the seller typed a custom cost.
+  // destination + shipping method drive the DDP line
+  const [destination, setDestination] = useState('USA');
+  const [method, setMethod] = useState('air');
+  const [shippingOverride, setShippingOverride] = useState<string | null>(null);
+
+  // trade assurance + ad cost are explicit line items
+  const [tradeAssurance, setTradeAssurance] = useState(true);
+  const [adCost, setAdCost] = useState('');
+  const [adLocked, setAdLocked] = useState(false);
+  const [copied, setCopied] = useState(false);
+
+  const { data: bench, loading: benchLoading } = useMarketBenchmarks(item, 'US', true);
+
+  // Order quantity always re-prices from the published bands unless the seller typed a cost.
   useEffect(() => {
     if (costLocked) return;
     const qty = Number(orderQty);
@@ -465,6 +655,34 @@ const ProfitDrawer: React.FC<{ item: AlibabaItem; onClose: () => void }> = ({ it
       .reduce<AlibabaTier | null>((best, t) => (qty >= t.minQty ? t : best), item.tiers[0] || null);
     if (tier) setUnitCost(String(tier.unitPriceUsd));
   }, [orderQty, item.tiers, costLocked]);
+
+  // Real median market price pre-fills the target selling price (still editable).
+  useEffect(() => {
+    if (retailLocked) return;
+    if (bench?.ok && Number.isFinite(Number(bench.marketMedianUsd))) {
+      setRetail(String(bench.marketMedianUsd));
+    }
+  }, [bench?.marketMedianUsd, bench?.ok, retailLocked]);
+
+  const freight = useMemo(
+    () =>
+      estimateDdpPerUnit({
+        weightKg: item.weightKg ?? 0.6,
+        qty: Number(orderQty) || item.moq,
+        destination,
+        method,
+      }),
+    [item.weightKg, item.moq, orderQty, destination, method]
+  );
+
+  const shipping = shippingOverride !== null ? shippingOverride : String(freight.perUnitUsd);
+
+  // Default ad spend = 12% of the target price (a typical marketplace CPA) until the seller types their own.
+  useEffect(() => {
+    if (adLocked) return;
+    const price = Number(retail);
+    if (Number.isFinite(price) && price > 0) setAdCost((Math.round(price * 0.12 * 100) / 100).toString());
+  }, [retail, adLocked]);
 
   const result = calculateAlibabaProfit({
     unitCostUsd: Number(unitCost),
@@ -475,11 +693,23 @@ const ProfitDrawer: React.FC<{ item: AlibabaItem; onClose: () => void }> = ({ it
     monthlyUnits: Number(monthlyUnits) || null,
     extraCostPerUnitUsd: Number(extra),
     tiers: item.tiers,
+    tradeAssurancePct: tradeAssurance ? 0.0295 : 0,
+    adCostPerUnitUsd: Number(adCost) || 0,
   });
 
+  const priceSource = bench?.ok && !retailLocked ? 'LIVE MARKET AVG' : bench?.ok ? 'manual' : 'EST';
   const rows = [
-    { label: 'Landed unit cost', value: money(result.landedUnitCostUsd), hint: `$${result.unitCostUsd ?? 'n/a'} wholesale + $${result.shippingPerUnitUsd} DDP` },
-    { label: `${result.marketplaceLabel} fees`, value: money(result.marketplaceFeeUsd), hint: `$${result.retailPriceUsd ?? 'n/a'} retail × ${(result.marketplaceFeePct * 100).toFixed(1)}% + fixed` },
+    { label: 'Goods (wholesale @ band)', value: money(result.unitCostUsd), hint: `${orderQty} pcs · $${result.unitCostUsd ?? 'n/a'} per unit` },
+    { label: `Freight — ${freight.methodLabel} → ${freight.destinationLabel}`, value: money(result.shippingPerUnitUsd), hint: freight.note },
+    {
+      label: 'Alibaba Trade Assurance (2.95%)',
+      value: tradeAssurance ? money(result.tradeAssuranceFeeUsd) : '$0.00',
+      hint: tradeAssurance ? 'Escrow fee on the goods value — on by default, toggle off to compare' : 'Turned off for this calculation',
+    },
+    { label: 'Landed unit cost', value: money(result.landedUnitCostUsd), hint: 'goods + freight + Trade Assurance', strong: true },
+    { label: `${result.marketplaceLabel} fees`, value: money(result.marketplaceFeeUsd), hint: `${money(result.retailPriceUsd)} retail × ${(result.marketplaceFeePct * 100).toFixed(1)}% + fixed` },
+    { label: 'Ad cost / CPA', value: money(result.adCostPerUnitUsd), hint: 'Editable — defaults to 15% of the target price' },
+    ...(Number(extra) > 0 ? [{ label: 'Other cost / unit', value: money(Number(extra)) }] : []),
     { label: 'Net profit / unit', value: money(result.netProfitPerUnitUsd), strong: true },
     { label: 'Profit margin', value: result.marginPct == null ? null : `${result.marginPct}%` },
     { label: 'ROI on sourcing cash', value: result.roiPct == null ? null : `${result.roiPct}%` },
@@ -490,12 +720,53 @@ const ProfitDrawer: React.FC<{ item: AlibabaItem; onClose: () => void }> = ({ it
     { label: 'Cash payback', value: result.paybackMonths == null ? 'n/a' : `${result.paybackMonths} mo` },
   ];
 
+  const rfqMessage = [
+    `Hello,`,
+    ``,
+    `We are a retail seller and would like to place a bulk order.`,
+    ``,
+    `Product: ${item.title}`,
+    `Alibaba listing: ${item.alibabaUrl}`,
+    `Quantity: ${orderQty} pcs`,
+    `Target unit price: $${result.unitCostUsd ?? ''} per unit (${orderQty} pcs band)`,
+    ``,
+    `Please confirm:`,
+    `1. Exact DDP shipping cost per unit to ${freight.destinationLabel} by ${freight.methodLabel} (${freight.transit} transit) for ${orderQty} pcs.`,
+    `2. Total delivered cost (goods + freight + duties) and the door-to-door transit time.`,
+    `3. Price breaks above ${orderQty} pcs and your MOQ.`,
+    `4. Whether the order can run through Alibaba Trade Assurance, and the production lead time.`,
+    `5. Carton dimensions and gross weight per unit, so we can verify the freight estimate.`,
+    ``,
+    `Thank you — please reply with the DDP quote and a proforma invoice.`,
+  ].join('\n');
+
+  const copyRfq = async () => {
+    try {
+      await navigator.clipboard.writeText(rfqMessage);
+      setCopied(true);
+      setTimeout(() => setCopied(false), 2200);
+    } catch {
+      const el = document.createElement('textarea');
+      el.value = rfqMessage;
+      document.body.appendChild(el);
+      el.select();
+      try { document.execCommand('copy'); setCopied(true); setTimeout(() => setCopied(false), 2200); } catch { /* ignore */ }
+      document.body.removeChild(el);
+    }
+  };
+
+  const bucketCards: { key: 'amazon' | 'ebay' | 'dtc'; title: string; sub: string }[] = [
+    { key: 'amazon', title: 'Amazon', sub: 'Live avg / lowest' },
+    { key: 'ebay', title: 'eBay', sub: 'Live market price' },
+    { key: 'dtc', title: 'Shopify / DTC', sub: 'Google Shopping stores' },
+  ];
+
   return (
     <div className="fixed inset-0 z-[70] flex items-end sm:items-center justify-center bg-black/70 p-0 sm:p-4" onClick={onClose}>
       <div
         data-alibaba-profit-drawer="true"
         onClick={(e) => e.stopPropagation()}
-        className="w-full sm:max-w-2xl max-h-[92vh] overflow-y-auto rounded-t-2xl sm:rounded-2xl border border-[#1E2B27] bg-[#0B0F0E] p-4 sm:p-5 space-y-3"
+        className="w-full sm:max-w-3xl max-h-[92vh] overflow-y-auto rounded-t-2xl sm:rounded-2xl border border-[#1E2B27] bg-[#0B0F0E] p-4 sm:p-5 space-y-3"
       >
         <div className="flex items-start justify-between gap-3">
           <div className="min-w-0">
@@ -510,12 +781,101 @@ const ProfitDrawer: React.FC<{ item: AlibabaItem; onClose: () => void }> = ({ it
           </button>
         </div>
 
+        {/* ---------------- REAL MARKET PRICE BENCHMARK ---------------- */}
+        <div data-alibaba-market-panel="true" className="rounded-xl border border-[#1E2B27] bg-[#0F1614] p-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <span className="inline-flex items-center gap-1.5 text-[11px] font-extrabold text-white">
+              <Globe2 className="w-3.5 h-3.5 text-emerald-400" /> Real Market Price Benchmark
+            </span>
+            <span
+              data-alibaba-market-status={bench?.ok ? 'live' : benchLoading ? 'loading' : 'offline'}
+              className={`rounded-full border px-2 py-0.5 text-[10px] font-bold ${
+                bench?.ok
+                  ? 'border-emerald-500/40 bg-emerald-500/10 text-emerald-300'
+                  : 'border-amber-500/40 bg-amber-500/10 text-amber-200'
+              }`}
+            >
+              {benchLoading ? 'querying Amazon / eBay / DTC…' : bench?.ok ? `LIVE · ${bench.offersSampled} listings` : `no live feed (${bench?.reason || 'n/a'})`}
+            </span>
+          </div>
+
+          <div className="mt-2 grid grid-cols-1 sm:grid-cols-3 gap-2">
+            {bucketCards.map((b) => {
+              const data = bench?.benchmarks?.[b.key];
+              return (
+                <div key={b.key} className="rounded-lg border border-[#1E2B27] bg-[#0B0F0E] p-2" data-bench-bucket={b.key}>
+                  <div className="flex items-center justify-between">
+                    <span className="text-[10px] font-bold text-slate-200">{b.title}</span>
+                    <span className={`text-[8.5px] font-bold ${data ? 'text-emerald-400' : 'text-slate-500'}`}>{data ? 'LIVE' : 'n/a'}</span>
+                  </div>
+                  {data ? (
+                    <>
+                      <div className="mt-0.5 text-[14px] font-extrabold tabular-nums text-white">{fmt(data.avg ?? data.median)}</div>
+                      <div className="text-[9px] text-slate-500 tabular-nums">
+                        low {fmt(data.low)} · median {fmt(data.median)} · {data.count} listings
+                      </div>
+                      {data.rating ? (
+                        <div className="text-[9px] text-amber-300/90 tabular-nums">
+                          ★ {data.rating} {data.reviews ? `· ${compact(data.reviews)} reviews` : ''}
+                        </div>
+                      ) : null}
+                      <div className="text-[8.5px] text-slate-600 truncate" title={data.provider}>{data.provider}</div>
+                    </>
+                  ) : (
+                    <div className="mt-1 text-[9px] leading-snug text-slate-500">{b.sub} — not subscribed for this key</div>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+
+          <div className="mt-2 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-amber-500/30 bg-amber-500/10 px-2 py-1.5">
+            <span className="text-[10px] font-bold text-amber-200">
+              Median market price: <span className="tabular-nums">{fmt(bench?.marketMedianUsd) || 'n/a'}</span>
+              {bench?.marketLowUsd != null && bench?.marketHighUsd != null ? (
+                <span className="ml-1 font-normal text-amber-100/70 tabular-nums">
+                  (range {fmt(bench.marketLowUsd)} – {fmt(bench.marketHighUsd)})
+                </span>
+              ) : null}
+            </span>
+            <button
+              type="button"
+              onClick={() => {
+                setRetailLocked(false);
+                if (bench?.marketMedianUsd) setRetail(String(bench.marketMedianUsd));
+              }}
+              disabled={!bench?.marketMedianUsd}
+              className="rounded-lg border border-amber-400/40 bg-amber-500/20 px-2 py-0.5 text-[9.5px] font-bold text-amber-100 disabled:opacity-40"
+            >
+              Use live median
+            </button>
+          </div>
+          {!bench?.ok && bench?.providers?.length ? (
+            <div className="mt-1.5 flex flex-wrap gap-1">
+              {bench.providers.map((p) => (
+                <a
+                  key={p.id}
+                  href={p.subscribeUrl}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="rounded border border-[#1E2B27] bg-[#0B0F0E] px-1.5 py-0.5 text-[8.5px] font-bold text-slate-400 hover:text-emerald-300"
+                  title={`${p.host} — subscribe to enable live ${p.bucket} prices`}
+                >
+                  Subscribe: {p.label}
+                </a>
+              ))}
+            </div>
+          ) : null}
+        </div>
+
+        {/* ---------------- INPUTS ---------------- */}
         <div className="grid grid-cols-2 gap-2">
           {[
             { key: 'orderQty', label: `Order quantity (MOQ ${item.moq})`, value: orderQty, set: setOrderQty, step: '1' },
             { key: 'unitCost', label: 'Unit cost ($) — from band', value: unitCost, set: (v: string) => { setUnitCost(v); setCostLocked(true); }, step: '0.01' },
-            { key: 'shipping', label: 'DDP shipping / unit ($)', value: shipping, set: setShipping, step: '0.01' },
-            { key: 'retail', label: 'Target selling price ($)', value: retail, set: setRetail, step: '0.01' },
+            { key: 'retail', label: `Target selling price ($) — ${priceSource}`, value: retail, set: (v: string) => { setRetail(v); setRetailLocked(true); }, step: '0.01' },
+            { key: 'adCost', label: 'Ad cost / CPA per unit ($)', value: adCost, set: (v: string) => { setAdCost(v); setAdLocked(true); }, step: '0.01' },
+            { key: 'shipping', label: 'Freight / unit ($) — DDP', value: shipping, set: setShippingOverride, step: '0.01' },
             { key: 'extra', label: 'Other cost / unit ($)', value: extra, set: setExtra, step: '0.01' },
             { key: 'monthlyUnits', label: 'Units / month (est.)', value: monthlyUnits, set: setMonthlyUnits, step: '1' },
           ].map((f) => (
@@ -533,6 +893,66 @@ const ProfitDrawer: React.FC<{ item: AlibabaItem; onClose: () => void }> = ({ it
               />
             </label>
           ))}
+        </div>
+
+        {/* ---------------- DESTINATION + METHOD ---------------- */}
+        <div className="rounded-xl border border-[#1E2B27] bg-[#0F1614] p-3 space-y-2">
+          <div className="flex items-center justify-between">
+            <span className="inline-flex items-center gap-1.5 text-[10.5px] font-bold text-slate-200">
+              <Ship className="w-3 h-3 text-emerald-400" /> Shipping — destination & method
+            </span>
+            <span className="text-[9px] text-slate-500 tabular-nums">
+              {freight.weightKg} kg/unit · {freight.transit} · order freight {money(freight.totalUsd)}
+            </span>
+          </div>
+          <div className="flex flex-wrap gap-1">
+            {DESTINATIONS.map((d) => (
+              <button
+                key={d.key}
+                type="button"
+                onClick={() => { setDestination(d.key); setShippingOverride(null); }}
+                data-alibaba-destination={d.key}
+                className={`rounded-lg border px-2 py-1 text-[10px] font-bold ${
+                  destination === d.key
+                    ? 'border-emerald-500/50 bg-emerald-500/15 text-emerald-300'
+                    : 'border-[#1E2B27] bg-[#0B0F0E] text-slate-400 hover:text-white'
+                }`}
+              >
+                {d.flag} {d.label}
+              </button>
+            ))}
+          </div>
+          <div className="flex flex-wrap gap-1">
+            {SHIPPING_METHODS.map((m) => (
+              <button
+                key={m.key}
+                type="button"
+                onClick={() => { setMethod(m.key); setShippingOverride(null); }}
+                data-alibaba-method={m.key}
+                className={`rounded-lg border px-2 py-1 text-[10px] font-bold ${
+                  method === m.key
+                    ? 'border-sky-500/50 bg-sky-500/15 text-sky-300'
+                    : 'border-[#1E2B27] bg-[#0B0F0E] text-slate-400 hover:text-white'
+                }`}
+              >
+                {m.label}
+              </button>
+            ))}
+            <button
+              type="button"
+              onClick={() => setTradeAssurance((v) => !v)}
+              data-alibaba-trade-assurance={tradeAssurance ? 'on' : 'off'}
+              className={`rounded-lg border px-2 py-1 text-[10px] font-bold ${
+                tradeAssurance
+                  ? 'border-amber-500/50 bg-amber-500/15 text-amber-300'
+                  : 'border-[#1E2B27] bg-[#0B0F0E] text-slate-400'
+              }`}
+              title="Alibaba Trade Assurance escrow fee (2.95% of goods value)"
+            >
+              Trade Assurance 2.95% {tradeAssurance ? 'ON' : 'OFF'}
+            </button>
+          </div>
+          <p className="text-[9px] text-slate-500">{freight.note}</p>
         </div>
 
         <div>
@@ -556,7 +976,7 @@ const ProfitDrawer: React.FC<{ item: AlibabaItem; onClose: () => void }> = ({ it
           </div>
         </div>
 
-        <div className="rounded-xl border border-[#1E2B27] bg-[#0F1614] p-3 space-y-1.5">
+        <div className="rounded-xl border border-[#1E2B27] bg-[#0F1614] p-3 space-y-1.5" data-alibaba-cost-breakdown="true">
           {rows.map((r) => (
             <div key={r.label} className="flex items-center justify-between gap-3" title={r.hint}>
               <span className="text-[11px] text-slate-400">{r.label}</span>
@@ -565,51 +985,27 @@ const ProfitDrawer: React.FC<{ item: AlibabaItem; onClose: () => void }> = ({ it
               </span>
             </div>
           ))}
+          <p className="pt-1 text-[9px] leading-snug text-slate-500">{result.formula}</p>
         </div>
 
-        <div
-          className={`rounded-xl border p-2.5 text-[11px] leading-relaxed ${VERDICT_STYLE[result.verdict] || VERDICT_STYLE.missing}`}
-          data-alibaba-verdict={result.verdict}
-        >
-          {result.verdict === 'negative' ? (
-            <span className="inline-flex items-start gap-1.5">
-              <AlertTriangle className="w-3.5 h-3.5 mt-0.5 shrink-0" />
-              Negative at this price — raise the selling price or negotiate the 200+ pcs band.
-            </span>
-          ) : result.verdict === 'missing' ? (
-            <span>Fill unit cost and selling price to see profit.</span>
-          ) : (
-            <span className="inline-flex items-start gap-1.5">
-              <Check className="w-3.5 h-3.5 mt-0.5 shrink-0" />
-              {result.verdict === 'strong' ? 'Strong margin' : result.verdict === 'healthy' ? 'Healthy margin' : 'Thin margin'}:{' '}
-              {money(result.netProfitPerUnitUsd)} per unit, {money(result.monthlyProfitUsd)} per month at{' '}
-              {result.monthlyUnits ?? 0} units/mo.
-            </span>
-          )}
-        </div>
-
-        <p className="text-[10px] text-slate-500">
-          Fees use published marketplace rates ({result.marketplaceLabel}: {(result.marketplaceFeePct * 100).toFixed(1)}% +
-          ${MARKETPLACE_FEES[marketplace as keyof typeof MARKETPLACE_FEES]?.fixedUsd?.toFixed(2) ?? '0.00'} fixed). Price bands are
-          reference prices — confirm the live quote on Alibaba.
-        </p>
-
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={copyRfq}
+            data-alibaba-rfq-copy="true"
+            className="inline-flex items-center gap-1.5 rounded-xl border border-emerald-500/40 bg-emerald-500/10 px-3 py-1.5 text-[11px] font-bold text-emerald-300 hover:bg-emerald-500/20"
+          >
+            {copied ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
+            {copied ? 'RFQ copied' : 'Copy Supplier RFQ Message'}
+          </button>
           <a
             href={item.alibabaUrl}
             target="_blank"
             rel="noreferrer"
-            className="flex-1 inline-flex items-center justify-center gap-1.5 rounded-xl border border-[#1E2B27] bg-[#0F1614] px-3 py-2 text-[11px] font-bold text-slate-200 hover:text-white"
+            className="inline-flex items-center gap-1 rounded-xl border border-[#1E2B27] bg-[#0F1614] px-3 py-1.5 text-[11px] font-bold text-slate-300 hover:text-white"
           >
-            <ExternalLink className="w-3.5 h-3.5" /> Open Real Listing on Alibaba.com ↗
+            <ExternalLink className="w-3.5 h-3.5" /> Open on Alibaba
           </a>
-          <button
-            type="button"
-            onClick={onClose}
-            className="rounded-xl bg-emerald-500 px-4 py-2 text-xs font-bold text-black hover:bg-emerald-400"
-          >
-            Done
-          </button>
         </div>
       </div>
     </div>

@@ -19,12 +19,17 @@ export declare function calculateAlibabaProfit(input: {
   monthlyUnits?: number | null;
   extraCostPerUnitUsd?: number | null;
   tiers?: Array<{ minQty: number; unitPriceUsd: number }> | null;
+  tradeAssurancePct?: number;
+  adCostPerUnitUsd?: number;
 }): {
   orderQty: number;
   tier: { minQty: number; unitPriceUsd: number } | null;
   unitCostUsd: number | null;
   shippingPerUnitUsd: number;
   landedUnitCostUsd: number | null;
+  tradeAssuranceFeeUsd: number;
+  tradeAssurancePct: number;
+  adCostPerUnitUsd: number;
   retailPriceUsd: number | null;
   marketplace: string;
   marketplaceLabel: string;

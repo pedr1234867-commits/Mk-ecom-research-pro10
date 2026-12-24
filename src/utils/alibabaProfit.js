@@ -63,6 +63,8 @@ export function calculateAlibabaProfit({
   monthlyUnits = null,
   extraCostPerUnitUsd = 0,
   tiers = null,
+  tradeAssurancePct = 0,
+  adCostPerUnitUsd = 0,
 } = {}) {
   const qty = Math.max(1, Math.round(num(orderQty) ?? 100));
   const tier = Array.isArray(tiers) ? priceForQuantity(tiers, qty) : null;
@@ -70,16 +72,20 @@ export function calculateAlibabaProfit({
   const shipping = Math.max(0, num(shippingPerUnitUsd) ?? 0);
   const retail = num(retailPriceUsd);
   const extra = Math.max(0, num(extraCostPerUnitUsd) ?? 0);
+  const adCost = Math.max(0, num(adCostPerUnitUsd) ?? 0);
+  const taPct = Math.max(0, num(tradeAssurancePct) ?? 0);
   const feeSpec = MARKETPLACE_FEES[marketplace] || MARKETPLACE_FEES.amazon;
 
   const missing = [];
   if (unitCost === null) missing.push('unit cost');
   if (retail === null) missing.push('retail price');
 
-  const landedUnitCost = unitCost === null ? null : round2(unitCost + shipping);
+  // Alibaba Trade Assurance escrow fee (2.95% of the goods value) is a real sourcing cost.
+  const tradeAssuranceFeeUsd = unitCost === null || taPct <= 0 ? 0 : round2(unitCost * taPct);
+  const landedUnitCost = unitCost === null ? null : round2(unitCost + shipping + tradeAssuranceFeeUsd);
   const feeUsd = retail === null ? null : round2(retail * feeSpec.pct + feeSpec.fixedUsd);
   const netProfitPerUnit =
-    landedUnitCost === null || retail === null ? null : round2(retail - landedUnitCost - feeUsd - extra);
+    landedUnitCost === null || retail === null ? null : round2(retail - landedUnitCost - feeUsd - extra - adCost);
   const marginPct = netProfitPerUnit === null || !retail ? null : round2((netProfitPerUnit / retail) * 100);
   const roiPct = netProfitPerUnit === null || !landedUnitCost ? null : round2((netProfitPerUnit / landedUnitCost) * 100);
   const orderCostUsd = landedUnitCost === null ? null : round2(landedUnitCost * qty);
@@ -111,6 +117,9 @@ export function calculateAlibabaProfit({
     unitCostUsd: unitCost === null ? null : round2(unitCost),
     shippingPerUnitUsd: round2(shipping),
     landedUnitCostUsd: landedUnitCost,
+    tradeAssuranceFeeUsd,
+    tradeAssurancePct: taPct,
+    adCostPerUnitUsd: round2(adCost),
     retailPriceUsd: retail === null ? null : round2(retail),
     marketplace,
     marketplaceLabel: feeSpec.label,
@@ -131,6 +140,8 @@ export function calculateAlibabaProfit({
     missing,
     formula: `${retail ?? '—'} retail − ${landedUnitCost ?? '—'} landed − ${feeUsd ?? '—'} ${feeSpec.label} fees${
       extra ? ` − ${round2(extra)} other` : ''
-    } = ${netProfitPerUnit ?? '—'} net/unit`,
+    }${adCost ? ` − ${round2(adCost)} ad/CPA` : ''}${tradeAssuranceFeeUsd ? ` (incl. ${round2(tradeAssuranceFeeUsd)} Trade Assurance)` : ''} = ${
+      netProfitPerUnit ?? '—'
+    } net/unit`,
   };
 }

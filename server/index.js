@@ -60,6 +60,7 @@ import {
 import { ALIBABA_CATEGORIES, ALIBABA_CATALOG, SUPPLIER_QUALITY_GATE, queryAlibabaCatalog, enrichAlibabaItem } from './engines/alibabaEngine.js';
 import { fetchRapidAlibabaSearch, liveMatchesSub, rapidApiConfigured, RAPIDAPI_HOST, ALIBABA_SUBFILTERS, probeAlibabaProviders, providerList, rapidApiKeySource } from './engines/rapidAlibaba.js';
 import { maskRapidApiKey } from './config/rapidapiKey.js';
+import { fetchMarketBenchmarks, probeRetailProviders, retailerQueryFor } from './engines/marketPriceEngine.js';
 import { calculateAlibabaProfit } from '../src/utils/alibabaProfit.js';
 import { probeEtsyFreeSources } from './engines/etsyIndexProbe.js';
 import { REFERENCE_CATALOG } from '../api/_data/catalog.js';
@@ -3330,6 +3331,72 @@ export function createApp() {
         q: String(req.query.q || 'shoes'),
         timeoutMs: 12000,
         apiKeys: savedProbeKey ? [savedProbeKey] : [],
+      });
+      res.json({ ok: probe.providers.some((p) => p.httpStatus === 200), ...probe });
+    } catch (err) {
+      res.status(500).json({ ok: false, error: err.message || 'probe failed', providers: [] });
+    }
+  });
+
+  // ---------------------------------------------------------------------------
+  //   REAL RETAIL MARKET PRICES (Task 52)
+  //   GET /api/alibaba/market-price?title=<alibaba title>&q=<optional>&country=US
+  //   Live Amazon / eBay / Google-Shopping (DTC) retail prices for the product keywords,
+  //   used by the card benchmark bar and the Calculate Profit modal.
+  //   Live-only too: if no retail feed answers, the exact API status is returned and the UI
+  //   keeps its EST label — no invented prices.
+  // ---------------------------------------------------------------------------
+  app.get('/api/alibaba/market-price', async (req, res) => {
+    try {
+      const title = String(req.query.title || req.query.q || '').trim();
+      const query = String(req.query.q || '').trim();
+      const country = String(req.query.country || 'US').trim();
+      let savedKey = '';
+      try {
+        savedKey = String(readStore()?.settings?.apiKeys?.rapidApiKey || '').trim();
+      } catch { /* settings unavailable → default key */ }
+
+      const startedAt = Date.now();
+      const payload = await fetchMarketBenchmarks({
+        title,
+        query,
+        country,
+        timeoutMs: 14000,
+        apiKeys: savedKey ? [savedKey] : [],
+      });
+
+      res.status(payload.ok ? 200 : 503).json({
+        ...payload,
+        keywords: retailerQueryFor(title || query),
+        ms: Date.now() - startedAt,
+        notes: payload.ok
+          ? [
+              `Live retail prices for “${payload.query}” from ${payload.liveSources.join(', ')} — median $${payload.marketMedianUsd}.`,
+              'Amazon / eBay / DTC prices are the marketplace listings themselves; the median is what the profit modal pre-fills.',
+            ]
+          : [
+              'No live retail price feed answered for this key, so no fake market price is shown.',
+              `RapidAPI said: ${payload.reason || 'no response'}.`,
+              `Providers tried: ${(payload.attempts || []).map((a) => `${a.provider} ${a.httpStatus ?? 'n/a'}`).join(' · ')}.`,
+              'Subscribe to Real-Time Amazon Data, Real-Time Product Search or an eBay feed and this bar fills itself.',
+            ],
+      });
+    } catch (err) {
+      res.status(500).json({ ok: false, error: err.message || 'market price lookup failed', benchmarks: {}, attempts: [] });
+    }
+  });
+
+  app.get('/api/alibaba/market-price/probe', async (req, res) => {
+    try {
+      let savedKey = '';
+      try {
+        savedKey = String(readStore()?.settings?.apiKeys?.rapidApiKey || '').trim();
+      } catch { /* ignore */ }
+      const probe = await probeRetailProviders({
+        title: String(req.query.title || req.query.q || 'work boots'),
+        country: String(req.query.country || 'US'),
+        timeoutMs: 12000,
+        apiKeys: savedKey ? [savedKey] : [],
       });
       res.json({ ok: probe.providers.some((p) => p.httpStatus === 200), ...probe });
     } catch (err) {

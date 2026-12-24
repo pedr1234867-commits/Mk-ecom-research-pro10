@@ -31,7 +31,7 @@ import {
   estimateDdpShipping,
   estimateRetailDemand,
 } from './alibabaEngine.js';
-import { DEFAULT_RAPIDAPI_KEY, maskRapidApiKey } from '../config/rapidapiKey.js';
+import { DEFAULT_RAPIDAPI_KEY, maskRapidApiKey, resolveRapidApiKeyChain } from '../config/rapidapiKey.js';
 
 /* ------------------------------------------------------------------------------------------ */
 /*  provider registry                                                                          */
@@ -145,15 +145,7 @@ export function resetProviderCache() {
  *   3. process.env.RAPIDAPI_KEY (legacy — only used when the first two fail)
  */
 export function rapidApiKeyChain(explicit = []) {
-  const chain = [];
-  const push = (value, source) => {
-    const key = String(value || '').trim();
-    if (key && !chain.some((entry) => entry.key === key)) chain.push({ key, source });
-  };
-  (Array.isArray(explicit) ? explicit : [explicit]).forEach((k) => push(k, 'settings'));
-  push(DEFAULT_RAPIDAPI_KEY, 'default');
-  push(process.env.RAPIDAPI_KEY, 'env');
-  return chain;
+  return resolveRapidApiKeyChain(explicit);
 }
 
 export function rapidApiKeys(explicit = []) {
