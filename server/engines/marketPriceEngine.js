@@ -22,6 +22,8 @@ import {
   resolveRapidApiKeyChain,
   maskRapidApiKey,
 } from '../config/rapidapiKey.js';
+import { fetchRetailViaScraperApi } from './retailScraperFallback.js';
+import { getLiveCache, setLiveCache, liveCacheKey } from './liveScrapeCache.js';
 
 /**
  * PRIMARY SERVER FALLBACK KEY (hardcoded, subscribed) — same credential and same order as the
@@ -242,7 +244,13 @@ const CACHE_TTL_MS = 15 * 60 * 1000;
 
 export function resetMarketPriceCache() {
   cache.clear();
+  rapidRetailCooldownUntil = 0;
 }
+
+// After a full 401/403/429 sweep there is no point re-asking RapidAPI for 15 minutes: the
+// ScraperAPI fallback takes over, which also protects the (tiny) retail quota.
+let rapidRetailCooldownUntil = 0;
+export const RAPID_RETAIL_COOLDOWN_MS = 15 * 60 * 1000;
 
 /* ------------------------------------------------------------------------------------------ */
 /*  public API                                                                                 */
@@ -258,6 +266,7 @@ export async function fetchMarketBenchmarks({
   country = 'US',
   timeoutMs = 12000,
   apiKeys = null,
+  scraperApiKeys = null,
   buckets = ['amazon', 'ebay', 'dtc'],
 } = {}) {
   const q = String(query || retailerQueryFor(title) || '').trim();
@@ -276,8 +285,23 @@ export async function fetchMarketBenchmarks({
   const attempts = [];
   const benchmarks = {};
   const offersByBucket = { amazon: [], ebay: [], dtc: [] };
+  const rapidCoolingDown = Date.now() < rapidRetailCooldownUntil;
+  if (rapidCoolingDown) {
+    attempts.push({
+      key: maskRapidApiKey(chain[0]?.key || ''),
+      keySource: chain[0]?.source || null,
+      bucket: 'all',
+      provider: 'rapidapi',
+      host: 'rapidapi',
+      path: '-',
+      param: '-',
+      url: '-',
+      httpStatus: null,
+      message: 'RapidAPI retail feeds are cooling down after a 401/403/429 sweep — using the ScraperAPI fallback',
+    });
+  }
 
-  for (const { key: apiKey, source } of chain) {
+  for (const { key: apiKey, source } of rapidCoolingDown ? [] : chain) {
     const keyMasked = maskRapidApiKey(apiKey);
     for (const provider of RETAIL_PROVIDERS) {
       if (!buckets.includes(provider.bucket)) continue;
@@ -311,11 +335,82 @@ export async function fetchMarketBenchmarks({
     if (!keyLevel) break;
   }
 
+  const rapidKeyRejected = attempts.length > 0 && attempts.every((a) => a.httpStatus === 401 || a.httpStatus === 403 || a.httpStatus === 429);
+  if (!rapidCoolingDown && rapidKeyRejected && Object.keys(benchmarks).length === 0) {
+    rapidRetailCooldownUntil = Date.now() + RAPID_RETAIL_COOLDOWN_MS;
+  }
+
+  // ---------------------------------------------------------------------------------
+  //  SCRAPERAPI FALLBACK — RapidAPI quota/ subscription failures (403 / 429) or missing
+  //  buckets are filled with REAL marketplace pages scraped through the user's key,
+  //  cached for 24 h so repeat lookups never burn credits.
+  // ---------------------------------------------------------------------------------
+  const missingBuckets = buckets.filter((b) => !benchmarks[b]?.ok);
+  let scrapeFallback = { attempted: false, used: false, cacheHit: false, buckets: [], reason: null, attempts: [], keyMasked: null };
+  if (missingBuckets.length) {
+    const cacheKey = liveCacheKey([q, cc, missingBuckets.slice().sort().join('+')]);
+    const cached = getLiveCache('retail', cacheKey);
+    if (cached.hit && cached.payload?.benchmarks) {
+      for (const [bucket, summary] of Object.entries(cached.payload.benchmarks)) {
+        if (!benchmarks[bucket]?.ok && summary?.ok) benchmarks[bucket] = { ...summary, cached: true, cachedAt: cached.cachedAtIso };
+      }
+      scrapeFallback = {
+        attempted: true,
+        used: true,
+        cacheHit: true,
+        cachedAt: cached.cachedAtIso,
+        buckets: Object.keys(cached.payload.benchmarks || {}),
+        reason: null,
+        attempts: [],
+        keyMasked: cached.payload.keyMasked || null,
+        cacheAgeMs: cached.ageMs,
+      };
+    } else {
+      const scrape = await fetchRetailViaScraperApi({
+        query: q,
+        country: cc,
+        // ScraperAPI credentials are a different key family than RapidAPI's — passed separately.
+        apiKeys: scraperApiKeys || {},
+        buckets: missingBuckets,
+      });
+      for (const [bucket, summary] of Object.entries(scrape.benchmarks || {})) {
+        if (!benchmarks[bucket]?.ok && summary?.ok) benchmarks[bucket] = summary;
+      }
+      if (scrape.ok) {
+        setLiveCache('retail', cacheKey, { benchmarks: scrape.benchmarks, keyMasked: scrape.keyMasked }, { provider: 'ScraperAPI · retail' });
+      }
+      scrapeFallback = {
+        attempted: true,
+        used: Boolean(scrape.ok),
+        cacheHit: false,
+        buckets: Object.keys(scrape.benchmarks || {}),
+        reason: scrape.reason,
+        message: scrape.message || null,
+        keyConfigured: scrape.keyConfigured,
+        keyMasked: scrape.keyMasked,
+        keySource: scrape.keySource,
+        attempts: scrape.attempts,
+        ms: scrape.ms,
+      };
+    }
+  }
+
   const pool = [];
   for (const bucket of Object.keys(offersByBucket)) pool.push(...offersByBucket[bucket].map((o) => o.price));
 
-  const marketMedianUsd = median(pool) ?? benchmarks.amazon?.median ?? benchmarks.dtc?.median ?? benchmarks.ebay?.median ?? null;
-  const liveSources = Object.entries(benchmarks).filter(([, v]) => v?.ok).map(([k]) => k);
+  const liveBuckets = Object.entries(benchmarks).filter(([, v]) => v?.ok).map(([k]) => k);
+  // Prefer the median of every scraped listing; when only summaries exist (ScraperAPI path) use the
+  // median of the platform medians, which is the same cross-platform measure on fewer data points.
+  const bucketMedians = liveBuckets.map((b) => benchmarks[b]?.median).filter((n) => Number.isFinite(n));
+  const marketMedianUsd =
+    median(pool) ?? (bucketMedians.length ? median(bucketMedians) : null) ?? benchmarks.amazon?.median ?? benchmarks.dtc?.median ?? benchmarks.ebay?.median ?? null;
+  const marketLowUsd = pool.length
+    ? Math.round(Math.min(...pool) * 100) / 100
+    : liveBuckets.reduce((min, b) => (Number.isFinite(benchmarks[b]?.low) ? Math.min(min, benchmarks[b].low) : min), Number.POSITIVE_INFINITY);
+  const marketHighUsd = pool.length
+    ? Math.round(Math.max(...pool) * 100) / 100
+    : liveBuckets.reduce((max, b) => (Number.isFinite(benchmarks[b]?.high) ? Math.max(max, benchmarks[b].high) : max), 0);
+  const liveSources = liveBuckets;
 
   const payload = {
     ok: liveSources.length > 0,
@@ -323,15 +418,20 @@ export async function fetchMarketBenchmarks({
     country: cc,
     benchmarks,
     marketMedianUsd,
-    marketAvgUsd: average(pool),
-    marketLowUsd: pool.length ? Math.round(Math.min(...pool) * 100) / 100 : null,
-    marketHighUsd: pool.length ? Math.round(Math.max(...pool) * 100) / 100 : null,
-    offersSampled: pool.length,
+    marketAvgUsd: average(pool) ?? average(liveBuckets.map((b) => benchmarks[b]?.avg)),
+    marketLowUsd: Number.isFinite(marketLowUsd) ? marketLowUsd : null,
+    marketHighUsd: marketHighUsd || null,
+    offersSampled: pool.length || liveBuckets.reduce((n, b) => n + (benchmarks[b]?.count || 0), 0),
     liveSources,
+    scrapeFallback,
     attempts,
     keysTried: chain.map((c) => maskRapidApiKey(c.key)),
     reason: liveSources.length
       ? null
+      : scrapeFallback.reason && scrapeFallback.reason !== 'no-scraperapi-key'
+      ? scrapeFallback.reason
+      : scrapeFallback.reason === 'no-scraperapi-key' && attempts.some((a) => a.httpStatus === 403)
+      ? 'rapidapi-403: not subscribed to a retail price provider · no-scraperapi-key configured'
       : attempts.some((a) => a.httpStatus === 403)
       ? 'rapidapi-403: not subscribed to a retail price provider'
       : attempts.some((a) => a.httpStatus === 429)

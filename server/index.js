@@ -68,7 +68,10 @@ import {
   providerList,
   rapidApiKeySource,
   rapidApiKeyChain,
+  mapRapidItem,
 } from './engines/rapidAlibaba.js';
+import { fetchAlibabaViaScraperApi } from './engines/alibabaScraperFallback.js';
+import { getLiveCache, setLiveCache, liveCacheKey } from './engines/liveScrapeCache.js';
 import { maskRapidApiKey } from './config/rapidapiKey.js';
 import { fetchMarketBenchmarks, probeRetailProviders, retailerQueryFor } from './engines/marketPriceEngine.js';
 import { calculateAlibabaProfit } from '../src/utils/alibabaProfit.js';
@@ -3367,12 +3370,18 @@ export function createApp() {
       } catch { /* settings unavailable → default key */ }
 
       const startedAt = Date.now();
+      let savedScraperKeys = {};
+      try {
+        savedScraperKeys = readStore()?.settings?.apiKeys || {};
+      } catch { /* no settings → env keys only */ }
+
       const payload = await fetchMarketBenchmarks({
         title,
         query,
         country,
         timeoutMs: 14000,
         apiKeys: savedKey ? [savedKey] : [],
+        scraperApiKeys: savedScraperKeys,
       });
 
       res.status(payload.ok ? 200 : 503).json({
@@ -3382,6 +3391,9 @@ export function createApp() {
         notes: payload.ok
           ? [
               `Live retail prices for “${payload.query}” from ${payload.liveSources.join(', ')} — median $${payload.marketMedianUsd}.`,
+              payload.scrapeFallback?.used
+                ? `RapidAPI retail feeds were unavailable, so these prices came from ScraperAPI${payload.scrapeFallback.cacheHit ? ' (24 h cache)' : ''} — ${payload.scrapeFallback.buckets?.join(', ')}.`
+                : null,
               'Amazon / eBay / DTC prices are the marketplace listings themselves; the median is what the profit modal pre-fills.',
             ]
           : [
@@ -3414,6 +3426,9 @@ export function createApp() {
     }
   });
 
+  // RapidAPI monthly-quota cooldown (module scope, survives warm invocations).
+  let rapidQuotaCooldownUntil = 0;
+
   app.get('/api/alibaba-search', async (req, res) => {
     const query = String(req.query.q || req.query.query || '').trim();
     const category = String(req.query.category || req.query.cat || 'all');
@@ -3440,39 +3455,185 @@ export function createApp() {
     } catch { /* settings unavailable → fall through to the default key */ }
     const rapidKeys = savedRapidApiKey ? [savedRapidApiKey] : [];
 
-    const live = await fetchRapidAlibabaSearch({ q: liveQuery, page, timeoutMs: 15000, apiKeys: rapidKeys });
+    // ---------------------------------------------------------------------------------
+    //  QUOTA GUARD — after a 429 (monthly quota spent) don't hammer RapidAPI on every
+    //  keystroke: go straight to the 24 h cache / ScraperAPI fallback for 15 minutes.
+    // ---------------------------------------------------------------------------------
+    const RAPID_COOLDOWN_MS = 15 * 60 * 1000;
+    const rapidCoolingDown = Date.now() < rapidQuotaCooldownUntil;
+    const live = rapidCoolingDown
+      ? {
+          ok: false,
+          items: [],
+          attempts: [],
+          reason: 'rapidapi-429: monthly quota already exhausted on this key (cooling down)',
+          message: 'Monthly RapidAPI quota exhausted — served by the ScraperAPI fallback',
+          status: 429,
+          keyQuotaExceeded: true,
+          provider: null,
+        }
+      : await fetchRapidAlibabaSearch({ q: liveQuery, page, timeoutMs: 15000, apiKeys: rapidKeys });
+
+    if (!live.ok && (live.status === 429 || live.keyQuotaExceeded)) {
+      rapidQuotaCooldownUntil = Date.now() + RAPID_COOLDOWN_MS;
+    }
+
+    // ---------------------------------------------------------------------------------
+    //  SCRAPERAPI FALLBACK (Task 54) — real Alibaba listings when RapidAPI is 429/403.
+    //  Cache first (24 h), then the live scrape ladder. Never a fabricated card.
+    // ---------------------------------------------------------------------------------
+    let liveResult = live;
+    let liveSourceTag = 'rapidapi-alibaba-datahub';
+    let scrapeFallback = null;
+    const rapidFailedForQuota = !live.ok && (live.status === 429 || live.status === 403 || live.keyQuotaExceeded || /quota|not subscribed|no-provider/i.test(String(live.reason || live.message || '')));
+    if (rapidFailedForQuota) {
+      let settingsKeys = {};
+      try {
+        settingsKeys = readStore()?.settings?.apiKeys || {};
+      } catch { /* defaults */ }
+      const cacheKey = liveCacheKey([liveQuery, page]);
+      const cached = getLiveCache('alibaba', cacheKey);
+      const fromCache = cached.hit && Array.isArray(cached.payload?.rows) && cached.payload.rows.length
+        ? {
+            ok: true,
+            rows: cached.payload.rows,
+            provider: cached.payload.provider || { id: 'scraperapi-alibaba', label: 'Alibaba.com via ScraperAPI', marketplace: 'Alibaba.com', host: 'api.scraperapi.com' },
+            attempts: [],
+            keyMasked: cached.payload.keyMasked || null,
+            keySource: cached.payload.keySource || null,
+            strategy: cached.payload.strategy || 'cache',
+            keyConfigured: true,
+            ms: 0,
+            cacheHit: true,
+            cachedAt: cached.cachedAtIso,
+            cacheAgeMs: cached.ageMs,
+            reason: null,
+          }
+        : null;
+
+      const scrape = fromCache || (await fetchAlibabaViaScraperApi({ q: liveQuery, page, apiKeys: settingsKeys, timeoutMs: 26000, maxStrategies: 3, budgetMs: 42000 }));
+
+      if (scrape.ok) {
+        const seenIds = new Set();
+        const seenImages = new Set();
+        const mapped = [];
+        let dropped = 0;
+        scrape.rows.forEach((row, index) => {
+          const item = mapRapidItem(row, index, scrape.provider || {});
+          if (!item) {
+            dropped += 1;
+            return;
+          }
+          if (seenIds.has(item.itemId) || seenImages.has(String(item.image || '').toLowerCase())) {
+            dropped += 1;
+            return;
+          }
+          seenIds.add(item.itemId);
+          seenImages.add(String(item.image || '').toLowerCase());
+          mapped.push({ ...item, liveSource: 'scraperapi:alibaba' });
+        });
+
+        if (mapped.length) {
+          liveResult = {
+            ok: true,
+            items: mapped,
+            provider: scrape.provider,
+            attempts: scrape.attempts || [],
+            status: 200,
+            requestUrl: scrape.provider?.endpoint || null,
+            rawCount: scrape.rows.length,
+            dedupedOut: dropped,
+            totalResults: null,
+            keyMasked: scrape.keyMasked,
+            keySource: scrape.keySource,
+            reason: null,
+            message: null,
+          };
+          liveSourceTag = 'scraperapi-alibaba';
+          if (!scrape.cacheHit) {
+            setLiveCache('alibaba', cacheKey, {
+              rows: scrape.rows,
+              provider: scrape.provider,
+              keyMasked: scrape.keyMasked,
+              keySource: scrape.keySource,
+              strategy: scrape.strategy,
+            }, { provider: 'ScraperAPI · Alibaba' });
+          }
+          scrapeFallback = {
+            used: true,
+            source: 'scraperapi-alibaba',
+            cacheHit: Boolean(scrape.cacheHit),
+            cachedAt: scrape.cachedAt || null,
+            cacheTtlHours: 24,
+            strategy: scrape.strategy || null,
+            keyMasked: scrape.keyMasked || null,
+            keySource: scrape.keySource || null,
+            rows: scrape.rows.length,
+            attempts: scrape.attempts || [],
+          };
+        }
+      }
+
+      if (!scrapeFallback) {
+        scrapeFallback = {
+          used: false,
+          source: 'scraperapi-alibaba',
+          cacheHit: false,
+          keyConfigured: Boolean(scrape.keyConfigured),
+          reason: scrape.reason || 'scraperapi-fallback-failed',
+          message: scrape.message || null,
+          blocked: Boolean(scrape.blocked),
+          keyMasked: scrape.keyMasked || null,
+          attempts: scrape.attempts || [],
+        };
+      }
+    }
+    const liveOk = liveResult.ok;
+    const liveOut = liveResult;
     const liveStatus = {
-      provider: live.provider?.label || 'Alibaba.com via RapidAPI',
-      providerId: live.provider?.id || null,
-      marketplace: live.provider?.marketplace || 'Alibaba.com',
-      host: live.provider?.host || RAPIDAPI_HOST,
-      subscribeUrl: live.provider?.subscribeUrl || null,
-      endpoint: live.requestUrl || `https://${live.provider?.host || RAPIDAPI_HOST}/`,
-      requestUrl: live.requestUrl || null,
-      keyConfigured: rapidApiConfigured(),
-      keySource: live.keySource || rapidApiKeySource(savedRapidApiKey),
-      keyMasked: live.keyMasked || live.attempts?.[0]?.key || maskRapidApiKey(savedRapidApiKey),
+      provider: liveOut.provider?.label || 'Alibaba.com via RapidAPI',
+      providerId: liveOut.provider?.id || null,
+      marketplace: liveOut.provider?.marketplace || 'Alibaba.com',
+      host: liveOut.provider?.host || RAPIDAPI_HOST,
+      subscribeUrl: liveOut.provider?.subscribeUrl || null,
+      endpoint: liveOut.requestUrl || `https://${liveOut.provider?.host || RAPIDAPI_HOST}/`,
+      requestUrl: liveOut.requestUrl || null,
+      keyConfigured: liveOut.ok ? true : rapidApiConfigured(),
+      keySource: liveOut.keySource || rapidApiKeySource(savedRapidApiKey),
+      keyMasked: liveOut.keyMasked || live.attempts?.[0]?.key || maskRapidApiKey(savedRapidApiKey),
       keysTried: live.keysTried || rapidApiKeyChain(rapidKeys).map((e) => ({ source: e.source, mask: maskRapidApiKey(e.key) })),
       quotaExceeded: Boolean(live.keyQuotaExceeded) || /quota/i.test(String(live.message || '')),
-      httpStatus: live.status ?? null,
-      ok: Boolean(live.ok),
-      reason: live.reason || null,
-      message: live.message || live.reason || null,
+      httpStatus: liveOut.ok ? (liveOut.status ?? 200) : live.status ?? null,
+      ok: Boolean(liveOut.ok),
+      reason: liveOut.ok ? null : live.reason || null,
+      message: liveOut.ok ? null : live.message || live.reason || null,
+      source: liveSourceTag,
+      via: liveOut.ok && liveSourceTag === 'scraperapi-alibaba' ? 'scraperapi' : 'rapidapi',
+      rapidapi: {
+        ok: Boolean(live.ok),
+        httpStatus: live.status ?? null,
+        reason: live.reason || null,
+        message: live.message || null,
+        quotaExceeded: Boolean(live.keyQuotaExceeded) || /quota/i.test(String(live.message || '')),
+        coolingDown: rapidCoolingDown,
+      },
+      fallback: scrapeFallback,
+      cacheHit: Boolean(scrapeFallback?.cacheHit),
       query: liveQuery,
       page,
       ms: Date.now() - startedAt,
       checkedAt: new Date().toISOString(),
-      attempts: live.attempts || [],
+      attempts: liveOut.ok && liveSourceTag === 'scraperapi-alibaba' ? liveOut.attempts || [] : live.attempts || [],
       providers: providerList(),
     };
 
     // ---------------------------------------------------------------------------------
     //  LIVE DATA ONLY — nothing static is ever substituted
     // ---------------------------------------------------------------------------------
-    if (!live.ok) {
+    if (!liveOut.ok) {
       return res.status(503).json({
         ok: false,
-        source: 'rapidapi-alibaba-datahub',
+        source: liveSourceTag,
         live: false,
         items: [],
         total: 0,
@@ -3487,6 +3648,7 @@ export function createApp() {
           ? `Live Alibaba.com data unavailable — ${live.reason}`
           : 'Live Alibaba.com data unavailable',
         liveStatus,
+        scrapeFallback,
         rapidStatus: { configured: liveStatus.keyConfigured, ok: false, reason: live.reason || 'unknown' },
         liveAlibaba: { ok: false, provider: liveStatus.provider, host: RAPIDAPI_HOST, page, reason: live.reason, duplicatesRemoved: 0 },
         imageAudit: { cardsOnPage: 0, uniqueImagesOnPage: 0, duplicateImagesOnPage: 0 },
@@ -3496,19 +3658,26 @@ export function createApp() {
           'This module serves real Alibaba.com listings only — the static catalogue fallback has been removed.',
           `RapidAPI answered: ${live.reason || 'no response'}.`,
           `Providers tried: ${(live.attempts || []).map((a) => `${a.provider} ${a.httpStatus ?? 'n/a'}`).join(' · ') || 'none'}.`,
+          scrapeFallback?.used
+            ? `ScraperAPI fallback returned ${scrapeFallback.rows || 0} rows.`
+            : scrapeFallback?.keyConfigured === false
+            ? 'No ScraperAPI key configured — add ScraperAPI Key #1 in Admin → Settings to keep live search running when the RapidAPI quota ends.'
+            : `ScraperAPI fallback: ${scrapeFallback?.reason || 'not attempted'}${scrapeFallback?.blocked ? ' (Alibaba anti-bot verification page)' : ''}.`,
           'Subscribe to any Alibaba.com provider in the status panel and press Retry — nothing on this screen is invented while it is down.',
         ],
       });
     }
 
-    let liveItems = live.items;
+    let liveItems = liveOut.items;
     if (sub !== 'all') liveItems = liveItems.filter((i) => liveMatchesSub(i, sub));
     const items = liveItems.slice(0, pageSize);
-    const total = live.totalResults || null;
+    const total = liveOut.totalResults || null;
 
     return res.json({
       ok: true,
-      source: 'rapidapi-alibaba-datahub',
+      source: liveSourceTag,
+      scrapeFallback,
+      liveSourceTag,
       live: true,
       items,
       total: total || items.length,
@@ -3516,7 +3685,7 @@ export function createApp() {
       pageSize,
       pages: total ? Math.max(page, Math.ceil(total / pageSize)) : page + 1,
       hasMore: items.length > 0,
-      catalogueItemCount: live.rawCount ?? liveItems.length,
+      catalogueItemCount: liveOut.rawCount ?? liveItems.length,
       q: query,
       category,
       sub,
@@ -3528,8 +3697,8 @@ export function createApp() {
         provider: liveStatus.provider,
         host: RAPIDAPI_HOST,
         page,
-        rawCount: live.rawCount ?? 0,
-        duplicatesRemoved: live.dedupedOut ?? 0,
+        rawCount: liveOut.rawCount ?? 0,
+        duplicatesRemoved: liveOut.dedupedOut ?? 0,
         totalResults: total,
         reason: null,
       },
@@ -3552,10 +3721,12 @@ export function createApp() {
         : null,
       supplierGate: SUPPLIER_QUALITY_GATE,
       notes: [
-        `Live Alibaba.com results for “${liveQuery}” page ${page} via ${live.provider?.label || 'RapidAPI'} (${live.provider?.host || RAPIDAPI_HOST}) — HTTP ${live.status ?? 200}. Titles, photos, price bands, MOQ, supplier and product links come straight from the API.`,
-        `Duplicates removed on this page: ${live.dedupedOut ?? 0} (deduped by itemId and image URL).`,
+        liveSourceTag === 'scraperapi-alibaba'
+          ? `Live Alibaba.com results for “${liveQuery}” page ${page} via ScraperAPI → alibaba.com${scrapeFallback?.cacheHit ? ` (served from the 24 h cache, ${scrapeFallback?.cachedAt || ''})` : ` (${scrapeFallback?.strategy || 'live scrape'})`}. RapidAPI was unavailable: ${live.reason || 'quota/subscription'}. Titles, photos, price bands, MOQ, supplier and product links come from the real search page.`
+          : `Live Alibaba.com results for “${liveQuery}” page ${page} via ${liveOut.provider?.label || 'RapidAPI'} (${liveOut.provider?.host || RAPIDAPI_HOST}) — HTTP ${liveOut.status ?? 200}. Titles, photos, price bands, MOQ, supplier and product links come straight from the API.`,
+        `Duplicates removed on this page: ${liveOut.dedupedOut ?? 0} (deduped by itemId and image URL).`,
         items.length
-          ? `${items.length} of ${live.rawCount ?? 0} live rows survived de-duplication and the “${sub}” filter.`
+          ? `${items.length} of ${liveOut.rawCount ?? 0} live rows survived de-duplication and the “${sub}” filter.`
           : `No live listing on page ${page} matched the “${sub}” filter — press Load More to page through the next live page.`,
         'Monthly retail sales, suggested retail, DDP, net profit and margin are labelled estimates calculated from the real price and MOQ.',
         'Load More fetches the next live page (page 2, 3, 4 …) directly from Alibaba DataHub.',

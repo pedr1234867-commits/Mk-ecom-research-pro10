@@ -223,6 +223,26 @@ interface CatalogueResponse {
     keyMasked?: string | null;
     quotaExceeded?: boolean;
     keysTried?: { source: string; mask: string | null }[];
+    source?: string;
+    via?: string;
+    cacheHit?: boolean;
+    rapidapi?: { ok: boolean; httpStatus: number | null; reason: string | null; message: string | null; quotaExceeded?: boolean; coolingDown?: boolean };
+    fallback?: {
+      used: boolean;
+      source?: string;
+      cacheHit?: boolean;
+      cachedAt?: string | null;
+      cacheTtlHours?: number;
+      strategy?: string | null;
+      keyMasked?: string | null;
+      keySource?: string | null;
+      rows?: number;
+      keyConfigured?: boolean;
+      reason?: string | null;
+      message?: string | null;
+      blocked?: boolean;
+      attempts?: { strategy?: string; url?: string; httpStatus?: number | null; rows?: number; blocked?: boolean; message?: string | null }[];
+    } | null;
     httpStatus: number | null;
     ok: boolean;
     reason: string | null;
@@ -1142,7 +1162,7 @@ export const AlibabaSourcingView: React.FC = () => {
                 >
                   <Zap className="w-2.5 h-2.5" />
                   {meta.live
-                    ? `Live ${meta.liveStatus?.marketplace || 'Alibaba.com'} · ${meta.liveStatus?.provider || 'RapidAPI'} · HTTP ${meta.liveStatus?.httpStatus ?? 200} · page ${meta.liveAlibaba?.page ?? meta.page} · ${meta.liveAlibaba?.rawCount ?? 0} rows, ${meta.liveAlibaba?.duplicatesRemoved ?? 0} duplicates dropped`
+                    ? `Live ${meta.liveStatus?.marketplace || 'Alibaba.com'} · ${meta.liveStatus?.provider || 'RapidAPI'}${meta.liveStatus?.cacheHit ? ' · 24 h cache' : ''} · HTTP ${meta.liveStatus?.httpStatus ?? 200} · page ${meta.liveAlibaba?.page ?? meta.page} · ${meta.liveAlibaba?.rawCount ?? 0} rows, ${meta.liveAlibaba?.duplicatesRemoved ?? 0} duplicates dropped`
                     : `RapidAPI ${meta.liveStatus?.httpStatus ? `HTTP ${meta.liveStatus.httpStatus}: ` : ''}${meta.liveStatus?.message || meta.rapidStatus?.reason || 'no live data'} · static fallback removed`}
                 </span>
                 {meta.live && (
@@ -1185,6 +1205,17 @@ export const AlibabaSourcingView: React.FC = () => {
                     or wait for the monthly reset.
                   </div>
                 ) : null}
+                <div className="mt-1 text-[9.5px] text-rose-200/80">
+                  ScraperAPI fallback:{' '}
+                  {meta.liveStatus.fallback?.used
+                    ? `live rows returned${meta.liveStatus.fallback.cacheHit ? ' from the 24 h cache' : ''} (${meta.liveStatus.fallback.strategy || 'scrape'})`
+                    : meta.liveStatus.fallback?.keyConfigured === false
+                    ? 'no ScraperAPI key configured — add ScraperAPI Key #1 in Admin → Settings'
+                    : meta.liveStatus.fallback?.reason || 'not attempted'}
+                  {meta.liveStatus.fallback?.attempts?.length
+                    ? ` · tried ${meta.liveStatus.fallback.attempts.map((a) => `${a.strategy || 'scrape'}:${a.httpStatus ?? 'n/a'}`).join(' · ')}`
+                    : ''}
+                </div>
                 <div className="mt-1 text-[9.5px] text-rose-200/80">
                   key in use:{' '}
                   <span className="font-mono">
