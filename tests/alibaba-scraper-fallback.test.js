@@ -420,3 +420,29 @@ test('google shopping prices parse whether they carry cents or not', () => {
   const offers = parseGoogleShoppingHtml(noCents);
   assert.deepEqual(offers.map((o) => o.price), [79, 61.5, 95]);
 });
+
+test('an exhausted ScraperAPI account is reported as credits, not as "no data"', async () => {
+  const restore = stubFetch(() => htmlResponse('{"error":"You have exhausted the API Credits available in this monthly plan"}', 403));
+  try {
+    const res = await fetchAlibabaViaScraperApi({ q: 'work boots', apiKeys: { scraperApiKey: KEY1 }, maxStrategies: 2 });
+    assert.equal(res.ok, false);
+    assert.equal(res.blocked, false, 'a credit failure is not an anti-bot block');
+    assert.match(res.reason, /scraperapi-no-credits/);
+    assert.match(res.reason, /upgrade/i);
+    assert.equal(res.attempts[0].creditsExhausted, true);
+  } finally {
+    restore();
+  }
+});
+
+test('the retail fallback reports exhausted credits for the market-price path too', async () => {
+  const restore = stubFetch(() => htmlResponse('{"error":"You have exhausted the API Credits available in this monthly plan"}', 403));
+  try {
+    const res = await fetchRetailViaScraperApi({ query: 'work boots', apiKeys: { scraperApiKey: KEY1 } });
+    assert.equal(res.ok, false);
+    assert.match(res.reason, /scraperapi-no-credits/);
+    assert.equal(res.attempts[0].creditsExhausted, true);
+  } finally {
+    restore();
+  }
+});

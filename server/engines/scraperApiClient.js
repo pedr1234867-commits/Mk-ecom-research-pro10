@@ -141,7 +141,13 @@ export async function scraperApiFetch({
         };
       }
 
-      attempt.message = jsonError ? String(json.error || json.errors).slice(0, 200) : body.slice(0, 200);
+      const creditsGone = /exhausted|credits|quota|upgrade your plan/i.test(body || '');
+      attempt.message = creditsGone
+        ? 'ScraperAPI credits exhausted this month (403/429) — upgrade the plan or add a backup key'
+        : jsonError
+        ? String(json.error || json.errors).slice(0, 200)
+        : body.slice(0, 200);
+      attempt.creditsExhausted = creditsGone;
       if (!keyLevelFailure) {
         // The key is fine but this URL/plan failed (404, 500, blocked target…) — stop rotating keys.
         return {
@@ -176,7 +182,7 @@ export async function scraperApiFetch({
   }
 
   const last = attempts[attempts.length - 1] || {};
-  const credits = attempts.some((a) => a.status === 429);
+  const credits = attempts.some((a) => a.status === 429 || a.creditsExhausted);
   return {
     ok: false,
     status: last.status ?? null,
@@ -188,7 +194,7 @@ export async function scraperApiFetch({
     ms: Date.now() - startedAt,
     error: credits ? 'scraperapi-no-credits' : 'scraperapi-failed',
     reason: credits
-      ? 'ScraperAPI answered 429 on every key (out of credits / concurrency limit)'
+      ? 'ScraperAPI credits exhausted on every configured key (403/429) — upgrade the plan or add a backup key in Admin → Settings'
       : last.message || 'ScraperAPI could not fetch the page',
     attempts,
   };

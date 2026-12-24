@@ -379,6 +379,7 @@ export async function fetchAlibabaViaScraperApi({
       blocked: Boolean(parsed?.blocked),
       keyMasked: res.keyMasked,
       keySource: res.keySource,
+      creditsExhausted: Boolean(res.error === 'scraperapi-no-credits' || (res.attempts || []).some((a) => a.creditsExhausted)),
       message: res.ok ? parsed?.reason || null : res.reason || res.error || null,
       ms: res.ms,
     });
@@ -415,7 +416,9 @@ export async function fetchAlibabaViaScraperApi({
     blocked,
     keyMasked: attempts.find((a) => a.keyMasked)?.keyMasked || maskScraperKey(chain[0]?.key) || null,
     keySource: attempts.find((a) => a.keySource)?.keySource || chain[0]?.source || null,
-    reason: blocked
+    reason: attempts.some((a) => a.creditsExhausted)
+      ? 'scraperapi-no-credits: ScraperAPI credits are exhausted this month — upgrade the ScraperAPI plan or add a backup key in Admin → Settings'
+      : blocked
       ? `alibaba-anti-bot: ScraperAPI returned Alibaba's verification page (${attempts.map((a) => `${a.strategy}:${a.httpStatus ?? 'n/a'}`).join(' · ')})`
       : lastStatus
       ? `scraperapi-alibaba-${lastStatus}: no product cards parsed (${attempts.map((a) => `${a.strategy}:${a.httpStatus ?? 'n/a'}`).join(' · ')})`

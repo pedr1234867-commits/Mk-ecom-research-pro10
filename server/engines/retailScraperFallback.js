@@ -262,6 +262,7 @@ export async function fetchRetailViaScraperApi({
           blocked: res.ok ? isBlockedRetailPage(res.body) : false,
           keyMasked: res.keyMasked,
           keySource: res.keySource,
+          creditsExhausted: res.error === 'scraperapi-no-credits',
           message: res.ok ? (summary ? null : `only ${offers.length} usable prices parsed`) : res.reason || res.error,
           ms: res.ms,
         },
@@ -294,6 +295,8 @@ export async function fetchRetailViaScraperApi({
     keyConfigured: true,
     reason: liveBuckets.length
       ? null
+      : attempts.some((a) => a.creditsExhausted)
+      ? 'scraperapi-no-credits: ScraperAPI credits are exhausted this month — upgrade the plan or add a backup key'
       : attempts.every((a) => !a.httpStatus)
       ? 'scraperapi-unreachable'
       : `scraperapi-retail-${attempts.find((a) => a.httpStatus)?.httpStatus ?? 'n/a'}: no marketplace prices parsed`,
